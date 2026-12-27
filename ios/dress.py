@@ -6,6 +6,7 @@
 给编好取回来的 iPhone App 放进只留在这台电脑上的东西：莉莉丝的素材和图标，先跑过 `pnpm app:skin` 才有。
 
 用法：uv run --script dress.py <Lilith.app> [ws://电脑的地址:8790/ws]；给了地址的是调试用的外壳，界面和素材都从那里来。
+外壳和正式的是同一个编号，装上就互相替换：免费账号能装的 App 只有几个，配对和数据也接着用。
 """
 
 import plistlib
@@ -29,7 +30,6 @@ def main() -> None:
     info = plistlib.loads(path.read_bytes())
     if server:
         info["NSHDevServer"] = server
-        info["CFBundleIdentifier"] += ".host"
         info["CFBundleDisplayName"] = "Lilith 调试"
     elif SKIN.is_dir():
         shutil.copytree(SKIN, app / "nsh/assets/@lilith-native/skin", dirs_exist_ok=True)

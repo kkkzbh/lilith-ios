@@ -9,6 +9,12 @@ if [[ $FULL != true ]]; then
     export CARGO_PROFILE_RUNNER_LTO=false CARGO_PROFILE_RUNNER_CODEGEN_UNITS=16
 fi
 mkdir -p "$out"
+# 官方的打包工具放在 nsh 源码的编译目录里，就当自己是那份源码编出来的，App 整套用旁边我们改过的
+beside=$work/nsh/target/release
+mkdir -p "$beside"
+cp "$(command -v nsh)" "$beside/nsh"
+touch "$beside/.cargo-lock"
+export PATH=$beside:$PATH
 cd "$work/app"
 
 nsh package App.tsx --target ios --app-version "$VERSION" --build "$BUILD" -o "$out"

@@ -6,7 +6,16 @@
  */
 import { execFileSync } from 'node:child_process';
 import {
-    chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync,
+    chmodSync,
+    lstatSync,
+    mkdirSync,
+    mkdtempSync,
+    readdirSync,
+    readFileSync,
+    readlinkSync,
+    rmSync,
+    symlinkSync,
+    writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -14,34 +23,35 @@ import { join, resolve } from 'node:path';
 const [work] = process.argv.slice(2);
 const here = process.cwd();
 const fresh = mkdtempSync(join(tmpdir(), 'nsh-'));
-const git = (...args) => execFileSync('git', args, { stdio: 'inherit' });
+const git = (...args) =>
+    execFileSync('git', ['-c', 'advice.detachedHead=false', ...args], { stdio: 'inherit' });
 
-git('clone', '--quiet', '--depth', '1', '--branch', process.env.NSH_VERSION, 'https://github.com/longbridge/nsh', fresh);
+git(
+    'clone',
+    '--quiet',
+    '--depth',
+    '1',
+    '--branch',
+    process.env.NSH_VERSION,
+    'https://github.com/longbridge/nsh',
+    fresh,
+);
 git('-C', fresh, 'apply', '--whitespace=nowarn', resolve(here, 'nsh.patch'));
 rmSync(join(fresh, '.git'), { recursive: true });
-const nsh = join(work, 'nsh');
-
-const manifest = join(work, 'app/ext/lilith-native/Cargo.toml');
 const config = join(work, 'app/nsh.json');
-follow(fresh, nsh);
+follow(fresh, join(work, 'nsh'), ['target']);
 for (const part of ['app', 'src']) follow(join(here, part), join(work, part), ['.nsh', 'target']);
 // 图标是素材，回到本机再放
 const { icon, ...rest } = JSON.parse(readFileSync(join(here, 'app/nsh.json'), 'utf8'));
 write(config, JSON.stringify(rest, null, 4));
-// 原生模块按路径引用 nsh，打包工具就整套都用这一份
-const plain = readFileSync(join(here, 'app/ext/lilith-native/Cargo.toml'), 'utf8');
-const local = plain.replace(/^(nsh-[a-z-]+) = (?:"([^"]+)"|\{ version = "([^"]+)")/gm, (whole, name, only, first) => {
-    const from = `version = "${only ?? first}", path = "${nsh}/crates/${name}"`;
-    return only ? `${name} = { ${from} }` : `${name} = { ${from}`;
-});
-write(manifest, `${local}\n[patch.crates-io]\nwgpu-hal = { path = "${nsh}/vendor/wgpu-hal" }\n`);
 
 /** 让 `to` 和 `from` 一样，除了 `kept` 里的名字。 */
 function follow(from, to, kept = []) {
     mkdirSync(to, { recursive: true });
     const wanted = readdirSync(from);
     for (const name of readdirSync(to)) {
-        if (!wanted.includes(name) && !kept.includes(name)) rmSync(join(to, name), { recursive: true });
+        if (!wanted.includes(name) && !kept.includes(name))
+            rmSync(join(to, name), { recursive: true });
     }
     for (const name of wanted) {
         const source = join(from, name);
@@ -56,7 +66,7 @@ function follow(from, to, kept = []) {
             symlinkSync(readlinkSync(source), target);
         } else {
             // 稍后改写的那一份不在这里动，免得每次都算变了
-            if (target === manifest || target === config) continue;
+            if (target === config) continue;
             if (now && !now.isFile()) rmSync(target, { recursive: true });
             write(target, readFileSync(source));
             chmodSync(target, kind.mode);
@@ -66,6 +76,7 @@ function follow(from, to, kept = []) {
 
 function write(path, content) {
     const next = Buffer.from(content);
-    if (lstatSync(path, { throwIfNoEntry: false })?.isFile() && readFileSync(path).equals(next)) return;
+    if (lstatSync(path, { throwIfNoEntry: false })?.isFile() && readFileSync(path).equals(next))
+        return;
     writeFileSync(path, next);
 }
