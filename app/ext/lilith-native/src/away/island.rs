@@ -43,7 +43,7 @@ pub enum Pose {
 struct Bridge {
     show: unsafe extern "C" fn(*const c_char) -> bool,
     finish: unsafe extern "C" fn(*const c_char) -> bool,
-    leave: unsafe extern "C" fn(),
+    leave: unsafe extern "C" fn(bool),
 }
 
 fn bridge() -> Option<&'static Bridge> {
@@ -77,7 +77,7 @@ fn bridge() -> Option<&'static Bridge> {
                         *mut c_void,
                         unsafe extern "C" fn(*const c_char) -> bool,
                     >(find(c"lilith_island_finish")?),
-                    leave: std::mem::transmute::<*mut c_void, unsafe extern "C" fn()>(find(
+                    leave: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(bool)>(find(
                         c"lilith_island_leave",
                     )?),
                 })
@@ -105,8 +105,17 @@ pub fn finish(look: &Look) -> bool {
 
 /// 马上收走。
 pub fn leave() {
+    end(false);
+}
+
+/// 她没在做事了，也没有话要说：收走，正在说最后一句的留着。
+pub fn rest() {
+    end(true);
+}
+
+fn end(quiet: bool) {
     if let Some(bridge) = bridge() {
-        // SAFETY: 没有参数。
-        unsafe { (bridge.leave)() }
+        // SAFETY: 只有一个真假值。
+        unsafe { (bridge.leave)(quiet) }
     }
 }

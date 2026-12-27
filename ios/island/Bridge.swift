@@ -26,6 +26,9 @@ private struct Asked: Decodable {
 /// 做完以后在灵动岛上再待多久。系统给的工夫一共不到半分钟。
 private let stay = Duration.seconds(20)
 
+/// 正在说的是哪一次的最后一句。换上去要过一会儿才算数，这期间也不能收，所以自己记着。
+@MainActor private var saying: UUID?
+
 /// 还在的那一个。
 private func living() -> Activity<LilithAttributes>? {
     Activity<LilithAttributes>.activities.first { [.active, .stale].contains($0.activityState) }
@@ -40,6 +43,7 @@ private func asked(_ text: UnsafePointer<CChar>) -> Asked? {
 @_cdecl("lilith_island_show")
 public func show(_ text: UnsafePointer<CChar>) -> Bool {
     guard let asked = asked(text) else { return false }
+    saying = nil
     if let one = living() {
         Task { await one.update(asked.content) }
         return true
@@ -57,11 +61,14 @@ public func finish(_ text: UnsafePointer<CChar>) -> Bool {
     let said = AlertConfiguration(title: "\(asked.name)", body: "\(asked.line)", sound: .default)
     // 是系统叫醒 App 来说的，说完它就要让 App 停下，先向它要这一会儿
     let hold = UIApplication.shared.beginBackgroundTask()
+    let mine = UUID()
+    saying = mine
     Task { @MainActor in
         await one.update(asked.content, alertConfiguration: said)
         try? await Task.sleep(for: stay)
-        // 这中间又接着做了的话就不收
-        if one.content.state.pose == .done {
+        // 这中间又接着做了、又说了别的，就不收
+        if saying == mine {
+            saying = nil
             await one.end(asked.content, dismissalPolicy: .after(.now.addingTimeInterval(asked.lasts)))
         }
         UIApplication.shared.endBackgroundTask(hold)
@@ -69,10 +76,12 @@ public func finish(_ text: UnsafePointer<CChar>) -> Bool {
     return true
 }
 
-/// 马上收走。
+/// 马上收走。`quiet` 是她没在做事了、也没有话要说：正在说最后一句的留着，说完自己会收。
 @MainActor
 @_cdecl("lilith_island_leave")
-public func leave() {
+public func leave(_ quiet: Bool) {
+    if quiet && saying != nil { return }
+    saying = nil
     for one in Activity<LilithAttributes>.activities {
         Task { await one.end(nil, dismissalPolicy: .immediate) }
     }

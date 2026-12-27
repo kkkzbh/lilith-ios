@@ -411,7 +411,7 @@ fn hear(news: &News) {
 fn speak(name: &str, last: Option<&str>, busy: bool) -> bool {
     let Some(line) = last else {
         if !busy {
-            island::leave();
+            island::rest();
         }
         return false;
     };
