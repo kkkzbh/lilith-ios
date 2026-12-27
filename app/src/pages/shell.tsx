@@ -37,7 +37,7 @@ import { mood } from '../portrait/live';
 import { Face } from '../ui/portrait';
 import { addressSheet } from './address-page';
 import { ChatPage } from './chat-page';
-import { Frame } from './frame';
+import { Frame, UPRIGHT } from './frame';
 import { homeSheet } from './home-page';
 import { PhotoPage } from './photo-page';
 import { inlineSheet, screenSheet } from './screen-page';
@@ -104,12 +104,13 @@ export function Shell() {
     const follow = (mine: (route: Route) => boolean) => (event: { routes: readonly Route[] }) =>
         closePages(...openPages().filter((route) => mine(route) && !event.routes.includes(route)));
     const page = (route: SideRoute, first: () => boolean) => {
-        const { title, back, steps, host, body } = sheets.get(route)!;
+        const { title, back, steps, tool, host, body } = sheets.get(route)!;
         return (
             <Frame
                 title={title()}
                 back={back?.()}
                 steps={steps()}
+                tool={tool}
                 host={host}
                 first={first()}
                 top={topPage() === route}
@@ -165,7 +166,7 @@ function Front(props: { children: JSX.Element }) {
     let talk: ViewRef | undefined;
     followSide((motion) => talk?.animateLayout(motion));
     return (
-        <NavPage headerVisible={false} headerBackTitle="对话">
+        <NavPage headerVisible={false} headerBackTitle="对话" ios={UPRIGHT}>
             <View
                 class="flex-1 overflow-hidden bg-background"
                 // 她看着对方碰的、鼠标指着的地方

@@ -19,6 +19,7 @@ import { Input } from 'nsh/base';
 import type { AppBlock, AppOption, AppPick } from '../../../src/host/app/contract';
 import { write } from '../figure/beside';
 import { Bubble } from '../ui/bubble';
+import { feel } from '../ui/feel';
 import { Option, OptionFace, OptionLine } from '../ui/option';
 import { MenuButton } from '../ui/press';
 import { Failure } from './failure';
@@ -84,6 +85,7 @@ function picking(block: () => AppPick, at: Place) {
                 .map((option) => option.value)
                 .filter((one) => before.includes(one) !== (one === value));
             desk.ticks.update((all) => ({ ...all, [path]: after }));
+            feel.chosen();
         } else if (!block().picked.includes(value)) {
             void send(value, () => [value]);
         }

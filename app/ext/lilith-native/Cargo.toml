@@ -31,7 +31,18 @@ nsh-platform-ios = { version = "0.11.1", default-features = false }
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSString", "NSURL"] }
+objc2-photos = { version = "0.3", default-features = false, features = [
+  "std",
+  "block2",
+  "dispatch2",
+  "PHAssetChangeRequest",
+  "PHAssetCreationRequest",
+  "PHAssetResource",
+  "PHChangeRequest",
+  "PHPhotoLibrary",
+  "PhotosTypes",
+] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer"] }
 objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIResponder", "UIView"] }
 objc2-av-foundation = { version = "0.3", default-features = false, features = [

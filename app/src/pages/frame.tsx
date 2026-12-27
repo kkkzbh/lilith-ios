@@ -26,11 +26,16 @@ import { Press } from '../ui/press';
 /** 有没有系统的标题栏。 */
 export const SYSTEM_HEADER = platform.os === 'ios' || platform.os === 'android';
 
+/** 手机横过来只剩一条，对话和这些页都竖着看；要横着看的是图片和网页，它们自己不写这一项。平板怎么拿都行。 */
+export const UPRIGHT: { readonly supportedOrientations?: 'portrait'[] } =
+    platform.idiom === 'phone' ? { supportedOrientations: ['portrait'] } : {};
+
 export function Frame(props: {
     title: string;
     /** 从这一页再打开一页时，返回按钮上写的；省略时是标题。 */
     back?: string;
     steps: readonly AppButton[];
+    tool?: () => JSX.Element;
     host: BlockHost;
     /** 是这一栏里的第一页，再退就是收起。 */
     first?: boolean;
@@ -44,6 +49,8 @@ export function Frame(props: {
     const surface = () => (split() ? 'bg-panel' : 'bg-background');
     /** 首页上什么都不用写，收起的按钮放在她那一格里，不另占一条。 */
     const bare = computed(() => last() && props.title === '' && props.steps.length === 0);
+    /** 标题旁边有没有东西；没有时不能给一个空的，iPhone 会照样垫一块玻璃。 */
+    const furnished = computed(() => props.steps.length > 0 || props.tool !== undefined || split());
     /** 标题栏上退回去的那个按钮：返回，退到头了是收起。 */
     let lead: ViewRef | undefined;
     // 用键盘换了页，焦点跟过来：原来按的那一处已经不在了，不跟的话再按 Tab 又从对话开头走起。读到标题以后按钮换了
@@ -62,13 +69,15 @@ export function Frame(props: {
             headerClass={`${surface()} text-foreground tint-primary-strong`}
             headerShadowVisible={false}
             animation={props.still ? 'none' : undefined}
+            ios={UPRIGHT}
             popOnBack={!last()}
             onBackPress={() => last() && fold()}
             // 展开成一个对象的话，每读一个属性都会把里面的部件重新建一遍
             headerRight={
-                SYSTEM_HEADER ? (
+                SYSTEM_HEADER && furnished() ? (
                     <View class="flex-row items-center gap-1">
                         <Steps steps={props.steps} host={props.host} />
+                        {props.tool?.()}
                         <Fold />
                     </View>
                 ) : undefined
@@ -92,7 +101,11 @@ export function Frame(props: {
             <View class={`flex-1 ${surface()}`} style={{ paddingTop: bare() ? safeArea().top : 0 }}>
                 {props.children}
                 <If when={bare()}>
-                    <View class="absolute right-[25px]" style={{ top: 17 + safeArea().top }}>
+                    <View
+                        class="absolute right-[25px] flex-row items-center gap-1"
+                        style={{ top: 17 + safeArea().top }}
+                    >
+                        {props.tool?.()}
                         <Fold ref={(view) => (lead = view)} />
                     </View>
                 </If>

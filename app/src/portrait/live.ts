@@ -24,6 +24,7 @@ import { cached, download, picture } from '../bot/downloads';
 import { VoiceTurn } from '../bot/floor';
 import { out } from '../figure/desktop';
 import { openPages, type Route, topPage } from '../routes';
+import { feel } from '../ui/feel';
 
 /** 手指离开、停下输入之后，还看着那里多久（毫秒）。 */
 const [WATCH_TOUCH_MS, WATCH_TYPING_MS] = [4_000, 1_800];
@@ -265,12 +266,18 @@ function say(occasion: Occasion, { lines, looks }: AppScript): boolean {
     const mine = turn;
     const look = line.act || line.face ? line : (looks[occasion] ?? {});
     const wanted = () => mine === turn;
+    // 正碰着她，动作和字马上就有，声音轮到了再跟上；别的时候没人在等，等声音一起来
+    const atOnce = TOUCHED.has(occasion);
+    if (atOnce) show(line.text, look);
     queued = voiceOf(line, wanted).then((voice) => {
-        if (wanted()) utter(line.text, look, voice);
+        if (!wanted()) return;
+        if (!atOnce) show(line.text, look);
+        if (voice) utter(voice);
     });
     return true;
 }
 const NOTHING: readonly AppLine[] = [];
+const TOUCHED: ReadonlySet<Occasion> = new Set(['touch', 'rub']);
 
 /**
  * 这句话的配音，已经轮到出声；静音、还没下载好，或者别处的她正在说时为 null，只出字。`wanted` 是还要不要说它。
@@ -287,7 +294,8 @@ async function voiceOf({ text, voice }: AppLine, wanted: () => boolean): Promise
     return (await voiceTurn.take(text ?? '', wanted)) === 0 ? src : null;
 }
 
-function utter(text: string | undefined, look: AppLook, voice: string | null): void {
+/** 做个动作，写出一句话；没有声音时，读得完就收起来。 */
+function show(text: string | undefined, look: AppLook): void {
     reactNow.set({ face: look.face, act: look.act });
     if (text) {
         captionNow.set(text);
@@ -295,12 +303,16 @@ function utter(text: string | undefined, look: AppLook, voice: string | null): v
         clearTimeout(quietTimer);
         talkingNow.set(true);
     }
-    const finish = (after: number) => {
-        clearTimeout(hushTimer);
-        hushTimer = setTimeout(() => void hush(), after);
-    };
     finish(1_500 + (text?.length ?? 0) * 120);
-    if (!voice) return;
+}
+
+function finish(after: number): void {
+    clearTimeout(hushTimer);
+    hushTimer = setTimeout(() => void hush(), after);
+}
+
+/** 念出正写着的那一句。 */
+function utter(voice: string): void {
     const next = new AudioPlayer(voice);
     player = next;
     // 有配音时说到念完为止
@@ -353,6 +365,7 @@ export function approach(): void {
 export function touch(): void {
     if (Date.now() - touchedAt < TOUCH_GAP_MS) return;
     touchedAt = Date.now();
+    feel.touched();
     react('touch');
 }
 
@@ -360,6 +373,7 @@ export function touch(): void {
 export function rub(): void {
     if (Date.now() - touchedAt < RUB_GAP_MS) return;
     touchedAt = Date.now();
+    feel.touched();
     react('rub');
 }
 

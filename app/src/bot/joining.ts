@@ -13,6 +13,8 @@ export interface Trouble {
     readonly text: string;
     /** 填的只是网址时，去哪里拿配对码。 */
     readonly page?: string;
+    /** 没到 Bot 那里，配对码还没用掉，再试一次也许就好。 */
+    readonly again?: boolean;
 }
 
 /** 正在连的那一次。 */
@@ -68,7 +70,7 @@ async function enterWith(base: string, code: string, stop: AbortSignal): Promise
     try {
         next = await pair(base, code, await deviceName(), stop);
     } catch (error) {
-        return { text: whyNot(error, base) };
+        return { text: whyNot(error, base), again: !(error instanceof BotError) };
     }
     return stop.aborted ? null : kept(() => enter(next));
 }

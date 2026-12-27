@@ -9,6 +9,7 @@ import {
     effect,
     Image,
     type JSX,
+    platform,
     signal,
     Text,
     untracked,
@@ -46,6 +47,7 @@ import { FileActions } from './file-actions';
 import { foundIn } from './find';
 import { COLUMN, isFlying, landingReady } from './flight';
 import { isMarked, Markdown } from './markdown';
+import { selectIn } from './select-text';
 import { Written } from './written';
 
 type Of = { item: () => AppItem };
@@ -285,6 +287,16 @@ function MessageActions(props: Of & { children: () => JSX.Element }) {
                 ? [{ label: '重发', icon: 'again' as const, run: () => resend(id) }]
                 : []),
             ...(text ? [{ label: '复制', icon: 'copy' as const, run: copy }] : []),
+            // 电脑上直接用鼠标选
+            ...(text && !platform.desktop
+                ? [
+                      {
+                          label: '选取文字',
+                          icon: 'select' as const,
+                          run: () => selectIn(props.item()),
+                      },
+                  ]
+                : []),
             ...(isSending(id)
                 ? [
                       {

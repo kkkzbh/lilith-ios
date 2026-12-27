@@ -1,5 +1,15 @@
-/** 按 Ctrl+F 出来的一条：写要找的字，看找到第几处，上一处下一处，Esc 收起。 */
-import { effect, type InputRef, keymap, signal, Text, untracked, View } from 'nsh';
+/** 按 Ctrl+F、手机上点首页的放大镜出来的一条：写要找的字，看找到第几处，上一处下一处，Esc 收起。 */
+import {
+    effect,
+    type InputRef,
+    keymap,
+    platform,
+    safeArea,
+    signal,
+    Text,
+    untracked,
+    View,
+} from 'nsh';
 import { Input } from 'nsh/base';
 import { write } from '../figure/beside';
 import { room } from '../place';
@@ -45,7 +55,7 @@ export function FindBar(props: { onClose: () => void }) {
             // 点这里的按钮时光标留在要找的字上
             focusable={false}
             class="absolute right-4 z-30 h-[42px] w-[320px] flex-row items-center border-2 border-line bg-card pr-[2px] pl-3"
-            style={{ top: room().width < BESIDE_DOCK ? dockRoom() - 12 : 14 }}
+            style={{ top: safeArea().top + (room().width < BESIDE_DOCK ? dockRoom() - 12 : 14) }}
         >
             <Input
                 ref={(view: InputRef) => (field = view)}
@@ -54,6 +64,9 @@ export function FindBar(props: { onClose: () => void }) {
                 onTouchStart={write}
                 onFocus={() => focused.set(true)}
                 onBlur={() => focused.set(false)}
+                returnKeyType="search"
+                submitBehavior="submit"
+                onSubmit={() => !platform.desktop && look(-1)}
                 accessibilityLabel="在对话里找"
                 placeholder="在对话里找"
                 class="min-w-0 flex-1 text-[14px] text-foreground placeholder:text-muted-foreground"

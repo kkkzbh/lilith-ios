@@ -7,6 +7,7 @@
     "theme": "theme.json",
     "singleInstance": true,
     "schemes": ["lilith"],
+    "locales": ["zh-Hans"],
     "application": {
         "quitMode": "lastWindowClosed"
     },
@@ -50,8 +51,23 @@
         }
     },
     "ios": {
+        "launchScreen": {
+            "background": { "light": "#f1f5fc", "dark": "#101217" }
+        },
         "infoPlist": {
+            "CFBundleDevelopmentRegion": "zh-Hans",
             "NSCameraUsageDescription": "用相机扫描 Bot 设置页上的二维码，拍照发给它",
+            "NSPhotoLibraryAddUsageDescription": "把对话里的图片和视频存进相册",
+            "NSAppTransportSecurity": {
+                "NSAllowsLocalNetworking": true,
+                "NSExceptionDomains": {
+                    "ts.net": {
+                        "NSIncludesSubdomains": true,
+                        "NSExceptionAllowsInsecureHTTPLoads": true
+                    },
+                    "100.64.0.0/10": { "NSExceptionAllowsInsecureHTTPLoads": true }
+                }
+            },
             "ITSAppUsesNonExemptEncryption": false
         }
     },

@@ -1,7 +1,9 @@
 /** 点头像看到的第一页：最上面是她，下面每种内容一格，由 Bot 给。 */
-import { View } from 'nsh';
+import { platform, View } from 'nsh';
 import { agent } from '../bot/chat';
-import { type ScreenRoute, split } from '../routes';
+import { openFind } from '../chat/find';
+import { backToChat, type ScreenRoute, split } from '../routes';
+import { IconButton } from '../ui/button';
 import { NONE, opened, Reader } from './screen-page';
 import type { Sheet } from './sheet';
 import { glance, SLOPE, Splash } from './splash';
@@ -13,6 +15,8 @@ export function homeSheet(route: ScreenRoute): Sheet {
         title: () => '',
         back: () => agent()?.name,
         steps: () => page.screen()?.steps ?? NONE,
+        // 电脑上按 Ctrl+F
+        tool: platform.desktop ? undefined : () => <Seek />,
         host,
         body: (
             <View
@@ -26,4 +30,18 @@ export function homeSheet(route: ScreenRoute): Sheet {
             </View>
         ),
     };
+}
+
+/** 回到对话里找一段字。 */
+function Seek() {
+    return (
+        <IconButton
+            icon="search"
+            label="在对话里找"
+            onPress={() => {
+                backToChat();
+                openFind();
+            }}
+        />
+    );
 }

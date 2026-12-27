@@ -5,6 +5,7 @@
 import { batch, signal, type Signal } from 'nsh';
 import type { AppBlock, AppRow } from '../../../src/host/app/contract';
 import type { Attachment } from '../bot/outbox';
+import { feel } from '../ui/feel';
 
 /** 点了之后交给谁做。同一串内容一直用同一个对象，填着的内容按它存。 */
 export interface BlockHost {
@@ -101,9 +102,11 @@ export class Desk {
         const timer = setTimeout(() => this.late.set(true), SLOW_MS);
         try {
             await this.host.act(act, await values());
+            feel.done();
             return true;
         } catch (error) {
             this.failed.set({ block, which, page, why: (error as Error).message });
+            feel.failed();
             return false;
         } finally {
             clearTimeout(timer);

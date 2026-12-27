@@ -4,7 +4,7 @@
  */
 import { cleanup, signal, Text, untracked, View, type ViewRef } from 'nsh';
 import { RubGesture } from '../../../src/host/web/client/src/portrait/behavior';
-import { agent, now } from '../bot/chat';
+import { agent, link, now } from '../bot/chat';
 import { canStepOut, out, stepIn, stepOut } from '../figure/desktop';
 import {
     approach,
@@ -155,6 +155,8 @@ function Name() {
         if (mood() === 'asking') return '在等你回应';
         // 在做的任务下面的格子里写着
         if (now().tasks.length > 0) return '';
+        // 还没连上时不说在线，一般一眨眼就好
+        if (link() !== 'online') return '';
         return now().doing === null ? '在线' : '正在回你';
     };
     return (

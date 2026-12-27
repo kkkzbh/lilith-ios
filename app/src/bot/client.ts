@@ -4,6 +4,11 @@ import type { AppActed, AppCommands, AppPaired, AppUpdate } from '../../../src/h
 const API = '/api/app/v1';
 /** 心跳每 25 秒一次，这么久（毫秒）什么都没收到就是断了。 */
 const SILENCE_MS = 40_000;
+/**
+ * 推送隔多久没连上就再连一次，一共最多等多久（毫秒）。新开的连接常有几分之一根本不通，重开一条往往马上就好；两条谁先有
+ * 回答就用谁的。
+ */
+const [AGAIN_MS, OPEN_TIMEOUT_MS] = [2_500, 15_000];
 /** 各种请求最多等多久（毫秒）。换了网络以后，旧连接上的请求等不到回答，系统要很久才报错。 */
 const [READ_TIMEOUT_MS, SEND_TIMEOUT_MS] = [15_000, 30_000];
 /** 做一件事，每问一次最多等多久（毫秒）；Bot 十几秒还没做完会先回一声。 */
@@ -223,14 +228,18 @@ export class Bot {
         const quiet = new AbortController();
         const stop = () => quiet.abort(new Error('连接断开了'));
         signal.addEventListener('abort', stop);
-        let timer = setTimeout(stop, SILENCE_MS);
+        let timer = setTimeout(stop, OPEN_TIMEOUT_MS);
         try {
             const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-            const response = await fetch(this.url(`${API}/stream${query}`), {
-                headers: { Accept: 'text/event-stream', ...this.authorization() },
-                signal: quiet.signal,
-                cache: 'no-store',
-            });
+            const response = await sooner(
+                (one) =>
+                    fetch(this.url(`${API}/stream${query}`), {
+                        headers: { Accept: 'text/event-stream', ...this.authorization() },
+                        signal: one,
+                        cache: 'no-store',
+                    }),
+                quiet.signal,
+            );
             if (!response.ok) throw await failureOf(response);
             const decoder = new TextDecoder();
             let rest = '';
@@ -268,6 +277,36 @@ export class Bot {
 
     private authorization(): Record<string, string> {
         return { Authorization: `Bearer ${this.account.key}` };
+    }
+}
+
+/** 开两次，第二次晚一点，用先有回答的那一个，另一个断开。第一次马上就失败的话，不再开第二次。 */
+async function sooner(
+    open: (signal: AbortSignal) => Promise<Response>,
+    signal: AbortSignal,
+): Promise<Response> {
+    const tries = [new AbortController(), new AbortController()];
+    const start = (index: number) => {
+        const one = tries[index]!;
+        return open(AbortSignal.any([signal, one.signal])).then((response) => {
+            tries[1 - index]!.abort();
+            return response;
+        });
+    };
+    const first = start(0);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const second = new Promise<Response>((resolve, reject) => {
+        timer = setTimeout(() => {
+            if (tries[1]!.signal.aborted) return;
+            start(1).then(resolve, reject);
+        }, AGAIN_MS);
+    });
+    // 第二次没成不要紧，还有第一次
+    second.catch(() => {});
+    try {
+        return await Promise.race([first, second.catch(() => first)]);
+    } finally {
+        clearTimeout(timer);
     }
 }
 

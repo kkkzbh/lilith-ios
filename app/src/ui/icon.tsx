@@ -14,6 +14,7 @@ import pause from './icons/pause.svg';
 import play from './icons/play.svg';
 import plus from './icons/plus.svg';
 import save from './icons/save.svg';
+import search from './icons/search.svg';
 import share from './icons/share.svg';
 import sound from './icons/sound.svg';
 import spark from './icons/spark.svg';
@@ -38,6 +39,7 @@ const ICONS = {
     play,
     plus,
     save,
+    search,
     share,
     sound,
     spark,

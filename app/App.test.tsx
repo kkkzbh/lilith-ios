@@ -245,21 +245,21 @@ test('放着语音时她只写出来不出声；她正说着时放语音，马�
         app
             .audio()
             .filter(({ command }) => command === 'resume' || command === 'close')
-            .map(({ command, src }) => `${command} ${src.match(/(voice|due)\.\w+$/)?.[0]}`);
+            .map(({ command, src }) => `${command} ${src.match(/(语音|due)\.\w+$/)?.[0]}`);
     await app.press('label:播放语音');
     await app.waitFor('text:时间到啦');
     await app.wait(100);
-    expect(heard()).toEqual(['resume voice.wav']);
+    expect(heard()).toEqual(['resume 语音.wav']);
 
     await app.press('label:停下');
     await app.waitUntil(() => heard().includes('resume due.mp3'));
     await app.press('label:播放语音');
     await app.waitUntil(() => heard().length === 5);
     expect(heard().slice(1)).toEqual([
-        'close voice.wav',
+        'close 语音.wav',
         'resume due.mp3',
         'close due.mp3',
-        'resume voice.wav',
+        'resume 语音.wav',
     ]);
     expect(app.shows('text:时间到啦')).toBe(false);
 });

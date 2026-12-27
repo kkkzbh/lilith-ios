@@ -262,7 +262,11 @@ export function startChat(): void {
         if (!current || !loaded() || reach() === null) return;
         const stop = new AbortController();
         void untracked(() => follow(current, stop.signal));
-        return () => stop.abort();
+        return () => {
+            stop.abort();
+            // 自己断的不算断了，可是也不再连着
+            if (untracked(linkNow) === 'online') linkNow.set('connecting');
+        };
     });
     effect(() => {
         if (!loaded()) return;

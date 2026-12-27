@@ -9,6 +9,7 @@ import {
     type ListRef,
     platform,
     safeArea,
+    signal,
     Text,
     untracked,
     View,
@@ -25,15 +26,20 @@ import { Message, selected } from '../chat/message';
 import { COLUMN, Flights, FOOT, SIDE } from '../chat/flight';
 import { usePeek } from '../chat/peek';
 import { PeekFigure } from '../chat/peek-figure';
+import { SelectText } from '../chat/select-text';
 import { followTurns } from '../chat/turns';
 import { look } from '../place';
 import { chatShown, topPage } from '../routes';
 import { Halftone } from '../ui/halftone';
-import { makeRoom } from '../ui/motion';
+import { Icon } from '../ui/icon';
+import { FADE, makeRoom } from '../ui/motion';
+import { Press } from '../ui/press';
 import { Unreached } from './unreached';
 
 /** 离底部不到这么远，就算停在底部。 */
 const AT_END = 40;
+/** 往回翻了多少屏，才给一个回到最新的按钮。 */
+const AWAY = 0.8;
 
 export function ChatPage() {
     /** 没有底，只浮着气泡和输入框。 */
@@ -51,6 +57,15 @@ export function ChatPage() {
     /** 停在哪里，最多能翻到哪里，一屏多高。 */
     let at = { y: 0, end: 0, screen: 0 };
     let room = 0;
+    /** 往回翻得远了。 */
+    const away = signal(false);
+    /** 离开底部时最后一条是哪条，它后面的都还没看到；停在底部时为 null。 */
+    const left = signal<string | null>(null);
+    const unseen = () => {
+        const [all, from] = [rows(), left()];
+        const last = from === null ? -1 : all.findLastIndex(({ item }) => item.id === from);
+        return last < 0 ? 0 : all.length - 1 - last;
+    };
     effect(() => {
         const by = peek.room() - room;
         room += by;
@@ -136,12 +151,18 @@ export function ChatPage() {
                         }}
                         loadMoreAtStartThreshold={2}
                         keyboardDismissMode="interactive"
+                        // 键盘开着时点按钮、图片和卡片，一下就算；点别处才收键盘
+                        keyboardShouldPersistTaps="handled"
                         scrollbar={!bare()}
                         scrollEventThrottle={100}
                         onScroll={({ offset, contentSize, size }) => {
                             const end = contentSize.height - size.height;
                             at = { y: offset.y, end, screen: size.height };
+                            const before = atEnd;
                             atEnd = end - offset.y <= AT_END;
+                            if (atEnd) left.set(null);
+                            else if (before) left.set(untracked(rows).at(-1)?.item.id ?? null);
+                            away.set(end - offset.y > size.height * AWAY);
                         }}
                         contentStyle={{
                             paddingTop: dockRoom() - 24 + safeArea().top,
@@ -175,6 +196,12 @@ export function ChatPage() {
                 }}
             >
                 <View class={COLUMN}>
+                    <If when={away()}>
+                        <Latest
+                            unseen={unseen()}
+                            onPress={() => list?.scrollToEnd({ animated: true })}
+                        />
+                    </If>
                     <If when={problem()} else={<Speak peek={peek} onTurn={turn} />}>
                         {(message) => (
                             <Text class="py-3 text-center text-[15px] text-destructive">
@@ -188,7 +215,40 @@ export function ChatPage() {
                 <Dock />
             </View>
             <If when={finding() && chatShown()}>
-                <FindBar onClose={startWriting} />
+                {/* 手机上收起就是不找了，不弹键盘 */}
+                <FindBar onClose={() => platform.desktop && startWriting()} />
+            </If>
+            <If when={!platform.desktop}>
+                <SelectText />
+            </If>
+        </View>
+    );
+}
+
+/** 输入框右上方的圆按钮，回到最新的一条；有没看到的就写着几条。 */
+function Latest(props: { unseen: number; onPress: () => void }) {
+    const motion = createMotion({ enter: FADE });
+    return (
+        <View class="absolute right-0" style={{ top: -52, ...motion.style }}>
+            <Press
+                accessibilityLabel={
+                    props.unseen > 0 ? `回到最新，${props.unseen} 条没看` : '回到最新'
+                }
+                onPress={props.onPress}
+                hitSlop={4}
+                class="h-10 w-10 items-center justify-center rounded-full border-2 border-line bg-card active:bg-muted"
+            >
+                <Icon name="down" size={20} class="tint-mine-line" />
+            </Press>
+            <If when={props.unseen > 0}>
+                <View
+                    class="absolute -top-[6px] -right-[6px] h-[18px] min-w-[18px] items-center rounded-full bg-primary px-[5px]"
+                    style={{ pointerEvents: 'none' }}
+                >
+                    <Text class="text-[11px] leading-[18px] font-semibold text-primary-foreground tabular-nums">
+                        {props.unseen}
+                    </Text>
+                </View>
             </If>
         </View>
     );

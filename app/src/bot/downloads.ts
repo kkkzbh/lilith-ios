@@ -1,5 +1,5 @@
 /** 对话里的图片和语音，还有她的素材：带着密钥下载到手机上，下载过的不再下载。 */
-import { type Accessor, Clipboard, type Signal, signal, type ViewRef } from 'nsh';
+import { type Accessor, Clipboard, platform, type Signal, signal, type ViewRef } from 'nsh';
 import { FileDialog, openPath } from 'nsh/desktop';
 import { Files } from 'lilith-native';
 import { Share } from 'nsh-extra';
@@ -51,7 +51,7 @@ export async function saveAs(bot: Bot, file: AppFile): Promise<void> {
 
 /** 用电脑上默认的程序打开。 */
 export async function openOutside(bot: Bot, file: AppFile): Promise<void> {
-    await openPath(await Files.named(await original(bot, file), file.name));
+    await openPath(await named(bot, file));
 }
 
 /** 把一张图放进剪贴板。 */
@@ -59,14 +59,26 @@ export async function copyPicture(bot: Bot, file: AppFile): Promise<void> {
     await Clipboard.writeImage(await Files.picture(await original(bot, file)));
 }
 
+/** 能不能存进系统的相册：图片和视频，在 iPhone 上。 */
+export const hasAlbum = ({ mime }: AppFile): boolean =>
+    platform.os === 'ios' && /^(image|video)\//.test(mime);
+
+/** 存进系统的相册。 */
+export async function saveToAlbum(bot: Bot, file: AppFile): Promise<void> {
+    await Files.album(await named(bot, file), file.mime.startsWith('video/'));
+}
+
+/** 一个文件在本机的路径，叫它本来的名字；没下载过的先下载。 */
+export const named = async (bot: Bot, file: AppFile): Promise<string> =>
+    Files.named(await original(bot, file), file.name);
+
 /**
  * 手机上打开系统的分享菜单，交给别的 App 或者存下来。
  *
  * @param anchor - 点的是哪里，平板上菜单从那里弹出来。
  */
 export async function share(bot: Bot, file: AppFile, anchor?: ViewRef): Promise<void> {
-    const src = await original(bot, file);
-    await Share.show({ files: [await Files.named(src, file.name)], anchor });
+    await Share.show({ files: [await named(bot, file)], anchor });
 }
 
 /** 下载过的一个文件在本机的地址；没下载过时为 null。 */

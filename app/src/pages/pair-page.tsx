@@ -12,6 +12,7 @@ import {
     View,
 } from 'nsh';
 import { Input } from 'nsh/base';
+import { AppSettings } from 'nsh/mobile';
 import { account } from '../bot/account';
 import { hostOf, readAddress } from '../bot/client';
 import { complain, going, join, trouble } from '../bot/joining';
@@ -25,18 +26,28 @@ const Scanner = nativeComponent<
 >('lilith.scanner', { props: [], events: ['code', 'failed'] });
 
 export function PairPage() {
-    return platform.desktop ? <Writing /> : <Scanning />;
+    /** 手机上不扫码，改成打字。 */
+    const typing = signal(platform.desktop);
+    return (
+        <If when={typing()} else={<Scanning onType={() => typing.set(true)} />}>
+            <Writing onScan={platform.desktop ? null : () => typing.set(false)} />
+        </If>
+    );
 }
+
+/** 没到 Bot 那里的，隔多久再试（毫秒）。 */
+const AGAIN_MS = 1_500;
 
 /** 正在连哪里；连上了、对话还没画好时也算，这一页还盖在上面。 */
 const joining = () => going() ?? account()?.base ?? null;
 
-/** 照填的地址连；`text` 不是能连的地址时说明原因。 */
-async function connect(text: string): Promise<void> {
+/** 照填的地址连；`text` 不是能连的地址时说明原因。返回没连上的原因里，再试一次有没有用。 */
+async function connect(text: string): Promise<boolean> {
     try {
-        await join(readAddress(text));
+        return (await join(readAddress(text)))?.again === true;
     } catch (error) {
         complain({ text: (error as Error).message });
+        return false;
     }
 }
 
@@ -47,8 +58,8 @@ async function pasted(): Promise<string | null> {
     return text || null;
 }
 
-/** 电脑上：打字、粘贴都行，回车就连。 */
-function Writing() {
+/** 打字、粘贴都行，回车就连。`onScan`：手机上回去扫码。 */
+function Writing(props: { onScan: (() => void) | null }) {
     const words = signal('');
     const busy = () => joining() !== null;
     const paste = async () => {
@@ -67,16 +78,19 @@ function Writing() {
         else if (trouble()) field?.focus();
     });
     return (
-        <View class="flex-1 items-center justify-center bg-background px-6">
+        <View
+            class="flex-1 items-center justify-center bg-background px-6"
+            style={{ paddingBottom: 'env(keyboard-inset-height)' }}
+        >
             <View class="w-full max-w-[420px] items-center">
                 <Face size={96} />
                 <Text role="header" class="mt-5 text-[24px] font-bold text-foreground">
                     连接 Bot
                 </Text>
                 <Text class="mt-2 mb-6 text-center text-[15px] leading-6 text-secondary-foreground">
-                    {
-                        '打开 Bot 网页的设置，在“设备”里点“添加设备”，\n再点“在这台设备的客户端里打开”，或者把地址填到这里。'
-                    }
+                    {props.onScan
+                        ? '在电脑上打开 Bot 网页的设置，在“设备”里点“添加设备”，把地址填到这里。'
+                        : '打开 Bot 网页的设置，在“设备”里点“添加设备”，\n再点“在这台设备的客户端里打开”，或者把地址填到这里。'}
                 </Text>
                 <Input
                     ref={(view: InputRef) => (field = view)}
@@ -108,21 +122,25 @@ function Writing() {
                     </View>
                 </View>
                 <Progress />
+                <If when={props.onScan}>
+                    {(scan) => <Button quiet label="扫描二维码" onPress={() => scan()()} />}
+                </If>
             </View>
         </View>
     );
 }
 
-/** 手机上：扫码，或者粘贴地址。 */
-function Scanning() {
+/** 手机上：扫码，或者粘贴地址。`onType`：改成打字。 */
+function Scanning(props: { onType: () => void }) {
     /** 相机用不了的原因。 */
-    const blind = signal<string | null>(null);
-    /** 试过的不再试：码只能用一次，相机却会一直认出同一个。 */
+    const blind = signal<{ readonly text: string; readonly denied: boolean } | null>(null);
+    /** 试过的不再试：码只能用一次，相机却会一直认出同一个。没到 Bot 那里的不算用过。 */
     let tried = '';
     const seen = async (text: string) => {
         if (joining() !== null || text === tried) return;
         tried = text;
-        await connect(text);
+        if (!(await connect(text))) return;
+        setTimeout(() => (tried = ''), AGAIN_MS);
     };
     const paste = async () => {
         const text = await pasted();
@@ -153,17 +171,25 @@ function Scanning() {
                             <View class="items-center gap-3 px-6">
                                 <Face size={88} />
                                 <Text class="text-center text-[15px] text-muted-foreground">
-                                    {blind()}
+                                    {blind()?.text}
                                 </Text>
+                                <If when={blind()?.denied && AppSettings.available()}>
+                                    <Button
+                                        quiet
+                                        label="打开系统设置"
+                                        onPress={() => void AppSettings.open()}
+                                    />
+                                </If>
                             </View>
                         }
                     >
                         <Scanner
                             onCode={({ text }) => void seen(text)}
                             onFailed={({ denied, message }) =>
-                                blind.set(
-                                    denied ? '在系统设置里允许使用相机，或者粘贴地址' : message,
-                                )
+                                blind.set({
+                                    denied,
+                                    text: denied ? '没有允许使用相机' : message,
+                                })
                             }
                             style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
                         />
@@ -171,12 +197,24 @@ function Scanning() {
                 </View>
                 <Progress />
             </View>
-            <Button
-                quiet
-                label="粘贴连接地址"
-                disabled={joining() !== null}
-                onPress={() => void paste()}
-            />
+            <View class="flex-row gap-3">
+                <View class="flex-1">
+                    <Button
+                        quiet
+                        label="粘贴连接地址"
+                        disabled={joining() !== null}
+                        onPress={() => void paste()}
+                    />
+                </View>
+                <View class="flex-1">
+                    <Button
+                        quiet
+                        label="输入地址"
+                        disabled={joining() !== null}
+                        onPress={props.onType}
+                    />
+                </View>
+            </View>
         </View>
     );
 }

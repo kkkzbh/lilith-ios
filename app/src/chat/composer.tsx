@@ -29,6 +29,7 @@ import { foldBeside, spoken, write } from '../figure/beside';
 import { listen, takeSaid } from '../portrait/live';
 import { fold } from '../routes';
 import { Bubble, LINE } from '../ui/bubble';
+import { feel } from '../ui/feel';
 import { IconButton, IconMenu } from '../ui/button';
 import { Icon } from '../ui/icon';
 import { InkIcon } from '../ui/ink-icon';
@@ -125,6 +126,7 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
         // 别的系统上，没上屏的字已经算在里面发出去了，不留在框里
         if (composing()) field?.commitComposition();
         void refill.play(REFILL);
+        feel.sent();
         spoken();
     };
     // 断开过再连上时也问，Bot 可能更新了

@@ -25,6 +25,9 @@ import { Bar, SYSTEM_HEADER } from './frame';
 import { Unready } from './unready';
 import { wishOf } from './wish';
 
+/** 网页视图的进程没了。 */
+export const ENDED = 'ERR_NSH_WEBVIEW_TERMINATED';
+
 /** 各项见 {@link WebRoute}。 */
 export function WebPage(props: Omit<WebRoute, 'page'>) {
     /** `unshowable`：网页视图显示不了这种文件。 */
@@ -79,8 +82,10 @@ export function WebPage(props: Omit<WebRoute, 'page'>) {
                             load();
                         }}
                         onLoad={() => state.set('shown')}
-                        onError={({ message }) => {
+                        onError={({ message, code }) => {
                             console.warn(`网页没打开：${message}`);
+                            // 内存紧张时系统把它收走了，页面一片空白
+                            if (code === ENDED) return load();
                             // 已经打开了的，里面的某一步没成由网页自己说
                             if (state() === 'loading') state.set('failed');
                         }}

@@ -28,8 +28,10 @@ finish() {
 
 # 调试用的外壳：界面从电脑上的开发服务来，其余和正式的一样
 if [[ " $WHAT " == *" host "* ]]; then
-    package=$(sed -n 's/^name = "\(.*\)"$/\1/p' .nsh/rust/ios-host/Cargo.toml | head -1)
-    cargo build --manifest-path .nsh/rust/Cargo.toml -p "$package" --target aarch64-apple-ios --profile runner
+    # 打包时已经写好了各种外壳的源码，只是没编
+    made=.nsh/rust-describe
+    package=$(sed -n 's/^name = "\(.*\)"$/\1/p' "$made/ios-host/Cargo.toml" | head -1)
+    cargo build --manifest-path "$made/Cargo.toml" -p "$package" --target aarch64-apple-ios --profile runner
     cp -R "$out/Lilith.app" "$out/Host.app"
     cp "$CARGO_TARGET_DIR/aarch64-apple-ios/runner/$package" "$out/Host.app/Lilith"
     finish Host

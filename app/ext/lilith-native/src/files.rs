@@ -11,7 +11,7 @@ use nsh_core::{platform::clipboard::data_uri, prelude::*};
 use serde::Deserialize;
 
 use crate::{
-    disk,
+    album, disk,
     net::{self, Broken},
 };
 
@@ -95,6 +95,11 @@ impl Files {
         let path = local(&src)?;
         settled(blocking(move || fs::copy(path, to)).await)?;
         Ok(())
+    }
+
+    /// 把下载好的一张图片、一段视频（`video`）存进系统的相册。没有相册、对方不让时说明原因。
+    pub async fn album(src: String, video: bool) -> Result<(), String> {
+        album::keep(local(&src)?, video).await
     }
 
     /// 把下载好的一个文件存进电脑的“下载”文件夹，有同名的就像浏览器那样在后面写上 (1)；返回存成了哪个文件。

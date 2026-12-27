@@ -11,6 +11,8 @@ export interface Sheet {
     /** 从这一页再打开一页时，返回按钮上写的；没有时是标题。 */
     readonly back?: () => string | undefined;
     readonly steps: () => readonly AppButton[];
+    /** App 自己加在标题栏上的按钮。 */
+    readonly tool?: () => JSX.Element;
     readonly host: BlockHost;
     readonly body: JSX.Element;
 }

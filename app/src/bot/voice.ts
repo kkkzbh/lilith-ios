@@ -3,7 +3,7 @@ import { AudioPlayer, signal } from 'nsh';
 import type { AppItem } from '../../../src/host/app/contract';
 import { hush } from '../portrait/live';
 import { connected } from './chat';
-import { download } from './downloads';
+import { named } from './downloads';
 import { VoiceTurn } from './floor';
 
 const turns = new VoiceTurn();
@@ -27,7 +27,8 @@ export async function toggleVoice({ id, text, files }: AppItem): Promise<void> {
     playing.set(id);
     const mine = round;
     try {
-        const [src] = await Promise.all([download(connected(), file.url), hush()]);
+        // iPhone 看扩展名认是哪种声音，下载来的那份没有，用它本来的名字
+        const [src] = await Promise.all([named(connected(), file), hush()]);
         while (mine === round) {
             const wait = await turns.take(text, () => mine === round);
             if (wait === 0) break;

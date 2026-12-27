@@ -1,8 +1,9 @@
 /** 她发的一张网页，直接显示在对话里。内容是模型写的，装进不能联网的文档里，和网页是同一份，见 `html-card.ts`。 */
-import { effect, linkedSignal, WebView } from 'nsh';
+import { effect, linkedSignal, WebView, type WebViewRef } from 'nsh';
 import { CARD_HEIGHT, cardDocument, cardHeight } from '../../../src/host/web/client/src/html-card';
 import { connected } from '../bot/chat';
 import { downloadText } from '../bot/downloads';
+import { ENDED } from '../pages/web-page';
 
 const REPORT = '(height)=>window.nsh.postMessage(String(height))';
 /** 量过的高度：翻走再翻回来时先按它占位，对话不会跳。 */
@@ -25,8 +26,12 @@ export function HtmlCard(props: { path: string }) {
         );
         return () => void (current = false);
     });
+    let web: WebViewRef | undefined;
     return (
         <WebView
+            ref={web}
+            // 内存紧张时系统把它收走了，一片空白，重新画一遍
+            onError={({ code }) => code === ENDED && web?.reload()}
             html={page() ?? ''}
             // 只显示这一份，里面的链接打不开别的网页
             allowNavigation={[]}
