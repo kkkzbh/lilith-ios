@@ -1,7 +1,7 @@
 /** 对话里的图片和语音，还有她的素材：带着密钥下载到手机上，下载过的不再下载。 */
 import { type Accessor, Clipboard, platform, type Signal, signal, type ViewRef } from 'nsh';
 import { FileDialog, openPath } from 'nsh/desktop';
-import { Files } from 'lilith-native';
+import { Files, Sheets } from 'lilith-native';
 import { Share } from 'nsh-extra';
 import type { AppFile } from '../../../src/host/app/contract';
 import type { Bot } from './client';
@@ -24,9 +24,9 @@ export function keepLocal(file: AppFile, src: string): void {
 /** 还没送到的一个：内容就在这台设备上，地址也是本机的。 */
 export const isHere = ({ url }: AppFile): boolean => url.startsWith('file:');
 
-/** 下载一个文件，返回在本机的地址。 */
-export function download(bot: Bot, path: string): Promise<string> {
-    return Files.download(bot.url(path), bot.account.key, fileName(path));
+/** 下载一个文件，返回在本机的地址。`size` 是它有多大，知道就给。 */
+export function download(bot: Bot, path: string, size?: number): Promise<string> {
+    return Files.download(bot.url(path), bot.account.key, fileName(path), size);
 }
 
 /** 下载一个文本文件，返回内容。 */
@@ -36,7 +36,7 @@ export async function downloadText(bot: Bot, path: string): Promise<string> {
 
 /** 一个文件的原件在本机的地址；还没送到的本来就在，别的先下载。 */
 const original = async (bot: Bot, file: AppFile) =>
-    isHere(file) ? file.url : download(bot, file.url);
+    isHere(file) ? file.url : download(bot, file.url, file.size);
 
 /** 存进电脑的“下载”文件夹，像浏览器那样不用问；返回存成了哪个文件。 */
 export async function saveFile(bot: Bot, file: AppFile): Promise<string> {
@@ -71,6 +71,26 @@ export async function saveToAlbum(bot: Bot, file: AppFile): Promise<void> {
 /** 一个文件在本机的路径，叫它本来的名字；没下载过的先下载。 */
 export const named = async (bot: Bot, file: AppFile): Promise<string> =>
     Files.named(await original(bot, file), file.name);
+
+/** 正在下载的一个文件收到了几成，从 0 到 1；没在下时是 0。 */
+export const receivedOf = ({ url, size }: AppFile): number =>
+    size > 0 ? Math.min(1, Files.passed(fileName(url)) / size) : 0;
+
+/**
+ * iPhone 上用系统看文件的那一页打开，没下载过的先下载。
+ *
+ * @param from - 看起来是从哪里放大出来的。
+ * @param wanted - 下载好以后还要不要看。
+ */
+export async function view(
+    bot: Bot,
+    file: AppFile,
+    from: ViewRef | undefined,
+    wanted: () => boolean,
+): Promise<void> {
+    const path = await named(bot, file);
+    if (wanted()) await Sheets.view(path, from);
+}
 
 /**
  * 手机上打开系统的分享菜单，交给别的 App 或者存下来。

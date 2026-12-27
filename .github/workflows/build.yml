@@ -20,7 +20,8 @@ permissions:
     contents: read
 
 env:
-    NSH_VERSION: v0.11.1
+    # 上游的哪一个提交，我们的改动接在它后面；命令行工具是同一天的 nightly，留了一份在这个仓库的 release 里
+    NSH_COMMIT: 9253387c79d17794fc286892e10a3f89dab2c6ec
     DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     CARGO_INCREMENTAL: '0'
     # 源码和编译出来的东西放在一起缓存：没变的文件保留原来的时间，Cargo 才不会重编
@@ -51,7 +52,7 @@ jobs:
               run: |
                   rustup target add aarch64-apple-ios
                   mkdir -p "$WORK" "$RUNNER_TEMP/nsh-cli" && cd "$RUNNER_TEMP/nsh-cli"
-                  gh release download "$NSH_VERSION" --repo longbridge/nsh --pattern 'nsh-macos-arm64.tar.gz*'
+                  gh release download "nsh-${NSH_COMMIT::7}" --repo "$GITHUB_REPOSITORY" --pattern 'nsh-macos-arm64.tar.gz*'
                   shasum -a 256 -c nsh-macos-arm64.tar.gz.sha256
                   tar -xzf nsh-macos-arm64.tar.gz
                   echo "$PWD/nsh/bin" >> "$GITHUB_PATH"

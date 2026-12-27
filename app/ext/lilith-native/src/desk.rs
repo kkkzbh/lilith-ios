@@ -4,6 +4,8 @@
 //! Wayland 不把窗口告诉普通程序，KDE 上由放进窗口管理器的一段脚本告诉；别的桌面说不上来，她照样在，只是不站窗口、不看
 //! 远处的鼠标。
 
+// 别的系统上看不出在做什么
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
 mod doing;
 mod games;
 #[cfg(target_os = "linux")]

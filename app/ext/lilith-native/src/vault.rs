@@ -96,36 +96,8 @@ impl Fake for MemoryVault {
 }
 
 #[cfg(target_vendor = "apple")]
-mod store {
-    use security_framework::passwords::{
-        delete_generic_password, get_generic_password, set_generic_password,
-    };
-
-    const SERVICE: &str = "cn.kkkzbh.lilith";
-    /// `errSecItemNotFound`。
-    const NOT_FOUND: i32 = -25300;
-
-    pub fn read(name: &str) -> Result<Option<String>, String> {
-        match get_generic_password(SERVICE, name) {
-            Ok(value) => String::from_utf8(value)
-                .map(Some)
-                .map_err(|error| error.to_string()),
-            Err(error) if error.code() == NOT_FOUND => Ok(None),
-            Err(error) => Err(error.to_string()),
-        }
-    }
-
-    pub fn write(name: &str, value: &str) -> Result<(), String> {
-        set_generic_password(SERVICE, name, value.as_bytes()).map_err(|error| error.to_string())
-    }
-
-    pub fn remove(name: &str) -> Result<(), String> {
-        match delete_generic_password(SERVICE, name) {
-            Err(error) if error.code() != NOT_FOUND => Err(error.to_string()),
-            _ => Ok(()),
-        }
-    }
-}
+#[path = "vault/apple.rs"]
+mod store;
 
 #[cfg(target_os = "android")]
 #[path = "vault/android.rs"]

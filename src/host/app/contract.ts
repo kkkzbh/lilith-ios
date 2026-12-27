@@ -13,6 +13,9 @@
  * - `GET /stream?cursor=`：SSE，每帧是一个 {@link AppUpdate}。第一帧补上 `cursor` 之后错过的一切，之后
  *   有变化就推。每 25 秒有一行注释，久等不到就是断了。
  * - `GET /items?before=<seq>&limit=`：往前翻，返回 {@link AppPage}。
+ * - `GET /news?after=<seq>&sent=&wait=`：App 看不见时问有什么要提醒对方的，返回 {@link AppNews}。`after` 是 App 离开前对话
+ *   到哪一条了，`sent` 是那时还在送的消息的编号，用逗号隔开。`wait` 是等到有几句要提醒的再回答，做着的事都做完了、
+ *   一直没有新的话时也回答；等的时候每隔一阵有一个空行，回答在最后一行。
  * - `POST /messages` `{ id, text, files, said? }`：发消息，`id` 由 App 生成，重发不会重复，返回 202 `{ item }`。
  *   `said` 是她刚才在 App 里随口说的几句（见 {@link AppScript}），智能体自己还不知道。
  * - `POST /stop`：停下正在回的这一次。
@@ -41,7 +44,11 @@
  * - `POST /watch/end` `{ play }`：游戏关掉了，`play` 见 {@link AppWatched}。
  * - `POST /files`：上传，请求体是文件内容，`content-type` 是类型，`x-file-name` 是 URL 编码的文件名，返回
  *   201 `{ file }`。
- * - `GET /files/<id>`、`GET /files/<id>/preview`：原文件，和缩到适合手机看的图片；内容不会变。
+ * - `POST /pieces/<编号>?at=&size=`：大文件分几次传，断了能接着传。编号由 App 生成；`at` 是这一段从第几个字节开始，要接在
+ *   已经收到的后面，接不上返回 `wrong_place`（409）；`size` 是整份多大。别的和 `POST /files` 一样，返回
+ *   {@link AppPieces}。`GET /pieces/<编号>` 问收到哪里了。
+ * - `GET /files/<id>`、`GET /files/<id>/preview`：原文件，和缩到适合手机看的图片；内容不会变。认得
+ *   `Range`，一次要一段。
  * - `GET /groups/<群号>/avatar`：设置里列着的一个群的头像，由 Bot 向 QQ 要来转一手。
  *
  * 请求带 `Authorization: Bearer <密钥>`。地址都从服务的根开始写。出错时返回
@@ -92,6 +99,41 @@ export interface AppPage {
     readonly items: readonly AppItem[];
     /** 更早的还有没有。 */
     readonly more: boolean;
+}
+
+/** 分几次传的一份到哪一步了：Bot 收到了多少字节，收齐了的是那个文件。 */
+export type AppPieces = { readonly held: number } | { readonly file: AppFile };
+
+/** App 看不见时要提醒对方的。 */
+export interface AppNews {
+    /** 智能体叫什么。 */
+    readonly name: string;
+    /** 对话到哪一条了，下次从这里往后问。 */
+    readonly seq: number;
+    /** 对方还没看到的，从早到晚。 */
+    readonly notices: readonly AppNotice[];
+    /** 正在回话，或者有任务在做，多半一会儿还有。 */
+    readonly busy: boolean;
+    /** 接下来到点一定会说的提醒，App 交给系统按时响；没写在里面的都取消。 */
+    readonly reminders: readonly AppReminder[];
+    /** 下一次可能有事的时间（毫秒）；没有安排时为 null。 */
+    readonly next: number | null;
+}
+
+/** 要提醒的一句。 */
+export interface AppNotice {
+    readonly seq: number;
+    readonly text: string;
+    /** 是哪个提醒到点了：编号和时间；App 已经按时响过的不用再说。 */
+    readonly due?: { readonly id: string; readonly at: number };
+}
+
+/** 接下来的一个提醒。 */
+export interface AppReminder {
+    readonly id: string;
+    readonly title: string;
+    /** 接下来的几次（毫秒），从早到晚。 */
+    readonly times: readonly number[];
 }
 
 /** 智能体是谁、长什么样。安装包里带着打包那台电脑上的一份，和这里是同一版时不用再下载。 */

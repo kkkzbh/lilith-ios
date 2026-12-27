@@ -1,5 +1,5 @@
 /** 她写的 Markdown，按对话里的字号排。 */
-import { Clipboard, colorScheme, effect, openUrl, signal, Text, View } from 'nsh';
+import { Clipboard, colorScheme, effect, signal, Text, View } from 'nsh';
 import {
     TextView,
     type TextViewCodeBlock,
@@ -11,6 +11,7 @@ import {
 import type { AppItem } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
 import { openPage } from '../routes';
+import { browse } from '../ui/browse';
 import { HOVER } from '../ui/hover';
 import { Press } from '../ui/press';
 
@@ -32,7 +33,7 @@ function follow(url: string): void {
     // Bot 自己的网页在 App 里打开，别的交给浏览器
     if (url.startsWith('/agent/')) openPage(url);
     else if (url.startsWith(`${base}/agent/`)) openPage(url.slice(base.length));
-    else if (OUTWARD.test(url)) void openUrl(url);
+    else if (OUTWARD.test(url)) browse(url);
 }
 
 /** 用得上 Markdown 或者带着网址的才按 Markdown 画，平常说话直接画字，省一遍解析。 */

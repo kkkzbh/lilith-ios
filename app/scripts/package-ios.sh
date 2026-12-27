@@ -24,7 +24,7 @@ while (($#)); do
 done
 
 version=$(node -p "require('./app/nsh.json').version.split('.', 2).join('.')").$(git rev-list --count HEAD)
-base=$(sed -n 's/.*NSH_VERSION: *//p' app/ios/build.yml)
+base=$(sed -n 's/^ *NSH_COMMIT: *//p' app/ios/build.yml)
 clone=${XDG_CACHE_HOME:-$HOME/.cache}/bot/lilith-ios
 
 # 仓库里只放编译要用的：App、它用到的几个共用文件和 nsh 的改动

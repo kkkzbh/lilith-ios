@@ -26,16 +26,10 @@ const fresh = mkdtempSync(join(tmpdir(), 'nsh-'));
 const git = (...args) =>
     execFileSync('git', ['-c', 'advice.detachedHead=false', ...args], { stdio: 'inherit' });
 
-git(
-    'clone',
-    '--quiet',
-    '--depth',
-    '1',
-    '--branch',
-    process.env.NSH_VERSION,
-    'https://github.com/longbridge/nsh',
-    fresh,
-);
+const upstream = 'https://github.com/longbridge/nsh';
+git('init', '--quiet', fresh);
+git('-C', fresh, 'fetch', '--quiet', '--depth', '1', upstream, process.env.NSH_COMMIT);
+git('-C', fresh, 'checkout', '--quiet', 'FETCH_HEAD');
 git('-C', fresh, 'apply', '--whitespace=nowarn', resolve(here, 'nsh.patch'));
 rmSync(join(fresh, '.git'), { recursive: true });
 const config = join(work, 'app/nsh.json');

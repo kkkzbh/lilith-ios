@@ -5,7 +5,7 @@ import { Image, Picker, platform } from 'nsh';
 import { type MenuButtonItem } from 'nsh/base';
 import { FileDialog } from 'nsh/desktop';
 import { Camera } from 'nsh-extra';
-import { type Kept, Outbox } from 'lilith-native';
+import { type Kept, Outbox, type Picked, Sheets } from 'lilith-native';
 import type { Attachment } from '../bot/outbox';
 import { MENU_ICONS } from '../ui/menu-icons';
 
@@ -43,6 +43,9 @@ export async function pick(source: string, room: number): Promise<Coming[]> {
         const paths = room > 1 ? await FileDialog.openFiles() : [await FileDialog.openFile()];
         return paths.flatMap((path) => (path ? [onDisk(path)] : []));
     }
+    if (source === 'album' && platform.os === 'ios') {
+        return (await Sheets.gallery(room)).map(chosen);
+    }
     if (source === 'album') {
         const images = await Picker.pickImages({ ...PHOTO, multiple: true, limit: room });
         return images.map(({ file }) => given(file));
@@ -53,6 +56,15 @@ export async function pick(source: string, room: number): Promise<Coming[]> {
     }
     return (await Picker.pickFiles({ multiple: true, limit: room })).map(given);
 }
+
+/** iPhone 上从图库里挑的一个；内容系统还在取，也许要从 iCloud 上下来。 */
+const chosen = ({ id, name, video }: Picked): Coming => ({
+    name: name || (video ? '视频' : '照片'),
+    async take(key) {
+        const one = await Sheets.loaded(id);
+        return kept(key, one.name, Outbox.adopt(key, one.path, one.mime));
+    },
+});
 
 /** 没选成的原因，写给人看。 */
 export function whyNot(error: unknown): string {

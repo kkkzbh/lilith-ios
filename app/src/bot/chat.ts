@@ -3,6 +3,7 @@
  * 以后接着送。
  */
 import {
+    type Accessor,
     batch,
     computed,
     effect,
@@ -15,6 +16,7 @@ import {
     wakeCount,
 } from 'nsh';
 import { Application } from 'nsh/desktop';
+import { Away } from 'lilith-native';
 import type {
     AppActed,
     AppAgent,
@@ -137,7 +139,7 @@ const unsettled = new Map<string, Unsettled>();
 
 let noticing: (moment: Moment) => void = () => {};
 let showing = () => {};
-let changing: (pages: readonly string[] | null) => void = () => {};
+const changing: ((pages: readonly string[] | null) => void)[] = [];
 /** `missed` 是断开期间来的，重新连上时一起补上。 */
 type OnNews = (items: readonly AppItem[], missed: boolean) => void;
 const telling: OnNews[] = [];
@@ -151,7 +153,7 @@ export function onMoment(listener: (moment: Moment) => void): void {
  * 对话以外的页面变了时告诉它们。`pages` 是地址的第一段；刚接上连接时为 null，断开期间哪一页都可能变过。
  */
 export function onChanged(listener: (pages: readonly string[] | null) => void): void {
-    changing = listener;
+    changing.push(listener);
 }
 
 /** 智能体要看一眼对方正在玩的游戏时告诉它。 */
@@ -180,6 +182,12 @@ export const hasEarlier = () => conversation().more;
 export const lastSent = () => lastSentNow();
 /** 还有几句收到了、没轮到显示。 */
 export const revealing = () => waiting().size > 0;
+/** 对话到哪一条了；还没有时为 0。 */
+export const latest = computed(() => conversation().items.at(-1)?.seq ?? 0);
+/** 还在送的消息的编号。 */
+export const unsent = computed<readonly string[]>(() =>
+    outgoing().flatMap(({ item, failure }) => (failure === null ? [item.id] : [])),
+);
 /** 有没有等着对方回应的事。 */
 export const asking = computed(() =>
     conversation().items.some(({ card }) => card?.until !== undefined && card.until > Date.now()),
@@ -237,12 +245,14 @@ export function connected(): Bot {
 /** 从打开 App 起一直跟着连上的 Bot 走。在界面的入口里叫一次。 */
 export function startChat(): void {
     const unpacked = unpack();
+    const over = signal<Accessor<boolean>>(() => true);
+    void Away.over().then((read) => over.set(read));
     /**
-     * 手机上看不见时不连：系统会掐断连接，回到前台再接着补。电脑上最小化了也连着，好提醒新到的话。换了网络、电脑
-     * 睡醒了都重新连。
+     * 手机上看不见、系统也不再给工夫时不连：连接会被掐断，回到前台再接着补。电脑上最小化了也连着，好提醒新到的话。换了
+     * 网络、电脑睡醒了都重新连。
      */
     const reach = computed(() =>
-        lifecycle() === 'background' && !platform.desktop
+        lifecycle() === 'background' && over()() && !platform.desktop
             ? null
             : `${network().kind} ${wakeCount()}`,
     );
@@ -397,6 +407,7 @@ function forget(): void {
     startOver();
     void Storage.removeItem(STORED);
     forgetDownloads();
+    Away.forget();
 }
 
 /** 收下一帧。接上连接之后新到的几句，一句一句地出现。 */
@@ -433,7 +444,9 @@ function receive(update: AppUpdate, first: boolean): void {
     if (spoken || happened.length > 0) noticing({ happened, spoken });
     if (news.length > 0) for (const tell of telling) tell(news, first);
     if (update.picture) showing();
-    if (first || update.changed) changing(first ? null : update.changed!);
+    if (first || update.changed) {
+        for (const tell of changing) tell(first ? null : update.changed!);
+    }
     // 只是进度变了不用存；位置旧一点也没关系，下次多补几条
     if (update.items || update.reset || update.agent) saveSoon();
 }

@@ -1794,6 +1794,7 @@ version = "0.1.0"
 dependencies = [
  "block2",
  "bytemuck",
+ "core-foundation",
  "dirs",
  "dispatch2",
  "gio",
@@ -1807,17 +1808,21 @@ dependencies = [
  "nsh-engine",
  "nsh-gpu",
  "nsh-platform-android",
+ "nsh-platform-apple",
  "nsh-platform-ios",
  "nsh-platform-linux",
  "objc2",
  "objc2-av-foundation",
+ "objc2-background-tasks",
  "objc2-foundation",
  "objc2-photos",
  "objc2-quartz-core",
  "objc2-ui-kit",
+ "objc2-user-notifications",
  "pipewire",
  "rqrr",
  "security-framework",
+ "security-framework-sys",
  "serde",
  "serde_json",
  "tokio",
@@ -2205,8 +2210,6 @@ dependencies = [
 [[package]]
 name = "nsh-platform-apple"
 version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d461373cb53d74d049e0f74833217d8b8ec6b502a6d5e8b02f9b316b222e46b5"
 dependencies = [
  "block2",
  "cc",
@@ -2232,8 +2235,6 @@ dependencies = [
 [[package]]
 name = "nsh-platform-ios"
 version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd1ef29817bf1f99b75e12a64416fc71b11005c0ea6d19f936a5d97165c4f22c"
 dependencies = [
  "block2",
  "dispatch2",
@@ -2336,6 +2337,19 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "objc2-quartz-core",
+]
+
+[[package]]
+name = "objc2-background-tasks"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ddeb0eb84c1714d4f50e5dc29cca57628c12cc40445a099c0cf05f4ee538473"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2",
+ "dispatch2",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -2465,6 +2479,18 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "objc2-quartz-core",
+]
+
+[[package]]
+name = "objc2-user-notifications"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
+dependencies = [
+ "bitflags 2.13.2",
+ "block2",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -4737,3 +4763,7 @@ checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
 dependencies = [
  "zune-core",
 ]
+
+[[patch.unused]]
+name = "nsh-extra"
+version = "0.11.1"

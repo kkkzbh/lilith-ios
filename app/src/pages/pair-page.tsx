@@ -5,7 +5,6 @@ import {
     type InputRef,
     type JSX,
     nativeComponent,
-    openUrl,
     platform,
     signal,
     Text,
@@ -17,6 +16,7 @@ import { account } from '../bot/account';
 import { hostOf, readAddress } from '../bot/client';
 import { complain, going, join, trouble } from '../bot/joining';
 import { FIELD } from '../blocks/field';
+import { browse } from '../ui/browse';
 import { Button } from '../ui/button';
 import { Face } from '../ui/portrait';
 
@@ -240,7 +240,7 @@ function Progress(): JSX.Element {
                                         <Button
                                             quiet
                                             label="打开这个网页"
-                                            onPress={() => void openUrl(page())}
+                                            onPress={() => browse(page())}
                                         />
                                     )}
                                 </If>

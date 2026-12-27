@@ -49,4 +49,9 @@ for (const icon of ['icon.png', 'icon-full.png']) {
     rmSync(join(icons, icon), { force: true });
     if (existsSync(join(dir, icon))) copyFileSync(join(dir, icon), join(icons, icon));
 }
+// 灵动岛上的样子从探头的她里挑，见 ios/dress.py
+if (peek) {
+    const described = { ...peek, sheet: fileName(peek.sheet) };
+    writeFileSync(join(icons, 'peek.json'), JSON.stringify(described));
+}
 console.log(`放好了 ${files.length} 个文件，打包 App 时会带上`);

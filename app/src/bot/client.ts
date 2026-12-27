@@ -210,7 +210,7 @@ export class Bot {
     async upload<T>(
         send: (url: string, key: string) => Promise<{ status: number; body: string }>,
     ): Promise<T> {
-        const { status, body } = await send(this.url(`${API}/files`), this.account.key);
+        const { status, body } = await send(this.url(API), this.account.key);
         const response = new Response(body || null, { status });
         if (!response.ok) throw await failureOf(response);
         this.onAnswer?.();

@@ -1,5 +1,5 @@
 /** 能做的几种块：按钮和开关、填好再交，挑一个的在 `pick.tsx`。同一串内容里一次只做一件，做着的时候别的都淡下去、点不了。 */
-import { Image, keyboardFrame, openUrl, platform, signal, Text, untracked, View } from 'nsh';
+import { Image, keyboardFrame, platform, signal, Text, untracked, View } from 'nsh';
 import { Input } from 'nsh/base';
 import { write } from '../figure/beside';
 import { room as roomSize } from '../place';
@@ -10,6 +10,7 @@ import { type Attachment, drop, upload } from '../bot/outbox';
 import { type Coming, pick, SOURCES, whyNot } from '../chat/attach';
 import { openPage } from '../routes';
 import { sure } from '../ui/ask';
+import { browse } from '../ui/browse';
 import { Option, OptionFace, QuietOption } from '../ui/option';
 import { MenuButton, Press } from '../ui/press';
 import { slot } from './desk';
@@ -368,7 +369,7 @@ export function Outward(props: PartProps<'link'>) {
             <Option
                 label={props.block().label}
                 after="outward"
-                onPress={() => void openUrl(props.block().url)}
+                onPress={() => browse(props.block().url)}
             />
         </View>
     );

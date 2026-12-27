@@ -9,9 +9,9 @@ import { type Accessor, batch, computed, effect, signal, Storage, untracked } fr
 import { Window } from 'nsh/desktop';
 import { Desk, type Doing, Ears, Files } from 'lilith-native';
 import type { AppItem, AppLife, AppMoment, AppSpeech } from '../../../src/host/app/contract';
+import { unseenOnes } from '../../../src/host/app/notices';
 import { agent, connected, lastSent, link, onNews, replying } from '../bot/chat';
 import { download, picture } from '../bot/downloads';
-import { unseenOnes } from '../bot/unseen';
 import { besides, wordsIn } from '../bot/words';
 import { away, beside, muted, noteSaid, onDesktop, prefetch, takeSaid } from '../portrait/live';
 import { place } from '../place';

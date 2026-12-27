@@ -4,7 +4,10 @@ use std::{
     fmt, fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use nsh_core::{platform::clipboard::data_uri, prelude::*};
@@ -12,7 +15,7 @@ use serde::Deserialize;
 
 use crate::{
     album, disk,
-    net::{self, Broken},
+    net::{self, Broken, Download},
 };
 
 /// 随包带上的她，见 App 的 `pack-skin.mjs`。
@@ -30,15 +33,27 @@ impl Files {
         path.is_file().then(|| address(&path))
     }
 
-    /// 带着密钥 `key` 下载 `url`，存成 `name`，返回在本机的地址。
-    pub async fn download(url: String, key: String, name: String) -> Result<String, String> {
+    /// 带着密钥 `key` 下载 `url`，存成 `name`，返回在本机的地址。`size` 是它有多大，不知道时不给。
+    pub async fn download(
+        url: String,
+        key: String,
+        name: String,
+        size: Option<f64>,
+    ) -> Result<String, String> {
         let path = place(&name)?;
         if path.is_file() {
             return Ok(address(&path));
         }
         let kept = address(&path);
         let request = HttpRequest::get(url).header("Authorization", format!("Bearer {key}"));
-        let (draft, into) = settled(blocking(move || Draft::new(&path)).await)?;
+        let (draft, file) = settled(blocking(move || Draft::new(&path)).await)?;
+        let receiving = Receiving::begin(name);
+        let into = Download {
+            file,
+            path: draft.draft.clone(),
+            size: size.unwrap_or_default() as u64,
+            passed: receiving.passed.clone(),
+        };
         let reply = net::receive(request, into)
             .await
             .map_err(|broken| match broken {
@@ -50,6 +65,13 @@ impl Files {
         }
         draft.done().map_err(|error| reason(&error))?;
         Ok(kept)
+    }
+
+    /// 正在下载的 `name` 收到了多少字节；没在下、说不上来时是零。
+    pub fn passed(name: String) -> f64 {
+        let all = receiving();
+        let one = all.iter().find(|(one, _)| *one == name);
+        one.map_or(0.0, |(_, passed)| passed.load(Ordering::Relaxed) as f64)
     }
 
     /// 把随包带上的她放进缓存，像下载过一样；返回还没连上 Bot 时用的头像。没带的包里返回 null。
@@ -130,6 +152,32 @@ impl Files {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.to_string()),
             _ => Ok(()),
         }
+    }
+}
+
+/// 正在下载的各收到了多少字节。
+static RECEIVING: Mutex<Vec<(String, Arc<AtomicU64>)>> = Mutex::new(Vec::new());
+
+fn receiving() -> MutexGuard<'static, Vec<(String, Arc<AtomicU64>)>> {
+    RECEIVING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// 正在下载的一个，下完、不下了就从 [`RECEIVING`] 里拿掉。
+struct Receiving {
+    passed: Arc<AtomicU64>,
+}
+
+impl Receiving {
+    fn begin(name: String) -> Self {
+        let passed = Arc::<AtomicU64>::default();
+        receiving().push((name, passed.clone()));
+        Self { passed }
+    }
+}
+
+impl Drop for Receiving {
+    fn drop(&mut self) {
+        receiving().retain(|(_, passed)| !Arc::ptr_eq(passed, &self.passed));
     }
 }
 

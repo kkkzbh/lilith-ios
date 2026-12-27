@@ -35,7 +35,8 @@ export async function toggleVoice({ id, text, files }: AppItem): Promise<void> {
             await new Promise((resolve) => setTimeout(resolve, wait));
         }
         if (mine !== round) return;
-        const next = new AudioPlayer(src);
+        // 手机静音时也听得到；别的 App 在放的先停一停，放完接着放
+        const next = new AudioPlayer(src, { session: 'playback' });
         player = next;
         next.on('end', () => finished(next));
         next.on('error', ({ message }) => {

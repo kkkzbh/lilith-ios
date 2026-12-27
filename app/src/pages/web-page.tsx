@@ -2,7 +2,6 @@
 import {
     effect,
     keymap,
-    openUrl,
     platform,
     safeArea,
     signal,
@@ -18,6 +17,7 @@ import type { AppFile } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
 import { iconOf, kindOf, sizeLabel } from '../chat/files';
 import { goBack, type WebRoute } from '../routes';
+import { browse } from '../ui/browse';
 import { IconButton } from '../ui/button';
 import { InkIcon } from '../ui/ink-icon';
 import { OpenOutside, Save, TakeOut } from '../ui/take-out';
@@ -100,7 +100,7 @@ export function WebPage(props: Omit<WebRoute, 'page'>) {
                         onMessage={({ data }) => {
                             const wish = wishOf(data, props);
                             if (wish === 'close') goBack();
-                            else if (wish) void openUrl(wish.open);
+                            else if (wish) browse(wish.open);
                         }}
                         style={{ flex: 1 }}
                     />

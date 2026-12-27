@@ -1,13 +1,13 @@
 /** 消息和卡片里带的文件：图片直接显示，别的写名字。都画在纸上，只有线。 */
-import { Image, platform, Text, View } from 'nsh';
+import { Image, platform, signal, Text, View, type ViewRef } from 'nsh';
 import type { AppFile } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
-import { isHere, previewOf } from '../bot/downloads';
+import { isHere, previewOf, receivedOf, view } from '../bot/downloads';
 import { openFile, openPhotos } from '../routes';
 import { IconButton } from '../ui/button';
 import { InkIcon } from '../ui/ink-icon';
 import { Press } from '../ui/press';
-import { useSaving } from '../ui/take-out';
+import { attempt, useSaving } from '../ui/take-out';
 import { FileActions } from './file-actions';
 import { iconOf, kindOf, sizeLabel } from './files';
 
@@ -71,23 +71,55 @@ function Picture(props: { file: AppFile; group: readonly AppFile[] }) {
 /** 电脑上点开就能看的几种，别的点了直接存下来；手机上都打开，由系统显示。 */
 const VIEWABLE = /^(application\/pdf|text\/plain|audio\/(mpeg|ogg|wav)|video\/mp4)$/;
 
+/** 下载时隔多久（毫秒）看一次收到了几成。 */
+const LOOK_EVERY_MS = 200;
+
+/** iPhone 上点开一个文件：下载好了交给系统看。正在下时再点一下，下好了也不打开。 */
+function useViewing(file: () => AppFile) {
+    /** 收到了几成；没在下时为 null。 */
+    const got = signal<number | null>(null);
+    let round = 0;
+    const open = async (from?: ViewRef) => {
+        const mine = ++round;
+        if (got() !== null) return got.set(null);
+        got.set(0);
+        const looking = setInterval(() => {
+            if (mine === round) got.set(receivedOf(file()));
+        }, LOOK_EVERY_MS);
+        await attempt('没打开', () => view(connected(), file(), from, () => mine === round));
+        clearInterval(looking);
+        if (mine === round) got.set(null);
+    };
+    return { got, open };
+}
+
 /** 不是图片的文件。 */
 function Document(props: { file: AppFile }) {
+    let row: ViewRef | undefined;
     const { step, save } = useSaving(() => props.file);
-    const viewable = () => !platform.desktop || VIEWABLE.test(props.file.mime);
-    const about = () =>
-        step() === 'saved'
-            ? '已存到“下载”'
-            : `${kindOf(props.file)} · ${sizeLabel(props.file.size)}`;
+    const { got, open } = useViewing(() => props.file);
+    const press = () => {
+        if (platform.os === 'ios') void open(row);
+        else if (!platform.desktop || VIEWABLE.test(props.file.mime)) openFile(props.file);
+        else save();
+    };
+    const about = () => {
+        if (step() === 'saved') return '已存到“下载”';
+        if (got()) return `正在下载 ${Math.floor(got()! * 100)}%`;
+        return `${kindOf(props.file)} · ${sizeLabel(props.file.size)}`;
+    };
     return (
         <FileActions file={() => props.file}>
             {() => (
-                <View class="max-w-full flex-row items-stretch border-2 border-line bg-card">
+                <View
+                    ref={(view) => (row = view)}
+                    class="max-w-full flex-row items-stretch border-2 border-line bg-card"
+                >
                     <Press
                         inset
-                        // 还没送到的，Bot 那里打不开
-                        disabled={isHere(props.file)}
-                        onPress={() => (viewable() ? openFile(props.file) : save())}
+                        // 还没送到的，Bot 那里打不开；iPhone 上看的是本机的那份
+                        disabled={isHere(props.file) && platform.os !== 'ios'}
+                        onPress={press}
                         class="group min-w-0 shrink flex-row items-center gap-[10px] py-2 pr-[14px] pl-3 active:bg-muted"
                     >
                         <InkIcon name={iconOf(props.file)} size={26} />

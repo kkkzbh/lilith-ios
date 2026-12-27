@@ -1,26 +1,7 @@
-/** 一条消息用几个字怎么写：系统通知里，和站在桌面上的她的气泡里。 */
+/** 一条消息在站在桌面上的她的气泡里怎么写。 */
 import type { AppItem } from '../../../src/host/app/contract';
+import { plain } from '../../../src/host/app/notices';
 import { onlyWords } from '../../../src/host/app/words';
-
-/** 去掉 Markdown 的记号，只留字。 */
-export function plain(text: string): string {
-    return text
-        .replace(/^(#{1,6}|>)\s+|^```.*$/gm, '')
-        .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-        .replace(/\*\*|__|~~|`/g, '')
-        .replace(/\n{2,}/g, '\n')
-        .trim();
-}
-
-/** 一条消息在通知里怎么写。 */
-export function noticeOf({ kind, text, files, card }: AppItem): string {
-    if (kind === 'sticker') return '[表情]';
-    if (card) return card.title || card.from || '';
-    const words = plain(text);
-    if (words) return words;
-    if (kind === 'voice') return '[语音]';
-    return files.map(({ name, preview }) => (preview ? '[图片]' : `[文件] ${name}`)).join('\n');
-}
 
 /** 一条消息在气泡里写得下的话；只有图片、按钮这些时为空。 */
 export function wordsIn({ card, text }: AppItem): string {

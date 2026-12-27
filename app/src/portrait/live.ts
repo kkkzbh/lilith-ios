@@ -313,7 +313,8 @@ function finish(after: number): void {
 
 /** 念出正写着的那一句。 */
 function utter(voice: string): void {
-    const next = new AudioPlayer(voice);
+    // 不打断手机上正在放的音乐；手机静音时跟着没有声音
+    const next = new AudioPlayer(voice, { session: 'mixWithOthers' });
     player = next;
     // 有配音时说到念完为止
     next.on('end', () => player === next && finish(700));

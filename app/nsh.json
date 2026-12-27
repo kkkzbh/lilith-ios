@@ -68,6 +68,10 @@
                     "100.64.0.0/10": { "NSExceptionAllowsInsecureHTTPLoads": true }
                 }
             },
+            "UIBackgroundModes": ["fetch"],
+            "NSSupportsLiveActivities": true,
+            "BGTaskSchedulerPermittedIdentifiers": ["cn.kkkzbh.lilith.refresh"],
+            "MinimumOSVersion": "26.0",
             "ITSAppUsesNonExemptEncryption": false
         }
     },

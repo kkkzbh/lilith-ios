@@ -3,6 +3,7 @@
 #
 # 用法：ios/build.sh <源码在哪里> <结果放在哪里>；WHAT、FULL、VERSION、BUILD 见 build.yml
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
 work=$1 out=$2
 export CARGO_TARGET_DIR=$work/target
 if [[ $FULL != true ]]; then
@@ -17,7 +18,11 @@ touch "$beside/.cargo-lock"
 export PATH=$beside:$PATH
 cd "$work/app"
 
+# 写错了马上知道，不等编完整个 App
+"$here/island/build.sh" --check
 nsh package App.tsx --target ios --app-version "$VERSION" --build "$BUILD" -o "$out"
+
+"$here/island/build.sh" "$out/Lilith.app"
 
 # 签一个没有身份的签名：SideStore 重签时照着它带上的权限来
 finish() {
@@ -30,6 +35,9 @@ finish() {
 if [[ " $WHAT " == *" host "* ]]; then
     # 打包时已经写好了各种外壳的源码，只是没编
     made=.nsh/rust-describe
+    # 和打包时一样的最低系统版本，否则链接不上
+    IPHONEOS_DEPLOYMENT_TARGET=$(plutil -extract MinimumOSVersion raw "$out/Lilith.app/Info.plist")
+    export IPHONEOS_DEPLOYMENT_TARGET
     package=$(sed -n 's/^name = "\(.*\)"$/\1/p' "$made/ios-host/Cargo.toml" | head -1)
     cargo build --manifest-path "$made/Cargo.toml" -p "$package" --target aarch64-apple-ios --profile runner
     cp -R "$out/Lilith.app" "$out/Host.app"

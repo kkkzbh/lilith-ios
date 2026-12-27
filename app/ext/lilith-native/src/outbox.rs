@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     fs,
     io::{self, Read},
+    ops::Range,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -12,16 +13,21 @@ use std::{
 };
 
 use nsh_core::{picker::image_size, platform::file_mime_type, prelude::*};
+use serde::{Deserialize, de::IgnoredAny};
 use tokio::sync::oneshot;
 
 use crate::{
     disk,
     files::{Draft, address, folder, plain, reason, save, settled},
-    net::{self, Broken, Upload},
+    net::{self, Broken, Reply, Upload},
+    sheets::tray,
 };
 
 /// 一个文件最大多大，和 Bot 收下的一样。
 const MOST_BYTES: u64 = 512 << 20;
+
+/// 比这大的分几次传，一次传这么多：对外的线路一次最多收 100 MB。
+const PIECE: u64 = 64 << 20;
 
 /// 正在传的一个；拿掉就停下。
 struct Sending {
@@ -98,12 +104,34 @@ impl Outbox {
         .map_err(|error| error.to_string())?
     }
 
-    /// 带着密钥 `key` 把存着的 `name` 传到 `url`，在 Bot 那里叫 `called`。内容边读边传，不经过界面。[`Outbox::stop`] 能停下。
+    /// 收下从照片图库里取好的 `from`，它本来就是 App 自己的，挪过来就行。
+    pub async fn adopt(name: String, from: String, mime: String) -> Result<Kept, String> {
+        let path = place(&name)?;
+        if !Path::new(&from).starts_with(tray()) {
+            return Err("这不是从图库里取来的".into());
+        }
+        blocking(move || {
+            let about = fs::metadata(&from);
+            if about.is_ok_and(|about| about.len() > MOST_BYTES) {
+                let _ = fs::remove_file(&from);
+                return Err("太大了".into());
+            }
+            fs::create_dir_all(disk::outbox())
+                .and_then(|()| fs::rename(&from, &path))
+                .and_then(|()| Kept::of(&path, mime))
+                .map_err(|error| format!("存不下来：{}", reason(&error)))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+
+    /// 带着密钥 `key` 把存着的 `name` 传给 Bot，`api` 是它的接口从哪里开始，在它那里叫 `called`。内容边读边传，不经过界面；
+    /// 大的分几次传，断了下次从断的地方接着。[`Outbox::stop`] 能停下。
     ///
     /// 本机的那一份读不出来时，错误的 `code` 是 `unreadable`。
     pub fn send(
         name: String,
-        url: String,
+        api: String,
         key: String,
         called: String,
         mime: String,
@@ -119,18 +147,15 @@ impl Outbox {
             all.insert(name.clone(), Sending { stop, passed });
         }
         Later::new(async move {
-            let request = HttpRequest::new("POST", url)
-                .header("Authorization", format!("Bearer {key}"))
-                .header("Content-Type", mime)
-                .header("X-File-Name", called);
-            let sent = async {
-                let path = place(&name).map_err(io::Error::other)?;
-                let from = blocking(move || fs::File::open(path));
-                let file = from.await.map_err(io::Error::other).flatten()?;
-                net::send(request, Upload { file, passed }).await
+            let to = Address {
+                api,
+                name,
+                key,
+                called,
+                mime,
             };
             let reply = tokio::select! {
-                reply = sent => reply,
+                reply = to.send(PIECE, passed) => reply,
                 _ = stopped => Err(Broken::Net("不传了".into())),
             };
             match reply {
@@ -201,6 +226,94 @@ impl Outbox {
     }
 }
 
+/// 传到哪里、怎么说明传的是什么。
+struct Address {
+    api: String,
+    name: String,
+    key: String,
+    called: String,
+    mime: String,
+}
+
+/// 分几次传的，Bot 说到哪一步了。
+#[derive(Deserialize)]
+struct Pieces {
+    /// 收到了多少字节。
+    #[serde(default)]
+    held: u64,
+    /// 收齐了才有。
+    file: Option<IgnoredAny>,
+}
+
+impl Address {
+    fn request(&self, method: &str, route: &str) -> HttpRequest {
+        HttpRequest::new(method, format!("{}{route}", self.api))
+            .header("Authorization", format!("Bearer {}", self.key))
+    }
+
+    /// 整份传完，比 `piece` 大的分几次；返回 Bot 最后的回答。
+    async fn send(&self, piece: u64, passed: Arc<AtomicU64>) -> Result<Reply, Broken> {
+        let path = place(&self.name).map_err(io::Error::other)?;
+        self.send_from(&path, piece, passed).await
+    }
+
+    async fn send_from(
+        &self,
+        path: &Path,
+        piece: u64,
+        passed: Arc<AtomicU64>,
+    ) -> Result<Reply, Broken> {
+        let size = self.open(path).await?.metadata()?.len();
+        if size <= piece {
+            return self.part("/files", path, 0..size, passed).await;
+        }
+        let route = format!("/pieces/{}", self.name);
+        let mut reply = net::ask(self.request("GET", &route)).await?;
+        loop {
+            // 不是说到哪一步了，就是没做成；收齐了的也交给界面看
+            let Some(held) = held(&reply).filter(|held| *held <= size) else {
+                return Ok(reply);
+            };
+            passed.store(held, Ordering::Relaxed);
+            let part = held..size.min(held + piece);
+            let route = format!("{route}?at={held}&size={size}");
+            reply = self.part(&route, path, part, passed.clone()).await?;
+        }
+    }
+
+    async fn part(
+        &self,
+        route: &str,
+        path: &Path,
+        part: Range<u64>,
+        passed: Arc<AtomicU64>,
+    ) -> Result<Reply, Broken> {
+        let request = self
+            .request("POST", route)
+            .header("Content-Type", self.mime.clone())
+            .header("X-File-Name", self.called.clone());
+        let from = Upload {
+            file: self.open(path).await?,
+            path: path.to_owned(),
+            part,
+            passed,
+        };
+        net::send(request, from).await
+    }
+
+    async fn open(&self, path: &Path) -> Result<fs::File, Broken> {
+        let path = path.to_owned();
+        let file = blocking(move || fs::File::open(path)).await;
+        Ok(file.map_err(io::Error::other).flatten()?)
+    }
+}
+
+/// Bot 说还没收齐时，收到了多少字节。
+fn held(reply: &Reply) -> Option<u64> {
+    let pieces = serde_json::from_slice::<Pieces>(&reply.body).ok()?;
+    (reply.ok() && pieces.file.is_none()).then_some(pieces.held)
+}
+
 fn place(name: &str) -> Result<PathBuf, String> {
     Ok(disk::outbox().join(plain(name)?))
 }
@@ -241,7 +354,84 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+    };
+
     use super::*;
+
+    /// 扮演 Bot：每来一个请求记下它要的是什么、带了什么，照次序回答。
+    fn bot(answers: Vec<&'static str>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = format!("http://{}", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            let one = |answer: &str| {
+                let mut from = BufReader::new(listener.accept().unwrap().0);
+                let (mut asked, mut size) = (String::new(), 0);
+                from.read_line(&mut asked).unwrap();
+                loop {
+                    let mut line = String::new();
+                    from.read_line(&mut line).unwrap();
+                    let line = line.trim_end().to_ascii_lowercase();
+                    if let Some(length) = line.strip_prefix("content-length: ") {
+                        size = length.parse().unwrap();
+                    }
+                    if line.is_empty() {
+                        break;
+                    }
+                }
+                let mut to = from.get_ref();
+                if size > 0 {
+                    to.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap();
+                }
+                let mut body = vec![0; size];
+                from.read_exact(&mut body).unwrap();
+                let length = answer.len();
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n");
+                let mut to = from.get_ref();
+                to.write_all(format!("{head}Connection: close\r\n\r\n{answer}").as_bytes())
+                    .unwrap();
+                let asked = asked.trim_end().trim_end_matches(" HTTP/1.1");
+                format!("{asked} {}", String::from_utf8(body).unwrap())
+            };
+            answers.into_iter().map(one).collect()
+        });
+        (api, served)
+    }
+
+    /// 大的一段一段传，从 Bot 说收到的地方接着；它说收齐了就好了。
+    #[test]
+    fn a_big_file_goes_on_from_what_the_bot_has() {
+        let path = std::env::temp_dir().join(format!("lilith-pieces-{}", std::process::id()));
+        fs::write(&path, "0123456789").unwrap();
+        let whole = r#"{"file":{"id":"f_1"}}"#;
+        let (api, served) = bot(vec![r#"{"held":3}"#, r#"{"held":7}"#, whole]);
+        let to = Address {
+            api,
+            name: "film".into(),
+            key: "secret".into(),
+            called: "film.mp4".into(),
+            mime: "video/mp4".into(),
+        };
+        let passed = Arc::<AtomicU64>::default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build();
+        let sending = to.send_from(&path, 4, passed.clone());
+        let reply = runtime.unwrap().block_on(sending).unwrap();
+        assert_eq!(reply.body, whole.as_bytes());
+        assert_eq!(passed.load(Ordering::Relaxed), 10);
+        assert_eq!(
+            served.join().unwrap(),
+            [
+                "GET /pieces/film ",
+                "POST /pieces/film?at=3&size=10 3456",
+                "POST /pieces/film?at=7&size=10 789",
+            ]
+        );
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn a_copy_that_fails_leaves_nothing_behind() {

@@ -1,9 +1,14 @@
 //! 收发大文件：从磁盘边读边传、边收边写，几百 MB 的也只占一小块内存，内容不经过界面那边。用的是引擎里 `fetch` 背后的
-//! 那套网络库和同一个连接池。手机上没有它，测试里扮演的 Bot 也只收得到整份的：这两处整份收发。
+//! 那套网络库和同一个连接池；iPhone 上用系统的传输。安卓上两样都没有，测试里扮演的 Bot 也只收得到整份的：这两处整份收发。
+
+#[cfg(target_os = "ios")]
+pub mod ios;
 
 use std::{
     fs::File,
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
+    ops::Range,
+    path::PathBuf,
     sync::{Arc, atomic::AtomicU64},
     time::Duration,
 };
@@ -16,9 +21,22 @@ const WHOLE: Duration = Duration::from_secs(300);
 /// 要传的一个文件。
 pub struct Upload {
     pub file: File,
-    /// 交出去了多少字节，边传边加；手机上整份传，一直是零。
-    #[cfg_attr(any(target_os = "ios", target_os = "android"), allow(dead_code))]
+    /// 它在哪里。
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub path: PathBuf,
+    /// 这一次传第几个到第几个字节，不含后一个。
+    pub part: Range<u64>,
+    /// 交出去了多少字节，边传边加；整份传时一直是零。
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub passed: Arc<AtomicU64>,
+}
+
+impl Upload {
+    /// 从那一段的开头读到它的结尾。
+    pub fn open(mut self) -> io::Result<impl Read + Send + 'static> {
+        self.file.seek(SeekFrom::Start(self.part.start))?;
+        Ok(self.file.take(self.part.end - self.part.start))
+    }
 }
 
 /// 对方的回答；`body` 是没写进文件的内容。
@@ -48,42 +66,65 @@ impl From<io::Error> for Broken {
     }
 }
 
-/// 发出 `request`，内容是整个 `from`。不等了就丢掉它，请求当场断开。
+/// 发出 `request`，内容是 `from` 的那一段。不等了就丢掉它，请求当场断开。
 pub async fn send(request: HttpRequest, from: Upload) -> Result<Reply, Broken> {
     transfer(request, Some(from), None).await
 }
 
+/// 发出 `request`，等回答。
+pub async fn ask(request: HttpRequest) -> Result<Reply, Broken> {
+    transfer(request, None, None).await
+}
+
+/// 要写成的一个文件。
+pub struct Download {
+    pub file: File,
+    /// 它在哪里。
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub path: PathBuf,
+    /// 有多大；不知道时为零。
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    pub size: u64,
+    /// 写下了多少字节，边收边加；整份收时一直是零。
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub passed: Arc<AtomicU64>,
+}
+
 /// 发出 `request`，做成了就把收到的内容写进 `into`。不等了就丢掉它，请求当场断开。
-pub async fn receive(request: HttpRequest, into: File) -> Result<Reply, Broken> {
+pub async fn receive(request: HttpRequest, into: Download) -> Result<Reply, Broken> {
     transfer(request, None, Some(into)).await
 }
 
 async fn transfer(
     mut request: HttpRequest,
     from: Option<Upload>,
-    into: Option<File>,
+    into: Option<Download>,
 ) -> Result<Reply, Broken> {
     // 密钥只给 Bot：转到别处就算失败
     request.follow_redirects = false;
+    #[cfg(target_os = "ios")]
+    if !crate::disk::pretending() {
+        return ios::transfer(request, from, into).await;
+    }
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     if !crate::disk::pretending() {
         return stream::transfer(request, from, into).await;
     }
     let sending = from.is_some();
     tokio::select! {
-        reply = whole(request, from.map(|from| from.file), into) => reply,
+        reply = whole(request, from, into.map(|into| into.file)) => reply,
         () = timer(WHOLE), if sending => Err(Broken::Net("太久没有回答".into())),
     }
 }
 
 async fn whole(
     mut request: HttpRequest,
-    from: Option<File>,
+    from: Option<Upload>,
     into: Option<File>,
 ) -> Result<Reply, Broken> {
-    if let Some(mut from) = from {
+    if let Some(from) = from {
         let mut content = Vec::new();
-        let read = blocking(move || from.read_to_end(&mut content).map(|_| content)).await;
+        let read = blocking(move || from.open()?.read_to_end(&mut content).map(|_| content)).await;
         request.body = HttpBody::Bytes(settled(read)?);
     }
     let answer = fetch(request)
@@ -144,10 +185,10 @@ mod stream {
     pub async fn transfer(
         mut request: HttpRequest,
         from: Option<Upload>,
-        into: Option<File>,
+        into: Option<Download>,
     ) -> Result<Reply, Broken> {
         if let Some(from) = &from {
-            let size = from.file.metadata().map_err(Broken::Disk)?.len();
+            let size = from.part.end - from.part.start;
             // 对方先看过有多大、是谁，说可以了再传：不收的不用白传几百 MB
             request = request
                 .header("Content-Length", size.to_string())
@@ -163,6 +204,13 @@ mod stream {
                 .task
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
+            let from = match from {
+                Some(from) => {
+                    let passed = from.passed.clone();
+                    Some((from.open().map_err(Broken::Disk)?, passed))
+                }
+                None => None,
+            };
             let events = events(watched.0.clone(), from, into, tell);
             *task = Some(network().fetch(request, events));
         }
@@ -186,8 +234,8 @@ mod stream {
     /// 请求的每一步，都在它自己的线程上：读下一块、写下收到的，有了结果就告诉等着的那边。
     fn events(
         request: Arc<Request>,
-        mut from: Option<Upload>,
-        mut into: Option<File>,
+        mut from: Option<(impl Read + Send + 'static, Arc<AtomicU64>)>,
+        mut into: Option<Download>,
         tell: Tell,
     ) -> Box<dyn FnMut(FetchEvent) + Send> {
         let mut tell = Some(tell);
@@ -201,7 +249,10 @@ mod stream {
                     return;
                 }
                 FetchEvent::Data(data) => match into.as_mut().filter(|_| reply.ok()) {
-                    Some(into) => into.write_all(&data),
+                    Some(into) => {
+                        into.passed.fetch_add(data.len() as u64, Ordering::Relaxed);
+                        into.file.write_all(&data)
+                    }
                     None => return reply.body.extend(data),
                 },
                 FetchEvent::End => return finish(&mut tell, Ok(std::mem::take(&mut reply))),
@@ -223,12 +274,12 @@ mod stream {
     }
 
     /// 交出文件的下一块；读完了就说完了。
-    fn feed(request: &Request, from: Option<&mut Upload>) -> io::Result<()> {
+    fn feed(request: &Request, from: Option<&mut (impl Read, Arc<AtomicU64>)>) -> io::Result<()> {
         let mut chunk = vec![0; CHUNK];
         let mut read = 0;
-        if let Some(from) = from {
-            read = from.file.read(&mut chunk)?;
-            from.passed.fetch_add(read as u64, Ordering::Relaxed);
+        if let Some((from, passed)) = from {
+            read = from.read(&mut chunk)?;
+            passed.fetch_add(read as u64, Ordering::Relaxed);
         }
         chunk.truncate(read);
         let mut task = request.task.lock().unwrap_or_else(PoisonError::into_inner);
@@ -290,9 +341,13 @@ mod tests {
     fn file(name: &str, size: u64) -> (PathBuf, Upload) {
         let path = std::env::temp_dir().join(format!("lilith-net-{}-{name}", std::process::id()));
         File::create(&path).unwrap().set_len(size).unwrap();
-        let file = File::open(&path).unwrap();
-        let passed = Arc::default();
-        (path, Upload { file, passed })
+        let upload = Upload {
+            file: File::open(&path).unwrap(),
+            path: path.clone(),
+            part: 0..size,
+            passed: Arc::default(),
+        };
+        (path, upload)
     }
 
     /// 边读边传：对方先知道有多大，它收得慢时这边也不往前多读。
@@ -404,9 +459,16 @@ mod tests {
                 );
             });
             let (path, _) = file(&format!("got-{whole}"), 0);
-            let into = File::create(&path).unwrap();
+            let passed = Arc::<AtomicU64>::default();
+            let into = Download {
+                file: File::create(&path).unwrap(),
+                path: path.clone(),
+                size: 0,
+                passed: passed.clone(),
+            };
             let reply = wait(stream::transfer(HttpRequest::get(url), None, Some(into)));
             assert_eq!(reply.is_ok(), whole, "{reply:?}");
+            assert_eq!(passed.load(Ordering::Relaxed), sent.len() as u64);
             if whole {
                 assert_eq!(std::fs::read(&path).unwrap(), sent.as_bytes());
             }

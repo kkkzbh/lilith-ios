@@ -1,7 +1,8 @@
 //! App 里系统才做得到的几件事：把密钥放进系统的保管处、用相机扫码、往相册里存图、知道对方在不在电脑跟前和桌面上的事、看对方玩游戏、带着
-//! 密钥收发文件、收好正要送的附件、画会动的她。界面和对话都在 TSX 里；哪个系统上都是同样的接口，做不到的如实说。
+//! 密钥收发文件、收好正要送的附件、App 看不见以后接着提醒对方、画会动的她。界面和对话都在 TSX 里；哪个系统上都是同样的接口，做不到的如实说。
 
 mod album;
+mod away;
 mod desk;
 mod disk;
 mod ears;
@@ -13,6 +14,7 @@ mod presence;
 #[cfg(any(target_os = "ios", target_os = "android", target_os = "linux", test))]
 mod scanner;
 mod senses;
+mod sheets;
 #[cfg(target_os = "linux")]
 mod sound;
 mod told;
@@ -25,6 +27,8 @@ use nsh_gpu::GpuRegistry;
 
 #[native_module("lilith-native")]
 fn native(registry: &mut Registry) {
+    #[cfg(target_os = "ios")]
+    away::install();
     registry
         .assets(assets!())
         .module::<vault::Vault>()
@@ -38,6 +42,8 @@ fn native(registry: &mut Registry) {
         .module::<senses::Senses>()
         .fake("senses", Arc::new(senses::Pretend))
         .module::<files::Files>()
+        .module::<away::Away>()
+        .module::<sheets::Sheets>()
         .module::<outbox::Outbox>()
         .fake("disk", Arc::new(disk::Shelf))
         .gpu_renderer("lilith/figure", figure::FigureView::default)
