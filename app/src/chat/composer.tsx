@@ -9,6 +9,7 @@ import {
     computed,
     createMotion,
     effect,
+    fontScale,
     Image,
     type InputRef,
     keymap,
@@ -43,14 +44,18 @@ import { iconOf } from './files';
 import { finding } from './find';
 import { takeOff } from './flight';
 
-/** 按钮的边长，和一行字的高度。 */
-const [BUTTON, LEADING] = [34, 22];
+/** 按钮的边长。 */
+const BUTTON = 34;
+/** 一行字的高度，系统的字调大时跟着高。 */
+const leading = () => Math.round(22 * fontScale());
+/** 只有一行时写字的地方多高，和按钮一样高，字大了才更高。 */
+const oneRow = () => Math.max(BUTTON, leading() + 12);
 /** 排成一行时，两边给按钮留多宽；加号往外挪一点，图形才对得齐。 */
 const [BEFORE, AFTER, OUTDENT] = [31, 40, 9];
 /** 摊开时文字上下留多少，和按钮隔多远。 */
 const [SPREAD_PAD, SPREAD_GAP] = [2, 6];
 /** 只有一行时整个框多高：上下留的空、影子和两条边线。 */
-const ONE_LINE = BUTTON + 7.5 + 8.5 + 3 + LINE * 2;
+const oneLine = () => oneRow() + 7.5 + 8.5 + 3 + LINE * 2;
 /** 最高占屏幕的多少，再长就在里面滚。 */
 const TALLEST = 0.4;
 
@@ -105,14 +110,14 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
             () => (leaving = false),
         );
         const said = draft().trim();
-        const pad = spread() ? SPREAD_PAD : (BUTTON - LEADING) / 2;
+        const pad = spread() ? SPREAD_PAD : (oneRow() - leading()) / 2;
         batch(() => {
             const id = send(takeSaid());
             if (said && box && words) {
                 // 发出以后只剩一行，对话的底边在它上面
                 const { x, y } = box.pagePosition;
                 const { width, height } = box.bounds.size;
-                const floor = y + height - ONE_LINE - props.room;
+                const floor = y + height - oneLine() - props.room;
                 takeOff(id, said, {
                     box: { left: 0, top: y - floor, width, height },
                     text: {
@@ -172,7 +177,7 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
         return focused() || dragging() ? 'waiting' : 'blank';
     };
     /** 整行多宽、文字排成一行多宽、现在一共多高。 */
-    const [room, natural, tall] = [signal(0), signal(0), signal(LEADING)];
+    const [room, natural, tall] = [signal(0), signal(0), signal(untracked(leading))];
     // 放不放得下总是按排成一行时的宽度算：摊开后的一行更宽，照它算会来回变
     const carrying = () => attached().length > 0 || slowOnes().length > 0;
     const spread = computed(
@@ -182,7 +187,7 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
             (written() !== '' && natural() > room() - BEFORE - AFTER),
     );
     const wanted = () =>
-        spread() ? Math.max(LEADING, Math.ceil(tall())) + SPREAD_PAD * 2 : BUTTON;
+        spread() ? Math.max(leading(), Math.ceil(tall())) + SPREAD_PAD * 2 : oneRow();
     const height = () => Math.min(wanted(), Math.round(roomSize().height * TALLEST));
     // 光标在这里也能翻对话；写了很长、框里自己有得翻时归它
     effect(() => {
@@ -267,7 +272,7 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
                             height: height(),
                             marginLeft: spread() ? 0 : BEFORE,
                             marginRight: spread() ? 0 : AFTER,
-                            paddingVertical: spread() ? SPREAD_PAD : (BUTTON - LEADING) / 2,
+                            paddingVertical: spread() ? SPREAD_PAD : (oneRow() - leading()) / 2,
                         }}
                     />
                     <View class="absolute bottom-0" style={{ left: spread() ? -11 : -OUTDENT }}>

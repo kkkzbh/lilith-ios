@@ -6,7 +6,7 @@
  *
  * 手机上看不见以后 App 就停下了，由系统帮忙，见原生部分的 `away.rs`；这里只告诉它现在到哪一条了、有没有事在做。
  */
-import { effect, lifecycle, Notifications, platform, untracked } from 'nsh';
+import { announce, computed, effect, lifecycle, Notifications, platform, untracked } from 'nsh';
 import { Away } from 'lilith-native';
 import { noticeOf, unseenOnes } from '../../../src/host/app/notices';
 import { out } from '../figure/desktop';
@@ -54,13 +54,19 @@ function fromSystem(): void {
             busy: doing !== null || tasks.length > 0,
         });
     });
-    let since: number | null = null;
+    const [line, idle] = [computed(doingNow), computed(() => doingNow() === null)];
     effect(() => {
-        const line = doingNow();
-        since = line === null ? null : (since ?? Date.now());
-        const { thinking } = now();
-        const name = agent()?.name ?? 'Bot';
-        Away.doing(line === null ? null : { name, thinking, line, since: since! });
+        if (idle()) return Away.doing(null);
+        const since = Date.now();
+        effect(() => {
+            const [doing, { thinking }, name] = [line(), now(), agent()?.name ?? 'Bot'];
+            if (doing !== null) Away.doing({ name, thinking, line: doing, since });
+        });
+    });
+    // 看不见屏幕的人听得到新来的话；没开旁白时什么也不做
+    onNews((items) => {
+        const said = items.filter(({ side }) => side === 'theirs').map(noticeOf);
+        if (lifecycle() === 'active' && said.length > 0) announce(said.join('\n'));
     });
     onChanged((pages) => {
         if (pages === null || pages.includes('schedules')) Away.remind();

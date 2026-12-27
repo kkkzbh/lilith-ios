@@ -183,6 +183,12 @@ export function ChatPage() {
                         {(row) => <Message row={row} />}
                     </List>
                 </If>
+                <If when={away()}>
+                    <Latest
+                        unseen={unseen()}
+                        onPress={() => list?.scrollToEnd({ animated: true })}
+                    />
+                </If>
                 <Flights />
             </View>
             {/* 命令列表开在对话上面，开着时要点得到 */}
@@ -196,12 +202,6 @@ export function ChatPage() {
                 }}
             >
                 <View class={COLUMN}>
-                    <If when={away()}>
-                        <Latest
-                            unseen={unseen()}
-                            onPress={() => list?.scrollToEnd({ animated: true })}
-                        />
-                    </If>
                     <If when={problem()} else={<Speak peek={peek} onTurn={turn} />}>
                         {(message) => (
                             <Text class="py-3 text-center text-[15px] text-destructive">
@@ -225,31 +225,41 @@ export function ChatPage() {
     );
 }
 
-/** 输入框右上方的圆按钮，回到最新的一条；有没看到的就写着几条。 */
+/** 对话右下角的圆按钮，回到最新的一条；有没看到的就写着几条。和对话在同一层，在下面那层会被对话挡着按不到。 */
 function Latest(props: { unseen: number; onPress: () => void }) {
     const motion = createMotion({ enter: FADE });
     return (
-        <View class="absolute right-0" style={{ top: -52, ...motion.style }}>
-            <Press
-                accessibilityLabel={
-                    props.unseen > 0 ? `回到最新，${props.unseen} 条没看` : '回到最新'
-                }
-                onPress={props.onPress}
-                hitSlop={4}
-                class="h-10 w-10 items-center justify-center rounded-full border-2 border-line bg-card active:bg-muted"
-            >
-                <Icon name="down" size={20} class="tint-mine-line" />
-            </Press>
-            <If when={props.unseen > 0}>
-                <View
-                    class="absolute -top-[6px] -right-[6px] h-[18px] min-w-[18px] items-center rounded-full bg-primary px-[5px]"
-                    style={{ pointerEvents: 'none' }}
-                >
-                    <Text class="text-[11px] leading-[18px] font-semibold text-primary-foreground tabular-nums">
-                        {props.unseen}
-                    </Text>
+        <View
+            class="absolute inset-x-0 bottom-3 px-4"
+            style={{ pointerEvents: 'box-none', ...motion.style }}
+        >
+            <View class={`${COLUMN} items-end`} style={{ pointerEvents: 'box-none' }}>
+                <View>
+                    <Press
+                        accessibilityLabel={
+                            props.unseen > 0 ? `回到最新，${props.unseen} 条没看` : '回到最新'
+                        }
+                        onPress={props.onPress}
+                        hitSlop={4}
+                        class="h-10 w-10 items-center justify-center rounded-full border-2 border-line bg-card active:bg-muted"
+                    >
+                        <Icon name="down" size={20} class="tint-mine-line" />
+                    </Press>
+                    <If when={props.unseen > 0}>
+                        <View
+                            class="absolute -top-[6px] -right-[6px] h-[18px] min-w-[18px] items-center rounded-full bg-primary px-[5px]"
+                            style={{ pointerEvents: 'none' }}
+                        >
+                            <Text
+                                allowFontScaling={false}
+                                class="text-[11px] leading-[18px] font-semibold text-primary-foreground tabular-nums"
+                            >
+                                {props.unseen}
+                            </Text>
+                        </View>
+                    </If>
                 </View>
-            </If>
+            </View>
         </View>
     );
 }

@@ -10378,6 +10378,117 @@ index 7058571a1..645e729d3 100644
  nsh-dev = { workspace = true, features = ["client"], optional = true }
  nsh-testing = { workspace = true, features = ["agent"], optional = true }
  
+diff --git a/crates/nsh-platform-linux/src/access.rs b/crates/nsh-platform-linux/src/access.rs
+index c451d84b1..bbcef8e3f 100644
+--- a/crates/nsh-platform-linux/src/access.rs
++++ b/crates/nsh-platform-linux/src/access.rs
+@@ -656,7 +656,10 @@ pub(crate) fn reading(view: &NshView) -> String {
+ 
+ /// Has assistive technologies read `text` (`announce`).
+ pub(crate) fn announce(widget: &impl IsA<gtk::Accessible>, text: &str) {
+-    widget.announce(text, gtk::AccessibleAnnouncementPriority::Medium);
++    widget.announce(
++        &crate::text::sanitize_nul(text),
++        gtk::AccessibleAnnouncementPriority::Medium,
++    );
+ }
+ 
+ /// Brings what GTK knows of the view up to date; true if its label
+@@ -958,13 +961,22 @@ fn spec_for(
+     invisible: bool,
+ ) -> Spec {
+     let role = role_for(a, kind, pressable);
+-    let label = a.label.as_deref().or(text).map(str::to_owned);
++    let label = a
++        .label
++        .as_deref()
++        .or(text)
++        .map(|s| crate::text::sanitize_nul(s).into_owned());
+     let ranged = is_range(role);
+     let value = a.value.as_ref();
+     // Outside range roles, a value is only read as part of the
+     // description.
+     let value_text = value.and_then(|v| v.text.as_deref()).filter(|_| !ranged);
+-    let description = a.help_text(value_text);
++    let description = a
++        .help_text(value_text)
++        .map(|s| match crate::text::sanitize_nul(&s) {
++            std::borrow::Cow::Borrowed(_) => s,
++            std::borrow::Cow::Owned(clean) => clean,
++        });
+     Spec {
+         role,
+         label,
+@@ -973,7 +985,10 @@ fn spec_for(
+             min: v.min,
+             max: v.max,
+             now: v.now,
+-            text: v.text.clone(),
++            text: v.text.as_ref().map(|s| match crate::text::sanitize_nul(s) {
++                std::borrow::Cow::Borrowed(_) => s.clone(),
++                std::borrow::Cow::Owned(clean) => clean.into(),
++            }),
+         }),
+         disabled: a.state.disabled,
+         selected: a.state.selected,
+@@ -1076,7 +1091,10 @@ fn announce_live(view: &NshView) {
+         let live = v.state().props.accessibility.live_region;
+         if live != LiveRegion::None {
+             if let Some(t) = &view.state().text {
+-                view.announce(&t.text.visible_text(), priority(live));
++                view.announce(
++                    &crate::text::sanitize_nul(&t.text.visible_text()),
++                    priority(live),
++                );
+             }
+             return;
+         }
+@@ -3102,4 +3120,45 @@ mod tests {
+             assert_eq!(hidden.role, shown.role, "only hidden changes");
+         }
+     }
++
++    #[test]
++    fn interior_nul_in_accessibility_text_does_not_panic() {
++        use crate::gtk_test::{apply, run, surface, view};
++        run(|| {
++            let s = surface();
++            let mut props = nsh_core::ViewProps::default();
++            props.accessibility.role = Role::Adjustable;
++            props.accessibility.label = Some("vol\0ume".into());
++            props.accessibility.description = Some("desc\0ription".into());
++            props.accessibility.value = Some(AccessibilityValue {
++                min: Some(0.0),
++                max: Some(100.0),
++                now: Some(50.0),
++                text: Some("50\0%".into()),
++                ..Default::default()
++            });
++            props.accessibility.live_region = LiveRegion::Polite;
++            apply(
++                &s,
++                &[
++                    MountItem::Create {
++                        id: 2,
++                        kind: ViewKind::View,
++                    },
++                    MountItem::Insert {
++                        parent: nsh_core::ROOT_ID,
++                        child: 2,
++                        before: None,
++                    },
++                    MountItem::ViewProps {
++                        id: 2,
++                        props: Box::new(props),
++                    },
++                ],
++            );
++            let v = view(&s, 2);
++            announce(v.upcast_ref::<gtk::Accessible>(), "hello\0world");
++            assert_eq!(reading(&v), "vol\u{fffd}ume");
++        });
++    }
+ }
 diff --git a/crates/nsh-platform-linux/src/app.rs b/crates/nsh-platform-linux/src/app.rs
 index fa955526d..f33c61948 100644
 --- a/crates/nsh-platform-linux/src/app.rs
@@ -11598,6 +11709,33 @@ index d3cd13aa0..8774cd730 100644
      }
  
      #[test]
+diff --git a/crates/nsh-platform-linux/src/canvas.rs b/crates/nsh-platform-linux/src/canvas.rs
+index e0766d4c5..ffe0b389d 100644
+--- a/crates/nsh-platform-linux/src/canvas.rs
++++ b/crates/nsh-platform-linux/src/canvas.rs
+@@ -1379,7 +1379,7 @@ impl TextCache {
+         layout.set_font_description(Some(&crate::text::main_font_description(
+             &font.text_style(),
+         )));
+-        layout.set_text(text);
++        layout.set_text(&crate::text::sanitize_nul(text));
+         // `fontVariantNumeric` (tabular figures in charts...), as the text
+         // engine sets OpenType features.
+         if font.variant.0 != 0 {
+@@ -3204,4 +3204,13 @@ mod tests {
+             assert!(!in_sight(&far), "a canvas scaled below the bounds does not");
+         });
+     }
++
++    #[test]
++    fn text_cache_handles_interior_nul() {
++        crate::gtk_test::run(|| {
++            let mut cache = TextCache::default();
++            let layout = cache.layout(&Arc::from("a\0b"), &CanvasFont::default());
++            assert_eq!(layout.text().as_str(), "a\u{fffd}b");
++        });
++    }
+ }
 diff --git a/crates/nsh-platform-linux/src/chrome.rs b/crates/nsh-platform-linux/src/chrome.rs
 index e0311029f..c2f7768fc 100644
 --- a/crates/nsh-platform-linux/src/chrome.rs
@@ -19143,6 +19281,29 @@ index 93dc25e34..fc7601206 100644
      #[test]
      fn discrete_wheel_notches_glide_by_default_while_hi_res_fractions_stay_direct() {
          use nsh_core::{MountItem, ROOT_ID, geometry::size};
+diff --git a/crates/nsh-platform-linux/src/selectable_view.rs b/crates/nsh-platform-linux/src/selectable_view.rs
+index 29044aec4..ec75d0e27 100644
+--- a/crates/nsh-platform-linux/src/selectable_view.rs
++++ b/crates/nsh-platform-linux/src/selectable_view.rs
+@@ -658,7 +658,8 @@ pub(crate) fn released(surface: &Surface) {
+     }
+     // X11 / Wayland: what is selected is the primary selection.
+     if let Some((area, text)) = selected_text(surface, drag.area) {
+-        area.primary_clipboard().set_text(&text);
++        area.primary_clipboard()
++            .set_text(&crate::text::sanitize_nul(&text));
+     }
+     if let Some(area) = view_of(surface, drag.area) {
+         let texts = collect(&area);
+@@ -826,7 +827,7 @@ fn copy(surface: &Rc<Surface>, id: NodeId) {
+     match selected(surface, id, true) {
+         // Bold, italic and links are kept in a rich text editor.
+         Some((_, text, Some(html))) => crate::system::set_clipboard_html(&text, &html),
+-        Some((area, text, None)) => area.clipboard().set_text(&text),
++        Some((area, text, None)) => area.clipboard().set_text(&crate::text::sanitize_nul(&text)),
+         None => {}
+     }
+ }
 diff --git a/crates/nsh-platform-linux/src/settle.rs b/crates/nsh-platform-linux/src/settle.rs
 new file mode 100644
 index 000000000..043f63159
@@ -20116,8 +20277,30 @@ index 6751cbdfd..adca71443 100644
      /// Makes what comes due happen on time while the frame clock stops: it
      /// does not tick while the window is minimized or hidden (or a
      /// compositor throttles it), and animations must still end (a
+diff --git a/crates/nsh-platform-linux/src/synth.rs b/crates/nsh-platform-linux/src/synth.rs
+index 9a8982927..3b063badc 100644
+--- a/crates/nsh-platform-linux/src/synth.rs
++++ b/crates/nsh-platform-linux/src/synth.rs
+@@ -106,14 +106,15 @@ pub(crate) fn focused_text(window: &gtk::Window) -> Option<gtk::Widget> {
+ /// Types `text` into the focused field at its caret, as a keyboard's
+ /// characters come in (the field's checks see each insertion).
+ pub(crate) fn type_text(window: &gtk::Window, text: &str) {
++    let text = crate::text::sanitize_nul(text);
+     match focused_text(window) {
+         Some(w) => {
+             if let Some(t) = w.downcast_ref::<gtk::Text>() {
+                 let mut pos = t.position();
+-                t.insert_text(text, &mut pos);
++                t.insert_text(&text, &mut pos);
+                 t.set_position(pos);
+             } else if let Some(v) = w.downcast_ref::<gtk::TextView>() {
+-                v.buffer().insert_interactive_at_cursor(text, true);
++                v.buffer().insert_interactive_at_cursor(&text, true);
+             }
+         }
+         None => log::warn!("test: no focused text field to type into"),
 diff --git a/crates/nsh-platform-linux/src/system.rs b/crates/nsh-platform-linux/src/system.rs
-index 2238267ba..a8ed5cca0 100644
+index 2238267ba..376c2da02 100644
 --- a/crates/nsh-platform-linux/src/system.rs
 +++ b/crates/nsh-platform-linux/src/system.rs
 @@ -115,9 +115,9 @@ const FADE_OUT: f64 = 120.0;
@@ -20210,7 +20393,26 @@ index 2238267ba..a8ed5cca0 100644
  }
  
  thread_local! {
-@@ -1220,7 +1234,7 @@ pub(crate) fn command(surface: &Rc<Surface>, id: NodeId, command: &Command) {
+@@ -1167,14 +1181,16 @@ pub(crate) fn command(surface: &Rc<Surface>, id: NodeId, command: &Command) {
+         Command::Desktop(command) => crate::chrome::command(surface, command),
+         Command::SetClipboard(text) => {
+             if let Some(display) = gdk::Display::default() {
+-                display.clipboard().set_text(text);
++                display.clipboard().set_text(&crate::text::sanitize_nul(text));
+             }
+         }
+         Command::SetClipboardItem(item) => match &item.html {
+             Some(html) => set_clipboard_html(&item.text, html),
+             None => {
+                 if let Some(display) = gdk::Display::default() {
+-                    display.clipboard().set_text(&item.text);
++                    display
++                        .clipboard()
++                        .set_text(&crate::text::sanitize_nul(&item.text));
+                 }
+             }
+         },
+@@ -1220,7 +1236,7 @@ pub(crate) fn command(surface: &Rc<Surface>, id: NodeId, command: &Command) {
          }
          Command::Back => crate::navigation::default_back(surface, id),
          Command::Tokens(tokens) => {
@@ -20219,7 +20421,7 @@ index 2238267ba..a8ed5cca0 100644
              surface
                  .nav
                  .borrow_mut()
-@@ -1246,14 +1260,14 @@ pub(crate) fn command(surface: &Rc<Surface>, id: NodeId, command: &Command) {
+@@ -1246,14 +1262,14 @@ pub(crate) fn command(surface: &Rc<Surface>, id: NodeId, command: &Command) {
      }
  }
  
@@ -20241,7 +20443,7 @@ index 2238267ba..a8ed5cca0 100644
          }
      });
  }
-@@ -1352,19 +1366,22 @@ fn add_overlay(root: &NshView, widget: gtk::Widget, kind: OverlayKind, reduce_mo
+@@ -1352,19 +1368,22 @@ fn add_overlay(root: &NshView, widget: gtk::Widget, kind: OverlayKind, reduce_mo
      );
  }
  
@@ -20271,7 +20473,7 @@ index 2238267ba..a8ed5cca0 100644
  }
  
  /// Animates `widget`'s opacity to `to` over `ms` on its frame clock, then
-@@ -1431,10 +1448,16 @@ impl DialogAnswer {
+@@ -1431,10 +1450,16 @@ impl DialogAnswer {
                  dialogs.retain(|d| !std::ptr::eq(&**d, self));
              }
          });
@@ -20289,7 +20491,29 @@ index 2238267ba..a8ed5cca0 100644
      }
  }
  
-@@ -1742,6 +1765,7 @@ fn show_dialog(surface: &Rc<Surface>, dialog: &AlertDialogRequest) {
+@@ -1481,8 +1506,9 @@ fn dialog_card(sheet: bool) -> gtk::Box {
+ 
+ /// A dialog's title or message.
+ fn dialog_label(text: &str, class: &str, sheet: bool) -> gtk::Label {
++    let text = crate::text::sanitize_nul(text);
+     let label = gtk::Label::builder()
+-        .label(text)
++        .label(text.as_ref())
+         .wrap(true)
+         .wrap_mode(gtk::pango::WrapMode::WordChar)
+         // Wrapped labels ask for their whole text's width otherwise; the
+@@ -1565,8 +1591,9 @@ fn show_dialog(surface: &Rc<Surface>, dialog: &AlertDialogRequest) {
+     let order: Rc<RefCell<Vec<gtk::Button>>> = Rc::default();
+     let make_button = |index: usize| {
+         let b = &buttons[index];
++        let text = crate::text::sanitize_nul(&b.text);
+         let button = gtk::Button::builder()
+-            .label(&b.text)
++            .label(text.as_ref())
+             .css_classes(["nsh-dialog-button"])
+             .build();
+         match b.style {
+@@ -1742,6 +1769,7 @@ fn show_dialog(surface: &Rc<Surface>, dialog: &AlertDialogRequest) {
      if let Some(focus) = focus {
          focus.grab_focus();
      }
@@ -20297,7 +20521,19 @@ index 2238267ba..a8ed5cca0 100644
  }
  
  /// Answers the newest dialog on `surface` as a user does: presses its
-@@ -1879,25 +1903,23 @@ pub(crate) fn set_clipboard_html(text: &str, html: &str) {
+@@ -1869,9 +1897,10 @@ pub(crate) fn set_clipboard_html(text: &str, html: &str) {
+     let Some(display) = gdk::Display::default() else {
+         return;
+     };
++    let text = crate::text::sanitize_nul(text);
+     let providers = [
+         gdk::ContentProvider::for_bytes("text/html", &glib::Bytes::from(html.as_bytes())),
+-        gdk::ContentProvider::for_value(&glib::Value::from(text)),
++        gdk::ContentProvider::for_value(&glib::Value::from(text.as_ref())),
+     ];
+     let provider = gdk::ContentProvider::new_union(&providers);
+     if let Err(err) = display.clipboard().set_content(Some(&provider)) {
+@@ -1879,25 +1908,23 @@ pub(crate) fn set_clipboard_html(text: &str, html: &str) {
      }
  }
  
@@ -20332,7 +20568,7 @@ index 2238267ba..a8ed5cca0 100644
  fn read_clipboard_image(surface: &Rc<Surface>, id: u32, has_only: bool) {
      let answer = move |surface: &Surface, payload| {
          surface.event(ROOT_ID, EventKind::Clipboard, payload);
-@@ -1915,14 +1937,14 @@ fn read_clipboard_image(surface: &Rc<Surface>, id: u32, has_only: bool) {
+@@ -1915,14 +1942,14 @@ fn read_clipboard_image(surface: &Rc<Surface>, id: u32, has_only: bool) {
      }
      let surface = Rc::downgrade(surface);
      glib::spawn_future_local(async move {
@@ -20350,7 +20586,7 @@ index 2238267ba..a8ed5cca0 100644
          if let Some(surface) = surface.upgrade() {
              answer(&surface, clipboard::image_answer(id, true, image));
          }
-@@ -1930,8 +1952,9 @@ fn read_clipboard_image(surface: &Rc<Surface>, id: u32, has_only: bool) {
+@@ -1930,8 +1957,9 @@ fn read_clipboard_image(surface: &Rc<Surface>, id: u32, has_only: bool) {
  }
  
  /// What `board` holds, read as the user pastes into an input (`onPaste`):
@@ -20362,7 +20598,7 @@ index 2238267ba..a8ed5cca0 100644
  pub(crate) fn read_pasted(
      board: gdk::Clipboard,
      done: impl FnOnce(nsh_core::PasteEvent) + 'static,
-@@ -1973,11 +1996,11 @@ pub(crate) fn read_pasted(
+@@ -1973,11 +2001,11 @@ pub(crate) fn read_pasted(
          // with no file list, or in place of the files that cannot be read.
          if has_image
              && (paste.uris.is_empty() || !unreadable.is_empty())
@@ -20378,7 +20614,7 @@ index 2238267ba..a8ed5cca0 100644
          } else {
              // No image to stand in for them: the files are reported as they are.
              paste.uris.extend(unreadable);
-@@ -2269,6 +2292,70 @@ mod tests {
+@@ -2269,6 +2297,70 @@ mod tests {
          let _ = std::fs::remove_dir_all(&dir);
      }
  
@@ -20449,7 +20685,7 @@ index 2238267ba..a8ed5cca0 100644
      /// Clipboard HTML is the markup, whichever encoding the app that copied
      /// it wrote: a byte order mark names the encoding and is not content.
      #[test]
-@@ -2450,6 +2537,32 @@ mod tests {
+@@ -2450,6 +2542,32 @@ mod tests {
          });
      }
  
@@ -20483,10 +20719,29 @@ index 2238267ba..a8ed5cca0 100644
      fn unchanged_environment_is_deduplicated() {
          let base = Environment::default();
 diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
-index 75530daaa..bf57736ab 100644
+index 75530daaa..abcc887c8 100644
 --- a/crates/nsh-platform-linux/src/text.rs
 +++ b/crates/nsh-platform-linux/src/text.rs
-@@ -1222,7 +1222,7 @@ impl PangoTextEngine {
+@@ -219,6 +219,18 @@ fn weight(w: u16) -> pango::Weight {
+     }
+ }
+ 
++/// Replaces interior NUL bytes with U+FFFD before passing text to Pango,
++/// GTK, or GDK C-string APIs. `glib-rs`'s `ToGlibPtr` panics with
++/// `GStrInteriorNulError` on interior NULs; U+FFFD keeps the UTF-16 code unit
++/// length unchanged so selection and caret offsets stay aligned.
++pub(crate) fn sanitize_nul(s: &str) -> std::borrow::Cow<'_, str> {
++    if s.contains('\0') {
++        std::borrow::Cow::Owned(s.replace('\0', "\u{fffd}"))
++    } else {
++        std::borrow::Cow::Borrowed(s)
++    }
++}
++
+ /// The UTF-16 offset of every byte offset of `text` that starts a
+ /// character (and of its end); other entries are those of the character
+ /// they are in.
+@@ -1222,7 +1234,7 @@ impl PangoTextEngine {
          // A bitmap font (color emoji) describes its strike's size; it is
          // scaled to the size asked for.
          desc.set_absolute_size(f64::from(size) * f64::from(pango::SCALE));
@@ -20495,7 +20750,17 @@ index 75530daaa..bf57736ab 100644
          let mut desc = desc.to_str().to_string();
          if let Some(file) = font_file_of(font) {
              desc.push('\n');
-@@ -2420,11 +2420,113 @@ impl TextEngine for PangoTextEngine {
+@@ -1711,7 +1723,8 @@ impl TextEngine for PangoTextEngine {
+         text: &AttributedText,
+         alignments: &nsh_core::AttachmentAlignments,
+     ) -> Prepared {
+-        let s = text.text.as_str();
++        let sanitized = sanitize_nul(text.text.as_str());
++        let s = sanitized.as_ref();
+         let rtl = match text.writing_direction {
+             Some(rtl) => rtl,
+             None => match pango::find_base_dir(s) {
+@@ -2420,11 +2433,113 @@ impl TextEngine for PangoTextEngine {
  /// [`set_font_files`] still applies (#2504).
  fn measure_font_map() -> pango::FontMap {
      use glib::translate::FromGlibPtrFull;
@@ -20609,7 +20874,25 @@ index 75530daaa..bf57736ab 100644
  mod fontconfig {
      //! Fontconfig and PangoFc functions the bindings lack: an app font for
      //! a Fontconfig font map without `pango_font_map_add_font_file`, which
-@@ -6189,6 +6291,36 @@ mod tests {
+@@ -3595,7 +3710,7 @@ impl Selection {
+             {
+                 // X11 / Wayland: what is selected is the primary selection.
+                 if let Some(text) = selected_text(&view) {
+-                    view.primary_clipboard().set_text(&text);
++                    view.primary_clipboard().set_text(&sanitize_nul(&text));
+                 }
+             }
+         });
+@@ -3906,7 +4021,7 @@ pub(crate) fn has_selection(view: &NshView) -> bool {
+ /// Copies the selection to the clipboard.
+ fn copy(view: &NshView) {
+     if let Some(text) = selected_text(view) {
+-        view.clipboard().set_text(&text);
++        view.clipboard().set_text(&sanitize_nul(&text));
+     }
+ }
+ 
+@@ -6189,6 +6304,36 @@ mod tests {
          assert_eq!(l.hit_test(-5.0, 2.0).offset, 9);
      }
  
@@ -20646,8 +20929,53 @@ index 75530daaa..bf57736ab 100644
      /// `verticalAlign` on a span (`baseline_shift`): its glyphs, background
      /// and decorations are that far up, and its line grows where it
      /// reaches past the line's other text (with a fixed `lineHeight`, past
+@@ -6361,6 +6506,44 @@ mod tests {
+         l.range_rects(4..4, &mut rects);
+         assert_eq!(rects.len(), 3);
+     }
++
++    #[test]
++    fn layout_and_measure_handle_interior_nul_without_panicking() {
++        let engine = PangoTextEngine::new("sans-serif".into());
++        let style = ResolvedTextStyle {
++            font_family: Some(nsh_core::FontFamily::new("sans-serif")),
++            font_size: Points(14.0),
++            ..Default::default()
++        };
++        let bold = ResolvedTextStyle {
++            font_weight: 700,
++            ..style
++        };
++        let rich = text(&[("hello\0", style), ("world\0!", bold)]);
++        let prepared = engine.prepare(&rich);
++        let measured = engine.measure(&prepared, Some(Points(200.0)));
++        assert!(measured.width.0 > 0.0 && measured.height.0 > 0.0);
++        let layout = engine.layout(&prepared, measured);
++        let linux = layout.downcast::<LinuxLayout>().expect("linux layout");
++        assert!(!linux.lines.is_empty());
++        // Replacing `\0` with U+FFFD keeps UTF-16 code unit indices aligned
++        // with the original string (`"hello\0world\0!"` -> 13 UTF-16 units).
++        let caret = engine
++            .caret_rect(&layout, TextPosition::new(6, Affinity::Downstream))
++            .expect("caret rect");
++        assert!(caret.origin.x.0 > 0.0);
++        let mut rects = Vec::new();
++        engine.range_rects(&layout, 6..11, &mut rects);
++        assert!(!rects.is_empty());
++
++        // Multi-paragraph text with `\0` also exercises `configure`'s ellipsis cut.
++        let mut multi = text(&[("first\0line\nsecond\0line", style)]);
++        multi.max_lines = 1;
++        multi.ellipsize = EllipsizeMode::Tail;
++        let prepared = engine.prepare(&multi);
++        let measured = engine.measure(&prepared, Some(Points(200.0)));
++        assert!(measured.width.0 > 0.0 && measured.height.0 > 0.0);
++    }
+ }
+ 
+ #[cfg(test)]
 diff --git a/crates/nsh-platform-linux/src/text_input.rs b/crates/nsh-platform-linux/src/text_input.rs
-index 4f41b9e49..a5f557d93 100644
+index 4f41b9e49..52f79c2e3 100644
 --- a/crates/nsh-platform-linux/src/text_input.rs
 +++ b/crates/nsh-platform-linux/src/text_input.rs
 @@ -166,7 +166,7 @@ impl Editor {
@@ -20773,7 +21101,16 @@ index 4f41b9e49..a5f557d93 100644
  /// The native side of an input view ([`crate::view::ViewState::input`]).
  pub(crate) struct InputState {
      editor: RefCell<Editor>,
-@@ -282,6 +338,9 @@ pub(crate) struct InputState {
+@@ -262,6 +318,8 @@ pub(crate) struct InputState {
+     count: Cell<u32>,
+     /// A change made here, not by the user, is being applied.
+     applying: Cell<bool>,
++    /// The app's value while GTK displays a replacement for a NUL, until the first edit.
++    original: RefCell<Option<String>>,
+     /// A clipped insertion (`maxLength`) is being applied.
+     clipping: Cell<bool>,
+     /// The key press being handled, until the main loop is idle again.
+@@ -282,6 +340,9 @@ pub(crate) struct InputState {
      /// The press that focused the editor ends by selecting all its text
      /// (`selectTextOnFocus`), unless it made a selection itself.
      select_on_release: Cell<bool>,
@@ -20783,7 +21120,24 @@ index 4f41b9e49..a5f557d93 100644
      /// Selection as last reported (UTF-16).
      selection: Cell<(u32, u32)>,
      /// The caret as last reported, in the view.
-@@ -536,6 +595,13 @@ impl Ctx {
+@@ -393,6 +454,7 @@ impl Ctx {
+             return;
+         }
+         // The user's edits show the caret, as GTK's do; the app's do not.
++        input.original.take();
+         blink::restart(&input);
+         // Counted now, so JS values based on the text before it are stale.
+         input.count.set(input.count.get() + 1);
+@@ -418,7 +480,7 @@ impl Ctx {
+         if !input.pending.replace(false) {
+             return;
+         }
+-        let text = input.editor.borrow().text();
++        let text = input.app_text();
+         // Always reported: the engine keeps the text for layout and for
+         // dropping stale values, whether JS listens or not.
+         surface.event(
+@@ -536,6 +598,13 @@ impl Ctx {
          self.focus_changed();
      }
  
@@ -20797,7 +21151,7 @@ index 4f41b9e49..a5f557d93 100644
      /// The input method's preedit text changed: empty when its
      /// composition ends (committed or cancelled).
      fn preedit_changed(&self, text: &str) {
-@@ -688,26 +754,7 @@ impl Ctx {
+@@ -688,26 +757,7 @@ impl Ctx {
                  input.press.set(Some(shift || !primary));
              }
              T::ButtonRelease | T::TouchEnd | T::TouchCancel => {
@@ -20825,7 +21179,50 @@ index 4f41b9e49..a5f557d93 100644
              }
              _ => {}
          }
-@@ -936,6 +983,7 @@ pub(crate) fn create(surface: &Rc<Surface>, view: &NshView) {
+@@ -721,7 +771,7 @@ impl Ctx {
+         };
+         self.key_press("Enter");
+         self.flush_change();
+-        let text = input.editor.borrow().text();
++        let text = input.app_text();
+         let count = input.count.get();
+         self.send(EventKind::SubmitEditing, || EventPayload::Text {
+             text,
+@@ -758,6 +808,13 @@ impl Drop for InputState {
+ }
+ 
+ impl InputState {
++    fn app_text(&self) -> String {
++        self.original
++            .borrow()
++            .clone()
++            .unwrap_or_else(|| self.editor.borrow().text())
++    }
++
+     /// Gives the paragraphs an edit touched their line boxes.
+     fn edited_lines(&self) {
+         let Editor::Area { view, .. } = &*self.editor.borrow() else {
+@@ -815,7 +872,10 @@ impl InputState {
+         let caret = editor.caret() as usize;
+         let at_end = caret >= old.chars().count();
+         self.applying.set(true);
+-        editor.set_text(text);
++        let display = crate::text::sanitize_nul(text);
++        *self.original.borrow_mut() =
++            matches!(display, std::borrow::Cow::Owned(_)).then(|| text.to_owned());
++        editor.set_text(&display);
+         let len = text.chars().count();
+         let caret = if at_end { len } else { caret.min(len) } as i32;
+         editor.select(caret, caret);
+@@ -928,6 +988,7 @@ pub(crate) fn create(surface: &Rc<Surface>, view: &NshView) {
+         content: Cell::new(None),
+         count: Cell::new(0),
+         applying: Cell::new(false),
++        original: RefCell::new(None),
+         clipping: Cell::new(false),
+         key: Cell::new(None),
+         pasting: Cell::new(false),
+@@ -936,6 +997,7 @@ pub(crate) fn create(surface: &Rc<Surface>, view: &NshView) {
          blink: RefCell::new(None),
          press: Cell::new(None),
          select_on_release: Cell::new(false),
@@ -20833,7 +21230,7 @@ index 4f41b9e49..a5f557d93 100644
          selection: Cell::new((0, 0)),
          caret: Cell::new(Bounds::default()),
          composition: RefCell::new(None),
-@@ -1132,7 +1180,13 @@ fn attach(cx: &Ctx, editor: &Editor, input: &InputState) {
+@@ -1132,7 +1194,13 @@ fn attach(cx: &Ctx, editor: &Editor, input: &InputState) {
      // Focus is followed on the window: focus controllers only hear of it
      // while the window is active.
      let c = cx.clone();
@@ -20848,7 +21245,25 @@ index 4f41b9e49..a5f557d93 100644
  
      // Whether a focus arrives with a press (`selectTextOnFocus`): seen
      // before the editor's own gestures, which focus it.
-@@ -1402,6 +1456,26 @@ pub(crate) fn scroll_to(view: &NshView, y: Points) {
+@@ -1255,7 +1323,7 @@ pub(crate) fn config(surface: &Rc<Surface>, view: &NshView, config: &InputConfig
+     let multiline = matches!(&*input.editor.borrow(), Editor::Area { .. });
+     if config.multiline != multiline {
+         let old = input.editor.borrow().clone();
+-        let text = old.text();
++        let text = input.app_text();
+         let focused = input.focused.get();
+         view.remove_native(&old.host());
+         let editor = new_editor(config.multiline);
+@@ -1329,7 +1397,7 @@ pub(crate) fn config(surface: &Rc<Surface>, view: &NshView, config: &InputConfig
+         input.lines.borrow_mut().configure(view, &config.style);
+     }
+     let label = &input.placeholder;
+-    label.set_label(&config.placeholder);
++    label.set_label(&crate::text::sanitize_nul(&config.placeholder));
+     label.set_xalign(xalign);
+     label.set_direction(direction);
+     label.pango_context().set_language(pango_lang.as_ref());
+@@ -1402,6 +1470,26 @@ pub(crate) fn scroll_to(view: &NshView, y: Points) {
      }
  }
  
@@ -20875,7 +21290,35 @@ index 4f41b9e49..a5f557d93 100644
  /// Focuses the editor once it is on screen.
  fn auto_focus(input: &Rc<InputState>, editor: &Editor) {
      let widget = editor.widget();
-@@ -2256,6 +2330,13 @@ pub(crate) fn native_preedit_for_test(view: &NshView) -> String {
+@@ -1957,7 +2045,7 @@ fn placeholder_lift(
+         layout.baseline() as f32 / gtk::pango::SCALE as f32
+     };
+     let typed = baseline(text.create_pango_layout(Some("Ag")));
+-    let layout = label.create_pango_layout(Some(&config.placeholder));
++    let layout = label.create_pango_layout(Some(&crate::text::sanitize_nul(&config.placeholder)));
+     layout.set_width(width.saturating_mul(gtk::pango::SCALE));
+     layout.set_wrap(gtk::pango::WrapMode::WordChar);
+     let attrs = gtk::pango::AttrList::new();
+@@ -2116,8 +2204,7 @@ fn css_families(name: &str) -> Option<String> {
+ #[cfg(feature = "dev")]
+ pub(crate) fn current_text(view: &NshView) -> Option<String> {
+     let input = view.state().input.clone()?;
+-    let text = input.editor.borrow().text();
+-    Some(text)
++    Some(input.app_text())
+ }
+ 
+ /// Whether the input `view` inserts what is pasted (`pasteBehavior`).
+@@ -2138,7 +2225,7 @@ pub(crate) fn value(view: &NshView, text: &str, count: u32) -> bool {
+     if count < input.count.get() {
+         return true;
+     }
+-    if input.editor.borrow().text() == text {
++    if input.app_text() == text {
+         return false;
+     }
+     if input.composition.borrow().is_some() {
+@@ -2256,6 +2343,13 @@ pub(crate) fn native_preedit_for_test(view: &NshView) -> String {
      String::new()
  }
  
@@ -20889,7 +21332,7 @@ index 4f41b9e49..a5f557d93 100644
  /// Whether `view`'s input is multiline (false for a view with none).
  pub(crate) fn multiline(view: &NshView) -> bool {
      view.state()
-@@ -2365,13 +2446,136 @@ pub(crate) fn place_caret(view: &NshView, at: Point<Points>) {
+@@ -2365,13 +2459,136 @@ pub(crate) fn place_caret(view: &NshView, at: Point<Points>) {
      }
      // What is composed stays where it was typed, as under a click.
      commit_composition(view);
@@ -21029,7 +21472,7 @@ index 4f41b9e49..a5f557d93 100644
  /// `Command::CommitComposition`: GTK resets the input method, as it does
  /// when the focus leaves or the text changes under it, and the input method
  /// ends its preedit there (`preedit_changed`), committing it or dropping it
-@@ -2468,7 +2672,7 @@ fn takes_typing_key(
+@@ -2468,7 +2685,7 @@ fn takes_typing_key(
          if let Some(watching) = watching {
              // First: only blocked handlers may be unblocked.
              im.disconnect(watching);
@@ -21038,7 +21481,7 @@ index 4f41b9e49..a5f557d93 100644
          }
      }
      let commit = |im: &gtk::IMContext, text: &str| im.emit_by_name::<()>("commit", &[&text]);
-@@ -2477,7 +2681,7 @@ fn takes_typing_key(
+@@ -2477,7 +2694,7 @@ fn takes_typing_key(
          watching: None,
          kept: None,
      }));
@@ -21047,7 +21490,7 @@ index 4f41b9e49..a5f557d93 100644
      let watching = im.connect_commit({
          let watch = watch.clone();
          move |im, text| {
-@@ -2510,11 +2714,11 @@ fn takes_typing_key(
+@@ -2510,11 +2727,11 @@ fn takes_typing_key(
      }
  }
  
@@ -21063,7 +21506,7 @@ index 4f41b9e49..a5f557d93 100644
      let matched = if block {
          glib::gobject_ffi::g_signal_handlers_block_matched
      } else {
-@@ -2526,7 +2730,7 @@ fn block_commits(im: &gtk::IMContext, block: bool) {
+@@ -2526,7 +2743,7 @@ fn block_commits(im: &gtk::IMContext, block: bool) {
          matched(
              im.as_ptr().cast(),
              glib::gobject_ffi::G_SIGNAL_MATCH_ID,
@@ -21072,7 +21515,7 @@ index 4f41b9e49..a5f557d93 100644
              0,
              std::ptr::null_mut(),
              std::ptr::null_mut(),
-@@ -2535,6 +2739,111 @@ fn block_commits(im: &gtk::IMContext, block: bool) {
+@@ -2535,6 +2752,111 @@ fn block_commits(im: &gtk::IMContext, block: bool) {
      }
  }
  
@@ -21184,7 +21627,24 @@ index 4f41b9e49..a5f557d93 100644
  /// The input method context of an editor (`gtk::Text`, `gtk::TextView`).
  /// GTK keeps it private and hands it to the editor's own key controller
  /// (`gtk_event_controller_key_set_im_context`) while it is editable. It is
-@@ -3174,11 +3483,19 @@ mod tests {
+@@ -2577,6 +2899,7 @@ pub(crate) fn insert_text(view: &NshView, text: &str) {
+         return;
+     }
+     let text = nsh_core::text_edit::pasted(text, multiline);
++    let text = crate::text::sanitize_nul(&text);
+     let editor = input.editor.borrow().clone();
+     // Neither the deletion nor the insertion types a key.
+     input.pasting.set(true);
+@@ -2586,7 +2909,7 @@ pub(crate) fn insert_text(view: &NshView, text: &str) {
+                 t.emit_by_name::<()>("delete-from-cursor", &[&gtk::DeleteType::Chars, &1i32]);
+             }
+             if !text.is_empty() {
+-                t.emit_by_name::<()>("insert-at-cursor", &[&text]);
++                t.emit_by_name::<()>("insert-at-cursor", &[&text.as_ref()]);
+             }
+         }
+         Editor::Area { view, .. } => {
+@@ -3174,11 +3497,19 @@ mod tests {
          });
      }
  
@@ -21205,7 +21665,7 @@ index 4f41b9e49..a5f557d93 100644
  
          thread_local! {
              static PREEDIT: RefCell<String> = const { RefCell::new(String::new()) };
-@@ -3209,17 +3526,12 @@ mod tests {
+@@ -3209,17 +3540,12 @@ mod tests {
  
          /// Makes it the input method of `view`.
          pub(super) fn attach(view: &gtk4::TextView) -> gtk4::IMContext {
@@ -21226,7 +21686,7 @@ index 4f41b9e49..a5f557d93 100644
              im
          }
  
-@@ -3493,6 +3805,92 @@ mod tests {
+@@ -3493,6 +3819,92 @@ mod tests {
              .any(|p| p[0] > 160 && p[1] < 80 && p[2] < 80 && p[3] > 160)
      }
  
@@ -21319,7 +21779,7 @@ index 4f41b9e49..a5f557d93 100644
      /// A theme in the user's `gtk.css` styles GTK's own text widgets, not an
      /// app's inputs (nor the editors' keyboard sinks, which are inputs that
      /// draw nothing).
-@@ -3577,7 +3975,7 @@ mod tests {
+@@ -3577,7 +3989,7 @@ mod tests {
      mod holding_im {
          use std::cell::RefCell;
  
@@ -21328,7 +21788,7 @@ index 4f41b9e49..a5f557d93 100644
  
          pub(super) const NAME: &str = "nsh-test-holding";
  
-@@ -3619,10 +4017,6 @@ mod tests {
+@@ -3619,10 +4031,6 @@ mod tests {
          glib::wrapper! {
              pub(super) struct Im(ObjectSubclass<Imp>) @extends gtk::IMContext;
          }
@@ -21339,7 +21799,7 @@ index 4f41b9e49..a5f557d93 100644
      }
  
      /// #7797: an input method that holds its client keeps no editor alive
-@@ -3634,7 +4028,7 @@ mod tests {
+@@ -3634,7 +4042,7 @@ mod tests {
          use crate::gtk_test::{apply, frame, run, show, surface, view, wait_until};
  
          run(|| {
@@ -21348,7 +21808,7 @@ index 4f41b9e49..a5f557d93 100644
              for multiline in [false, true] {
                  let input = |multiline| MountItem::Input {
                      id: 2,
-@@ -3670,6 +4064,10 @@ mod tests {
+@@ -3670,6 +4078,10 @@ mod tests {
                      editor.set_property("im-module", holding_im::NAME);
                      let im = im_context(&editor).expect("an input method");
                      im.reset();
@@ -21359,6 +21819,88 @@ index 4f41b9e49..a5f557d93 100644
                      editor.downgrade()
                  };
                  let window = show(&surface);
+@@ -4169,6 +4581,81 @@ mod tests {
+             );
+         });
+     }
++
++    #[test]
++    fn interior_nul_in_input_and_clipboard_does_not_panic() {
++        use nsh_core::{Command, MountItem, ROOT_ID, ViewKind};
++
++        use crate::gtk_test::{apply, frame, run, surface, view};
++        run(|| {
++            let surface = surface();
++            let mut cfg = InputConfig {
++                placeholder: "type\0here".into(),
++                ..Default::default()
++            };
++            apply(
++                &surface,
++                &[
++                    MountItem::Create {
++                        id: 2,
++                        kind: ViewKind::Input,
++                    },
++                    MountItem::Insert {
++                        parent: ROOT_ID,
++                        child: 2,
++                        before: None,
++                    },
++                    MountItem::Frame {
++                        id: 2,
++                        frame: frame(0.0, 0.0, 160.0, 32.0),
++                    },
++                    MountItem::Input {
++                        id: 2,
++                        config: Box::new(cfg.clone()),
++                    },
++                    MountItem::InputValue {
++                        id: 2,
++                        text: "one\0two".into(),
++                        count: 1,
++                    },
++                ],
++            );
++            let field = view(&surface, 2);
++            let input = field.state().input.clone().expect("input state");
++            assert_eq!(input.editor.borrow().text(), "one\u{fffd}two");
++            assert_eq!(input.placeholder.label().as_str(), "type\u{fffd}here");
++            assert_eq!(input.app_text(), "one\0two");
++            assert!(!input.pending.get());
++            assert_eq!(input.count.get(), 0);
++            assert!(!value(&field, "one\0two", 0));
++            cfg.multiline = true;
++            config(&surface, &field, &cfg);
++            assert_eq!(input.app_text(), "one\0two");
++            assert!(!input.pending.get());
++            assert_eq!(input.count.get(), 0);
++            cfg.multiline = false;
++            config(&surface, &field, &cfg);
++
++            insert_text(&field, "x\0y");
++            assert!(input.editor.borrow().text().contains("x\u{fffd}y"));
++            assert_eq!(input.app_text(), input.editor.borrow().text());
++
++            // Multiline editor and clipboard with NUL.
++            cfg.multiline = true;
++            config(&surface, &field, &cfg);
++            input.replace_text("a\0b");
++            assert_eq!(input.editor.borrow().text(), "a\u{fffd}b");
++            insert_text(&field, "c\0d");
++            assert!(input.editor.borrow().text().contains("c\u{fffd}d"));
++
++            crate::system::command(
++                &surface,
++                ROOT_ID,
++                &Command::SetClipboard("clip\0text".into()),
++            );
++            crate::system::set_clipboard_html("plain\0text", "<p>hi</p>");
++        });
++    }
+ }
+ 
+ /// The caret's blink. GTK fades the caret of a focused field in and out on
 diff --git a/crates/nsh-platform-linux/src/view.rs b/crates/nsh-platform-linux/src/view.rs
 index 36009a032..46aa4af14 100644
 --- a/crates/nsh-platform-linux/src/view.rs
@@ -22194,7 +22736,7 @@ index 000000000..793d441d3
 +    }
 +}
 diff --git a/crates/nsh-platform-linux/src/window.rs b/crates/nsh-platform-linux/src/window.rs
-index 841992cef..b84c0d11f 100644
+index 841992cef..37ff7844f 100644
 --- a/crates/nsh-platform-linux/src/window.rs
 +++ b/crates/nsh-platform-linux/src/window.rs
 @@ -14,6 +14,8 @@
@@ -22405,6 +22947,15 @@ index 841992cef..b84c0d11f 100644
          (w.window.clone(), w.view.upgrade(), w.attributes.clone())
      }) else {
          return log::debug!("window: no window for {id}");
+@@ -1255,7 +1320,7 @@ fn set_attributes(surface: &Rc<Surface>, id: NodeId, diff: &WindowAttributes) {
+         let main_title = main_window(surface).and_then(|w| w.title());
+         match main_title {
+             Some(main) if title.is_empty() => window.set_title(Some(&main)),
+-            _ => window.set_title(Some(title)),
++            _ => window.set_title(Some(&crate::text::sanitize_nul(title))),
+         }
+     }
+     if let Some(view) = &view {
 @@ -1498,18 +1563,19 @@ fn update_header(surface: &Rc<Surface>, id: NodeId) {
              wc.set_decoration_layout(Some(&layout));
              controls_scheme(&wc, main_dark(surface));
@@ -22670,6 +23221,15 @@ index 841992cef..b84c0d11f 100644
      let weak = Rc::downgrade(surface);
      window.connect_map(move |window| {
          if let Some(surface) = weak.upgrade() {
+@@ -2557,7 +2712,7 @@ pub(crate) fn main_attributes(surface: &Rc<Surface>, diff: &WindowAttributes) {
+         return;
+     };
+     if let Some(title) = &diff.title {
+-        window.set_title(Some(title));
++        window.set_title(Some(&crate::text::sanitize_nul(title)));
+     }
+     apply(surface, &window, surface.root.upcast_ref(), &full, diff);
+     if diff.pointer_events.is_some() {
 @@ -2896,18 +3051,20 @@ pub(crate) fn current_state(surface: &Surface, id: NodeId) -> Option<WindowState
      if id == ROOT_ID {
          let window = main_window(surface)?;

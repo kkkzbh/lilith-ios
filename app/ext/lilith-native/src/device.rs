@@ -9,16 +9,22 @@ pub struct Device;
 #[module]
 impl Device {
     /// 对方在设备列表里认得出它的名字：电脑是主机名，iPhone 是哪一款（它自己的名字系统不告诉 App）。说不上来时为 null。
-    pub fn name() -> Option<String> {
+    ///
+    /// `os` 是界面以为自己开在哪种系统上：测试在电脑上扮演手机，那时就说不上来。
+    pub fn name(os: String) -> Option<String> {
         #[cfg(target_os = "linux")]
-        return std::fs::read_to_string("/proc/sys/kernel/hostname")
-            .ok()
+        return (os == "linux")
+            .then(|| std::fs::read_to_string("/proc/sys/kernel/hostname").ok())
+            .flatten()
             .map(|name| name.trim().to_owned())
             .filter(|name| !name.is_empty());
         #[cfg(target_os = "ios")]
-        return ios::model();
+        return (os == "ios").then(ios::model).flatten();
         #[cfg(not(any(target_os = "linux", target_os = "ios")))]
-        None
+        {
+            let _ = os;
+            None
+        }
     }
 }
 

@@ -1,8 +1,9 @@
 /** 排成一格格的小图：表情包一张一格，群一个头像一格、下面写着名字。跟着整页滚，只画露出来的几排。 */
-import { Image, List, signal, Text, View } from 'nsh';
+import { Image, List, platform, signal, Text, View } from 'nsh';
 import type { AppRow } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
 import { picture } from '../bot/downloads';
+import { type Action, Actions } from '../ui/actions';
 import { hint } from '../ui/hint';
 import { Icon } from '../ui/icon';
 import { Failure } from './failure';
@@ -50,8 +51,30 @@ interface CellProps {
 
 const go = ({ row, at }: CellProps) => at.desk.host.go(row.page!);
 
-/** 一张图，名字停着看。 */
+/** 一张图。鼠标停着看名字；手机上按住，浮起来的是大一些的它，写着名字。 */
 function Tile(props: CellProps) {
+    const open: Action = { label: '打开', icon: 'open', run: () => go(props) };
+    return (
+        <If when={!platform.desktop} else={<Picture {...props} />}>
+            <Actions
+                actions={props.row.page === undefined ? [] : [open]}
+                title={props.row.title}
+                preview={() => (
+                    <View class="bg-card p-3">
+                        <Image
+                            src={srcOf(props.row)}
+                            style={{ width: 220, height: 220, objectFit: 'contain' }}
+                        />
+                    </View>
+                )}
+            >
+                {() => <Picture {...props} />}
+            </Actions>
+        </If>
+    );
+}
+
+function Picture(props: CellProps) {
     return (
         <Tap
             row={props.row}

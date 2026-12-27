@@ -22,6 +22,7 @@ import { Bubble } from '../ui/bubble';
 import { feel } from '../ui/feel';
 import { Option, OptionFace, OptionLine } from '../ui/option';
 import { MenuButton } from '../ui/press';
+import { roomy } from '../ui/roomy';
 import { Failure } from './failure';
 import { FIELD } from './field';
 import { faded, type PartProps, type Place, shining } from './place';
@@ -375,7 +376,7 @@ function Whole(props: { picks: Picking }) {
                     onBlur={() => focused.set(false)}
                     onCompositionChange={(now) => composing.set(now.composing)}
                     class={`min-w-0 flex-1 rounded-[3px] ${FIELD}`}
-                    style={{ height: 40, paddingVertical: 0 }}
+                    style={{ height: roomy(40), paddingVertical: 0 }}
                 />
                 <Confirm picks={props.picks} />
             </View>

@@ -20,6 +20,7 @@ import { write } from '../figure/beside';
 import { Brand } from '../ui/brand';
 import { Glyph } from '../ui/glyph';
 import { Icon } from '../ui/icon';
+import { roomy } from '../ui/roomy';
 import { Failure } from './failure';
 import { FIELD } from './field';
 import { Avatar, Grid } from './grid';
@@ -76,7 +77,7 @@ export function Rows(props: PartProps<'rows'> & { draw: Draw }) {
                         autoComplete="off"
                         returnKeyType="search"
                         class={`mx-[14px] mt-[10px] mb-3 rounded-[3px] ${FIELD}`}
-                        style={{ height: 36, paddingVertical: 0 }}
+                        style={{ height: roomy(36), paddingVertical: 0 }}
                     />
                 )}
             </If>

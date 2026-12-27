@@ -123,7 +123,10 @@ function Top() {
                             class="absolute top-0 right-0 h-[15px] min-w-[15px] items-center rounded-full bg-primary px-1"
                             style={{ pointerEvents: 'none' }}
                         >
-                            <Text class="text-[10px] leading-[15px] text-primary-foreground tabular-nums">
+                            <Text
+                                allowFontScaling={false}
+                                class="text-[10px] leading-[15px] text-primary-foreground tabular-nums"
+                            >
                                 {tasks()}
                             </Text>
                         </View>

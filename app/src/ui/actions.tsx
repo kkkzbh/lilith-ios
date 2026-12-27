@@ -12,9 +12,19 @@ export interface Action {
     readonly run: () => void;
 }
 
-export function Actions(props: { actions: readonly Action[]; children: () => JSX.Element }) {
+export function Actions(props: {
+    actions: readonly Action[];
+    /** 手机上写在最上面，说的是哪一个。 */
+    title?: string;
+    /** iPhone 上按住时浮起来的样子；没有时就是它自己。 */
+    preview?: () => JSX.Element;
+    children: () => JSX.Element;
+}) {
     return (
         <ContextMenu
+            title={props.title}
+            preview={props.preview?.()}
+            onPreviewPress={() => props.preview && props.actions[0]?.run()}
             disabled={props.actions.length === 0}
             items={props.actions.map(({ label, icon, destructive }) => ({
                 id: label,

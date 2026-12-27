@@ -1,0 +1,204 @@
+/** 手机上才有的：按住、往回翻、系统的几页、离开 App 以后。 */
+import { type App, expect, type OpenOptions, test } from 'nsh/test';
+import type { AppFile, AppNow } from '../src/host/app/contract';
+import { API, FIRST, frame, item, paired, taking, type Network } from './testing';
+
+/** iPhone 18 Pro Max 竖着拿，上边是灵动岛，下边是横条。 */
+const PHONE = { width: 440, height: 956, safeArea: { top: 62, bottom: 34 } };
+const opened: typeof paired = (network, options) => paired(network, { ...PHONE, ...options });
+
+/** 一开始有这些，过几秒再来 `later`。 */
+const stream = (
+    items: readonly Parameters<typeof item>[1][],
+    later: { delay: number; now?: AppNow; text?: string }[] = [],
+): Network => ({
+    [`GET ${API}/stream*`]: {
+        body: frame({
+            ...FIRST,
+            items: [...FIRST.items!, ...items.map((over, index) => item(3 + index, over))],
+        }),
+        parts: later.map(({ delay, now, text }, index) => ({
+            delay,
+            body: frame({
+                cursor: `e.${index + 2}`,
+                ...(now && { now }),
+                ...(text && { items: [item(900 + index, { text })] }),
+            }),
+        })),
+        open: true,
+    },
+});
+
+const native = (modules: Record<string, unknown>) =>
+    ({ modules: { 'lilith-native': modules } }) as Partial<OpenOptions>;
+
+/**
+ * 从系统的菜单里挑一项。测试里没有系统，菜单也没有名字，按里面写的条目找到它；几个都有这一项时，用 `on` 说是盖着什么的那个。
+ */
+async function choose(app: App, item: string, on?: string): Promise<void> {
+    const over = on === undefined ? null : app.layout(on)!;
+    for (let id = 1; id < 2_000; id += 1) {
+        let props;
+        try {
+            props = app.nativeProps(`view:${id}`)?.props as
+                | { items?: { id: string }[] }
+                | undefined;
+        } catch {
+            continue; // 是 App 自己画的
+        }
+        if (!props?.items?.some((one) => one.id === item)) continue;
+        const { y, height } = app.layout(`view:${id}`)!;
+        if (over && (over.y < y || over.y >= y + height)) continue;
+        return app.nativeEvent(`view:${id}`, 'select', item);
+    }
+    throw new Error(`没有菜单里有“${item}”`);
+}
+
+const PLAN: AppFile = {
+    id: 'p1',
+    name: '计划.pdf',
+    mime: 'application/pdf',
+    size: 3_000,
+    url: '/api/app/v1/files/p1',
+};
+
+test('按住一条，能复制，也能单独摊开来挑一段', async () => {
+    // iPhone 上那个菜单不占地方，测试里找不到它；安卓上的占着整条，用的是同一份条目
+    const app = await opened(stream([{ text: '地址是和平路 12 号' }]), { platform: 'android' });
+    await choose(app, '复制', 'text:地址是和平路 12 号');
+    expect(app.clipboard()).toBe('地址是和平路 12 号');
+    await choose(app, '选取文字', 'text:地址是和平路 12 号');
+    await app.waitFor('label:选取文字');
+    expect(app.count('text:地址是和平路 12 号')).toBe(2);
+});
+
+test('翻上去看时，来了几条写在按钮上，按一下回到最新', async () => {
+    const lines = Array.from({ length: 60 }, (_, index) => ({ text: `第 ${index} 句` }));
+    const app = await opened(
+        stream([...lines, { text: '在呢' }], [{ delay: 8_000, text: '饭好了' }]),
+        { clock: {} },
+    );
+    expect(app.shows('label:/回到最新/')).toBe(false);
+    await app.wheel('id:messages', { y: -2_000 });
+    await app.clock!.runFor(500);
+    expect(app.shows('label:回到最新')).toBe(true);
+    await app.clock!.runFor(9_000);
+    expect(app.shows('text:饭好了')).toBe(false);
+    await app.press('label:回到最新，1 条没看');
+    await app.clock!.runFor(1_000);
+    expect(app.shows('text:饭好了')).toBe(true);
+    expect(app.shows('label:/回到最新/')).toBe(false);
+});
+
+test('点开一个文件，下载好了交给系统看；等不及又点了一下就不打开', async () => {
+    const seen: string[] = [];
+    const film = { ...PLAN, id: 'p2', name: '录像.mov', url: '/api/app/v1/files/p2' };
+    const app = await opened(
+        {
+            ...stream([{ text: '', files: [PLAN, film] }]),
+            [`GET ${API}/files/p1`]: { body: 'PDF' },
+            [`GET ${API}/files/p2`]: { body: 'MOV', delay: 400 },
+        },
+        native({ 'Sheets.view': (path: string) => void seen.push(path) }),
+    );
+    await app.press('text:计划.pdf');
+    await app.waitUntil(() => seen.length === 1);
+    expect(seen[0]).toMatch(/\/计划\.pdf$/);
+
+    await app.press('text:录像.mov');
+    await app.press('text:录像.mov');
+    await app.wait(700);
+    expect(seen).toHaveLength(1);
+    // 已经下载好了，再点就打开
+    await app.press('text:录像.mov');
+    await app.waitUntil(() => seen.length === 2);
+});
+
+test('网页开在 App 里面，邮件和电话交给系统', async () => {
+    const pages: string[] = [];
+    const app = await opened(
+        stream([{ text: '[公告](https://a.example/) [写信](mailto:a@a.example)' }]),
+        native({ 'Sheets.browse': (url: string) => void pages.push(url) }),
+    );
+    await app.press('text:公告');
+    await app.press('text:写信');
+    expect([pages, app.openedUrls()]).toEqual([['https://a.example/'], ['mailto:a@a.example']]);
+});
+
+test('从图库里挑的一个取不到时说清楚，别的照样带上', async () => {
+    const taken: string[] = [];
+    const app = await opened(
+        taking([]),
+        native({
+            'Sheets.gallery': () => [
+                { id: 1, name: '海边', video: false },
+                { id: 2, name: '', video: true },
+            ],
+            'Sheets.loaded': (id: number) => {
+                if (id === 2) throw new Error('要连上网才能从 iCloud 取');
+                return { path: '/picked/1', name: '海边.jpeg', mime: 'image/jpeg' };
+            },
+            'Outbox.adopt': (_key: string, path: string, mime: string) => {
+                taken.push(path);
+                return { src: 'file:///outbox/1', size: 3, mime, picture: null };
+            },
+        }),
+    );
+    await choose(app, 'album');
+    await app.waitFor('text:没选成：要连上网才能从 iCloud 取');
+    expect(taken).toEqual(['/picked/1']);
+    expect(app.shows('text:海边.jpeg')).toBe(true);
+});
+
+test('她正在做什么随时交代给系统，离开 App 以后好接着说', async () => {
+    const said: unknown[] = [];
+    const now = (over: Partial<AppNow>): AppNow => ({ ...FIRST.now!, ...over });
+    const task = { id: 't1', title: '整理照片', doing: null, page: 'tasks/t1' };
+    const app = await opened(
+        stream(
+            [],
+            [
+                { delay: 1_000, now: now({ doing: '在想…', thinking: true }) },
+                { delay: 1_000, now: now({ doing: '搜索「耳机」中…' }) },
+                { delay: 1_000, now: now({ tasks: [task] }) },
+                { delay: 1_000, now: now({}) },
+            ],
+        ),
+        {
+            clock: {},
+            ...native({
+                'Away.doing': (doing: { line: string; thinking: boolean } | null) =>
+                    void said.push(doing && [doing.line, doing.thinking]),
+            }),
+        },
+    );
+    await app.clock!.runFor(6_000);
+    expect(said).toEqual([
+        null,
+        ['在想…', true],
+        ['搜索「耳机」中…', false],
+        ['正在做「整理照片」', false],
+        null,
+    ]);
+});
+
+test('点灵动岛回到对话，不当成要连接的地址', async () => {
+    const app = await opened({
+        [`GET ${API}/screens/home`]: { body: { title: '小助手', blocks: [] } },
+    });
+    await app.press('label:小助手，打开任务和设置');
+    await app.waitFor('role:header[小助手]');
+    await app.openWithUrl('lilith://chat');
+    expect(app.shows('role:header[小助手]')).toBe(false);
+    expect(app.dialogs()).toEqual([]);
+});
+
+for (const [scale, height] of [
+    [1, 34],
+    [2, 56],
+]) {
+    test(`系统的字放大到 ${scale} 倍时，写字的地方有 ${height} 高`, async () => {
+        const app = await opened(taking([]), { fontScale: scale });
+        expect(app.layout('label:消息')!.height).toBe(height);
+    });
+}

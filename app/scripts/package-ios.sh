@@ -60,3 +60,10 @@ rm -f "app/.nsh/out/$name.ipa"
 (cd "$out" && zip -qry "../$name.ipa" Payload)
 rm -rf "$out"
 echo "好了：app/.nsh/out/$name.ipa（$version）"
+if [[ $what == app ]]; then
+    # 本机的 Bot 从这里给手机更新，手机上的首页会说有新版本
+    packages=${BOT_CORE_DATA_DIR:-$HOME/.local/share/bot}/packages
+    mkdir -p "$packages"
+    find "$packages" -name 'Lilith-*.ipa' -delete
+    cp "app/.nsh/out/$name.ipa" "$packages/.new" && mv "$packages/.new" "$packages/Lilith-$version.ipa"
+fi

@@ -183,7 +183,7 @@ function Step(props: { step: AppButton; host: BlockHost }) {
             disabled={busy()}
             onPress={() => void press()}
             hitSlop={6}
-            class="h-[34px] justify-center rounded-[10px] px-2 active:bg-line/10 disabled:opacity-40"
+            class="min-h-[34px] justify-center rounded-[10px] px-2 active:bg-line/10 disabled:opacity-40"
         >
             <Text
                 class={`text-[15px] font-semibold ${

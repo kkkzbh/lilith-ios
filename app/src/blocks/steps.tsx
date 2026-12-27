@@ -13,6 +13,7 @@ import { sure } from '../ui/ask';
 import { browse } from '../ui/browse';
 import { Option, OptionFace, QuietOption } from '../ui/option';
 import { MenuButton, Press } from '../ui/press';
+import { roomy } from '../ui/roomy';
 import { slot } from './desk';
 import { FIELD } from './field';
 import { faded, type PartProps, type Place, shining } from './place';
@@ -196,7 +197,7 @@ function Field(props: {
         if (platform.desktop) return room() - BESIDE;
         return Math.min(half, room() - keyboardFrame().height - CLEAR);
     };
-    const height = () => (long() ? Math.max(LONG_LEAST, Math.min(tall() + 22, most())) : 40);
+    const height = () => (long() ? Math.max(LONG_LEAST, Math.min(tall() + 22, most())) : roomy(40));
     return (
         <Input
             accessibilityLabel={props.field.label}

@@ -14,6 +14,7 @@ import { Input } from 'nsh/base';
 import { write } from '../figure/beside';
 import { room } from '../place';
 import { IconButton } from '../ui/button';
+import { roomy } from '../ui/roomy';
 import { dockRoom } from './dock';
 import { at, called, closeFind, look, seek, sought, spots } from './find';
 
@@ -54,8 +55,11 @@ export function FindBar(props: { onClose: () => void }) {
             testID="find"
             // 点这里的按钮时光标留在要找的字上
             focusable={false}
-            class="absolute right-4 z-30 h-[42px] w-[320px] flex-row items-center border-2 border-line bg-card pr-[2px] pl-3"
-            style={{ top: safeArea().top + (room().width < BESIDE_DOCK ? dockRoom() - 12 : 14) }}
+            class="absolute right-4 z-30 w-[320px] flex-row items-center border-2 border-line bg-card pr-[2px] pl-3"
+            style={{
+                height: roomy(42),
+                top: safeArea().top + (room().width < BESIDE_DOCK ? dockRoom() - 12 : 14),
+            }}
         >
             <Input
                 ref={(view: InputRef) => (field = view)}

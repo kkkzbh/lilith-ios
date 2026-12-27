@@ -920,8 +920,8 @@ test('电脑上文件点右键能另存到挑好的地方', async () => {
     expect(names).toEqual([ZIP.name, ZIP.name, ZIP.name]);
 });
 
-test('手机上文件页还是用系统的标题栏和分享菜单', async () => {
-    const app = await paired(withFile);
+test('安卓上文件页还是用系统的标题栏和分享菜单', async () => {
+    const app = await paired(withFile, { platform: 'android' });
     await app.press('text:周末 计划.zip');
     await app.waitFor('label:存储或分享');
     expect(app.shows('label:返回')).toBe(false);

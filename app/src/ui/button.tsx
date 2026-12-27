@@ -74,7 +74,7 @@ export function Button(props: {
         <Press
             disabled={props.disabled}
             onPress={props.onPress}
-            class={`h-12 items-center justify-center rounded-(--radius) px-5 transition-transform duration-150 active:scale-[0.98] disabled:opacity-50 ${
+            class={`min-h-12 items-center justify-center rounded-(--radius) px-5 transition-transform duration-150 active:scale-[0.98] disabled:opacity-50 ${
                 props.quiet
                     ? `active:bg-muted ${props.disabled ? '' : HOVER}`
                     : `bg-primary active:bg-primary/90 ${props.disabled ? '' : 'hover:bg-primary-strong'}`

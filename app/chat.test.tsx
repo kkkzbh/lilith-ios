@@ -136,16 +136,35 @@ test('存不下的附件不带上，说清楚', async () => {
     await app.fake('disk', 'fill', [false]);
 });
 
-test('几十上百 MB 的文件带得上，Bot 不收的那么大就先说', async () => {
-    const sent: string[] = [];
-    const app = await paired({ ...taking(sent), ...receiving([]) }, { platform: 'linux' });
+test('几十上百 MB 的文件分几次传，断了从断的地方接着；Bot 不收的那么大就先说', async () => {
+    const [sent, parts]: string[][] = [[], []];
+    const size = 70 * 1024 * 1024;
+    let held = 0;
+    const app = await paired(
+        {
+            ...taking(sent),
+            [`GET ${API}/pieces/*`]: () => ({ body: { held } }),
+            [`POST ${API}/pieces/*`]: ({ url }) => {
+                const asked = new URL(url).searchParams;
+                parts.push(`${asked.get('at')}/${asked.get('size')}`);
+                if (parts.length === 2) return { error: 'offline' };
+                held = Math.min(size, held + 64 * 1024 * 1024);
+                if (held < size) return { body: { held } };
+                const file = { id: 'f1', name: '大.bin', mime: 'application/octet-stream', size };
+                return { body: { file: { ...file, url: '/api/app/v1/files/f1' } } };
+            },
+        },
+        { platform: 'linux' },
+    );
     await choose(app, '更大.bin', 512 * 1024 * 1024 + 1);
     await app.waitFor('text:没选成：更大.bin 太大了');
     expect(await shelf(app, 'outbox')).toEqual([]);
-    await choose(app, '大.bin', 70 * 1024 * 1024);
+    await choose(app, '大.bin', size);
     await app.waitFor('text:大.bin');
     await app.press('label:发送');
+    await app.waitFor('text:/^还没送到/');
     await app.waitUntil(() => sent.length === 1);
+    expect(parts).toEqual([`0/${size}`, `67108864/${size}`, `67108864/${size}`]);
 });
 
 test('Bot 前面的代理嫌文件太大，马上停下说清楚', async () => {

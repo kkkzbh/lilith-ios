@@ -344,6 +344,8 @@ function Words(props: Of) {
                                             id={props.item().id}
                                             text={text()}
                                             class={look()}
+                                            // 她说的多，不每句都念名字
+                                            by={mine() ? '我' : undefined}
                                         />
                                     }
                                 >
