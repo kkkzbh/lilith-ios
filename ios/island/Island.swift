@@ -8,10 +8,14 @@ struct Island: WidgetBundle {
     var body: some Widget { Beside() }
 }
 
+/// 点一下回到对话，见 App 的 `pages/invited.ts`。
+private let chat = URL(string: "lilith://chat")
+
 struct Beside: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LilithAttributes.self) { context in
             Banner(name: context.attributes.name, state: context.state, lost: context.isStale)
+                .widgetURL(chat)
         } dynamicIsland: { context in
             let (state, lost) = (context.state, context.isStale)
             return DynamicIsland {
@@ -33,6 +37,7 @@ struct Beside: Widget {
                 Her(pose: state.pose)
             }
             .keylineTint(.lilith)
+            .widgetURL(chat)
         }
     }
 }

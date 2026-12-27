@@ -35,7 +35,7 @@ pub struct Known {
 
 /// 她正在做的事，灵动岛上写的就是这些。
 #[derive(JsObject, Clone, Debug)]
-pub struct Doing {
+pub struct AtWork {
     /// 她叫什么。
     pub name: String,
     /// 只是在想，还没动手。
@@ -61,7 +61,7 @@ impl Away {
     }
 
     /// 她正在做什么，变了就说；没在做事时为 null。看得见时只是记着，离开时还在做才出现在灵动岛上。
-    pub fn doing(doing: Option<Doing>) {
+    pub fn doing(doing: Option<AtWork>) {
         #[cfg(target_os = "ios")]
         ios::doing(doing);
         #[cfg(not(target_os = "ios"))]

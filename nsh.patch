@@ -4505,7 +4505,7 @@ index bfae443a1..b9d2a2601 100644
                  self.frame.serial = surfaces.shown_serial();
              }
 diff --git a/crates/nsh-engine/src/gpu.rs b/crates/nsh-engine/src/gpu.rs
-index d5b1a434d..bb1a739b8 100644
+index d5b1a434d..67aebe803 100644
 --- a/crates/nsh-engine/src/gpu.rs
 +++ b/crates/nsh-engine/src/gpu.rs
 @@ -9,8 +9,9 @@
@@ -4687,7 +4687,7 @@ index d5b1a434d..bb1a739b8 100644
      /// [`IDLE_DEVICE`], shorter in tests.
      idle_device: Duration,
  }
-@@ -423,13 +443,33 @@ impl GpuViews {
+@@ -423,13 +443,34 @@ impl GpuViews {
          format: PixelFormat,
          vulkan_guard: Option<Arc<crate::vulkan_guard::VulkanGuard>>,
      ) -> Self {
@@ -4695,7 +4695,8 @@ index d5b1a434d..bb1a739b8 100644
 +        Self::with_setup(Setup {
 +            format,
 +            vulkan_guard,
-+            ..Default::default()
++            #[cfg(target_os = "linux")]
++            display: None,
 +        })
 +    }
 +
@@ -4723,7 +4724,7 @@ index d5b1a434d..bb1a739b8 100644
              idle_device: IDLE_DEVICE,
          }
      }
-@@ -446,10 +486,9 @@ impl GpuViews {
+@@ -446,10 +487,9 @@ impl GpuViews {
      fn send(&mut self, command: Command) {
          let worker = self.worker.get_or_insert_with(|| {
              start(
@@ -4735,7 +4736,7 @@ index d5b1a434d..bb1a739b8 100644
                  self.idle_device,
              )
          });
-@@ -542,10 +581,19 @@ impl GpuViews {
+@@ -542,10 +582,19 @@ impl GpuViews {
          self.send(Command::Size(id, pixels, scale));
      }
  
@@ -4756,7 +4757,7 @@ index d5b1a434d..bb1a739b8 100644
      pub fn show_on_surfaces(&mut self, id: NodeId, on: bool) {
          if !self.views.contains_key(&id) {
              return;
-@@ -741,6 +789,13 @@ impl GpuViews {
+@@ -741,6 +790,13 @@ impl GpuViews {
          self.views.get(&id)?.shared.frames().target.surface()
      }
  
@@ -4770,7 +4771,7 @@ index d5b1a434d..bb1a739b8 100644
      /// Apple: calls `f` with the surface of view `id`'s last frame, while
      /// its frames go to surfaces.
      #[cfg(target_vendor = "apple")]
-@@ -950,10 +1005,9 @@ fn make_waker(shared: &Arc<Shared>, wake: &Arc<Mutex<Option<Wake>>>) -> GpuWaker
+@@ -950,10 +1006,9 @@ fn make_waker(shared: &Arc<Shared>, wake: &Arc<Mutex<Option<Wake>>>) -> GpuWaker
  
  /// Starts the render thread of a surface's views.
  fn start(
@@ -4782,7 +4783,7 @@ index d5b1a434d..bb1a739b8 100644
      idle_device: Duration,
  ) -> Worker {
      let (tx, rx) = mpsc::channel();
-@@ -963,8 +1017,16 @@ fn start(
+@@ -963,8 +1018,16 @@ fn start(
          .name("nsh-gpu-views".into())
          .spawn(move || {
              let ran = caught(|| {
@@ -4801,7 +4802,7 @@ index d5b1a434d..bb1a739b8 100644
              });
              if let Err(message) = ran {
                  log::error!("GPU views: the render thread panicked, they draw no more: {message}");
-@@ -1243,7 +1305,7 @@ fn apply(
+@@ -1243,7 +1306,7 @@ fn apply(
                  return !has_area(pixels);
              }
          }
@@ -4810,7 +4811,7 @@ index d5b1a434d..bb1a739b8 100644
          Command::Surfaces(id, on) => {
              if let Some(view) = views.get_mut(&id) {
                  view.shared.frames().target.show_on_surfaces(on);
-@@ -1388,6 +1450,8 @@ fn render(
+@@ -1388,6 +1451,8 @@ fn render(
      let (destination, target, target_format) = {
          let mut shared = view.shared.frames();
          let frames = &mut shared.target;
@@ -4819,7 +4820,7 @@ index d5b1a434d..bb1a739b8 100644
          let Some(target_format) = frames.surface_format(&device.device, format, width, height)
          else {
              return false;
-@@ -1403,7 +1467,9 @@ fn render(
+@@ -1403,7 +1468,9 @@ fn render(
              label: Some("nsh GPU view"),
          });
      let mut events = Vec::new();
@@ -4830,7 +4831,7 @@ index d5b1a434d..bb1a739b8 100644
          &device.device,
          &device.queue,
          &target,
-@@ -1413,7 +1479,8 @@ fn render(
+@@ -1413,7 +1480,8 @@ fn render(
          view.made.elapsed(),
          &mut encoder,
          &mut events,
@@ -4840,7 +4841,7 @@ index d5b1a434d..bb1a739b8 100644
      let rendered = view.call("render", |r| r.render(&mut gpu_frame));
      let on_gpu_done = gpu_frame.take_on_gpu_done();
      if rendered.is_none() {
-@@ -1704,6 +1771,42 @@ mod tests {
+@@ -1704,6 +1772,42 @@ mod tests {
          assert!(unsafe { layer.0.contents() }.is_none());
      }
  
@@ -4883,7 +4884,7 @@ index d5b1a434d..bb1a739b8 100644
      #[test]
      fn no_device_reports_only_the_current_renderer_even_without_a_frame() {
          let mut views = GpuViews::new(PixelFormat::Rgba);
-@@ -1752,7 +1855,7 @@ mod tests {
+@@ -1752,7 +1856,7 @@ mod tests {
              fn render(&mut self, _: &mut GpuFrame<'_>) {}
          }
  
@@ -4892,7 +4893,7 @@ index d5b1a434d..bb1a739b8 100644
              eprintln!("Skipping GPU handle checks: no GPU available");
              return;
          };
-@@ -1815,6 +1918,61 @@ mod tests {
+@@ -1815,6 +1919,61 @@ mod tests {
          assert_eq!(&pixels(&views)[..4], &[0, 0, 0, 255]);
      }
  

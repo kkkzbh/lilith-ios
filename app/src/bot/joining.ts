@@ -68,7 +68,7 @@ export async function join(address: Address): Promise<Trouble | null> {
 async function enterWith(base: string, code: string, stop: AbortSignal): Promise<Trouble | null> {
     let next: Account;
     try {
-        next = await pair(base, code, await deviceName(), stop);
+        next = await pair(base, code, deviceName(), stop);
     } catch (error) {
         return { text: whyNot(error, base), again: !(error instanceof BotError) };
     }

@@ -4,6 +4,7 @@
 mod album;
 mod away;
 mod desk;
+mod device;
 mod disk;
 mod ears;
 mod figure;
@@ -43,6 +44,7 @@ fn native(registry: &mut Registry) {
         .fake("senses", Arc::new(senses::Pretend))
         .module::<files::Files>()
         .module::<away::Away>()
+        .module::<device::Device>()
         .module::<sheets::Sheets>()
         .module::<outbox::Outbox>()
         .fake("disk", Arc::new(disk::Shelf))

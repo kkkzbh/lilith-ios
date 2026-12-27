@@ -1,14 +1,17 @@
 /**
- * 网页上点“在这台设备的客户端里打开”带来的链接：`lilith://pair?to=<连接地址>`。App 没开着时由系统打开，开着时就用开着的
- * 窗口。
+ * 从 App 外面打开的链接。App 没开着时由系统打开，开着时就用开着的窗口。
  *
- * 链接谁都能写，所以只认能连的地址和一次性的配对码；已经连着一个 Bot 时先问，原来的密钥也不会给新的地址。
+ * - `lilith://chat`：回到对话，灵动岛上点一下就是它；
+ * - `lilith://pair?to=<连接地址>`：网页上点“在这台设备的客户端里打开”带来的。
+ *
+ * 链接谁都能写，所以配对只认能连的地址和一次性的配对码；已经连着一个 Bot 时先问，原来的密钥也不会给新的地址。
  */
 import { UrlScheme } from 'nsh';
 import { AlertDialog } from 'nsh/base';
 import { account, locked, readAgain, setAside } from '../bot/account';
 import { type Address, hostOf, readAddress } from '../bot/client';
 import { complain, isJoining, join, type Trouble } from '../bot/joining';
+import { backToChat } from '../routes';
 import { ask } from '../ui/ask';
 import { latestOnly } from './latest';
 
@@ -24,6 +27,7 @@ export function startInvitations(show: () => void): void {
 
 /** 该问的问过，就开始连；不等连上，这时又点开一个链接就能改连那个。 */
 async function follow(link: string): Promise<void> {
+    if (URL.canParse(link) && new URL(link).host === 'chat') return backToChat();
     if (locked()) readAgain();
     let address: Address;
     try {

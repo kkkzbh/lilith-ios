@@ -46,7 +46,7 @@ use objc2_user_notifications::{
 use serde::Deserialize;
 
 use self::island::{Look, Pose};
-use super::{Doing, Kept, Known, News, Notice, OVER, PRESSED, Ring};
+use super::{AtWork, Kept, Known, News, Notice, OVER, PRESSED, Ring};
 use crate::{net, vault::Vault};
 
 /// 系统替 App 等着的几个请求，第几个就等到第几句。每个单独一份：一份里的都答了，系统才叫醒 App。
@@ -84,7 +84,7 @@ static SESSIONS: Mutex<Option<HashMap<String, Retained<NSURLSession>>>> = Mutex:
 static WOKEN: Mutex<Vec<(String, SessionCompletion)>> = Mutex::new(Vec::new());
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 /// 她正在做什么；没在做事时没有。
-static DOING: Mutex<Option<Doing>> = Mutex::new(None);
+static DOING: Mutex<Option<AtWork>> = Mutex::new(None);
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(PoisonError::into_inner)
@@ -278,7 +278,7 @@ pub fn remind() {
 }
 
 /// 离开以后头一阵 App 还在走，她做到哪一步了，灵动岛上跟着换。做完了不在这里说：Bot 的回答里才有她说的话。
-pub fn doing(doing: Option<Doing>) {
+pub fn doing(doing: Option<AtWork>) {
     DispatchQueue::main().exec_async(move || {
         let mut now = lock(&DOING);
         if let Some(doing) = doing.as_ref().filter(|_| !ACTIVE.load(Ordering::Relaxed)) {
@@ -288,7 +288,7 @@ pub fn doing(doing: Option<Doing>) {
     });
 }
 
-fn show(doing: &Doing) {
+fn show(doing: &AtWork) {
     island::show(&Look {
         name: &doing.name,
         pose: if doing.thinking {
