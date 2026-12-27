@@ -1,0 +1,79 @@
+[package]
+name = "lilith-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+# 她的手是 SVG，素材里有它就要带上这一项
+nsh-core = { version = "0.11.1", features = ["svg"] }
+nsh-gpu = "0.11.1"
+bytemuck = { version = "1", features = ["derive"] }
+image-webp = "0.2"
+log = "0.4"
+miniz_oxide = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["macros", "sync"] }
+
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+dirs = "6"
+# `fetch` 背后的网络库，边读文件边传、边收边写要直接用它
+nsh-engine = { version = "0.11.1", default-features = false, features = ["net"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+security-framework = { version = "3", default-features = false }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+nsh-platform-ios = { version = "0.11.1", default-features = false }
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSString"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "UIResponder", "UIView"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "block2",
+  "dispatch2",
+  "objc2-quartz-core",
+  "AVAnimation",
+  "AVCaptureDevice",
+  "AVCaptureInput",
+  "AVCaptureMetadataOutput",
+  "AVCaptureOutputBase",
+  "AVCaptureSession",
+  "AVCaptureVideoPreviewLayer",
+  "AVMediaFormat",
+  "AVMetadataObject",
+] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+nsh-platform-android = { version = "0.11.1", default-features = false }
+# 认二维码，不带读图片文件的部分
+rqrr = { version = "0.11", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { version = "0.11.1", default-features = false }
+gio = "0.22"
+gio-unix = "0.22"
+glib-unix = "0.22"
+libloading = "0.8"
+pipewire = "0.10"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+
+[dev-dependencies]
+rqrr = { version = "0.11", default-features = false }
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+wayland-protocols = { version = "0.32", features = ["server", "staging"] }
+wayland-server = "0.31"
+
+# 声明了才能问对方要相机
+[package.metadata.nsh.android]
+permissions = ["CAMERA"]

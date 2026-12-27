@@ -1,0 +1,118 @@
+/** 测试里扮演的 Bot，和连上它的 App。 */
+import { type App, open, type OpenOptions } from 'nsh/test';
+import type { AppFeature, AppItem, AppUpdate } from '../src/host/app/contract';
+
+export const BASE = 'https://bot.example.com';
+export const API = `${BASE}/api/app/v1`;
+export const CODE = 'c'.repeat(32);
+
+export function item(seq: number, over: Partial<AppItem> = {}): AppItem {
+    return {
+        id: `i${seq}`,
+        seq,
+        at: Date.now() - 1000 + seq,
+        side: 'theirs',
+        kind: 'text',
+        text: `第 ${seq} 句`,
+        files: [],
+        via: null,
+        state: null,
+        ...over,
+    };
+}
+
+export const frame = (update: AppUpdate) => `data: ${JSON.stringify(update)}\n\n`;
+
+export const FIRST: AppUpdate = {
+    cursor: 'e.1',
+    boot: 'b1',
+    reset: { more: false },
+    items: [item(1, { text: '在呢' }), item(2, { side: 'mine', text: '早' })],
+    now: { doing: null, thinking: false, tasks: [] },
+    agent: {
+        name: '小助手',
+        avatar: null,
+        bubble: null,
+        peek: null,
+        portrait: null,
+        home: 'home',
+    },
+};
+
+export type Network = Exclude<NonNullable<OpenOptions['network']>, 'live'>;
+
+/** 电脑的文件窗口里接着会选中的几个文件，是它们的路径。 */
+let pointed: readonly string[] = [];
+export const choosing = (...paths: readonly string[]) => (pointed = paths);
+const COMPUTER = {
+    'nsh/desktop': {
+        'FileDialog.openFile': () => pointed[0] ?? null,
+        'FileDialog.openFiles': () => pointed,
+    },
+};
+
+/** 电脑上的一个文件，返回它的路径；`content` 是数字时有那么大，全是零。 */
+export const fileOf = (app: App, name: string, content: string | number) =>
+    app.fake('disk', 'make', [name, content]) as Promise<string>;
+
+/** 打开 App，粘贴地址连上。 */
+export async function paired(
+    network: Network,
+    options: Omit<OpenOptions, 'network' | 'clipboard'> = {},
+    entry = './App.tsx',
+): Promise<App> {
+    const app = await open(entry, {
+        modules: COMPUTER,
+        ...options,
+        clipboard: `${BASE}/agent/pair#${CODE}`,
+        network: {
+            [`POST ${API}/pair`]: {
+                status: 201,
+                body: { device: { id: 'd1', name: '电脑' }, key: 'k-1' },
+            },
+            [`GET ${API}/stream*`]: { body: frame(FIRST), open: true },
+            [`GET ${API}/commands`]: { body: { features: [] } },
+            ...network,
+        },
+    });
+    await app.press('text:粘贴连接地址');
+    await app.waitFor('text:在呢');
+    // 连接页盖到对话画好才撤，撤掉之前点不到下面
+    await app.waitFor('text:粘贴连接地址', { state: 'gone' });
+    return app;
+}
+
+/** Bot 收下的每一条，记进 `sent`。 */
+export const taking = (sent: string[]): Network => ({
+    [`POST ${API}/messages`]: (request) => {
+        const { id, text } = JSON.parse(request.body!) as { id: string; text: string };
+        sent.push(text);
+        return {
+            status: 202,
+            body: { item: item(2 + sent.length, { id, text, side: 'mine' }) },
+        };
+    },
+});
+
+/** 两个功能，前一个有三条命令。 */
+export const FEATURES: readonly AppFeature[] = [
+    {
+        title: '异环',
+        entry: '异环',
+        short: 'yh',
+        commands: [
+            { name: '异环', usage: '/异环', description: '目录' },
+            { name: '异环 签到', usage: '/异环 签到', description: '签到' },
+            { name: '异环 角色', usage: '/异环 角色 <名字>', description: '看角色' },
+        ],
+    },
+    {
+        title: '原神',
+        entry: '原神',
+        short: 'ys',
+        commands: [{ name: '原神', usage: '/原神', description: '公告' }],
+    },
+];
+export const COMMANDS: Network = {
+    [`GET ${API}/commands`]: { body: { features: FEATURES } },
+};

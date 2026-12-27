@@ -1,0 +1,143 @@
+/** Bot 的网页开在 App 里。只有第一次请求带密钥，之后由网页自己的登录状态接着用。 */
+import {
+    effect,
+    keymap,
+    openUrl,
+    platform,
+    safeArea,
+    signal,
+    Text,
+    untracked,
+    View,
+    WebView,
+    type WebViewDownload,
+    type WebViewRef,
+} from 'nsh';
+import { NavPage } from 'nsh/base';
+import type { AppFile } from '../../../src/host/app/contract';
+import { connected } from '../bot/chat';
+import { iconOf, kindOf, sizeLabel } from '../chat/files';
+import { goBack, type WebRoute } from '../routes';
+import { IconButton } from '../ui/button';
+import { InkIcon } from '../ui/ink-icon';
+import { OpenOutside, Save, TakeOut } from '../ui/take-out';
+import { Bar, SYSTEM_HEADER } from './frame';
+import { Unready } from './unready';
+import { wishOf } from './wish';
+
+/** 各项见 {@link WebRoute}。 */
+export function WebPage(props: Omit<WebRoute, 'page'>) {
+    /** `unshowable`：网页视图显示不了这种文件。 */
+    const state = signal<'loading' | 'shown' | 'failed' | 'unshowable'>('loading');
+    const file = () => props.file;
+    let web: WebViewRef | undefined;
+    const load = () => {
+        const bot = connected();
+        state.set('loading');
+        web?.load({
+            src: bot.url(props.path),
+            headers: { Authorization: `Bearer ${bot.account.key}` },
+        });
+    };
+    // 点进文件里以后键盘归网页视图，也要能按 Esc 回去；Bot 自己的网页里 Esc 有它的用处，不抢
+    if (platform.desktop && untracked(file)) {
+        keymap.bind({ escape: goBack }, { when: 'always' });
+    }
+    if (platform.os === 'android') {
+        // 安卓的网页视图不把状态栏算进安全区；转了屏幕会变
+        effect(() => {
+            const { top, bottom } = safeArea();
+            if (state() === 'shown') web?.injectJavaScript(insets(top, bottom));
+        });
+    }
+    return (
+        <NavPage
+            headerVisible={props.file !== null}
+            title={props.file?.name}
+            headerRight={
+                SYSTEM_HEADER ? (
+                    <If when={file()}>{(one) => <TakeOut file={one()} />}</If>
+                ) : undefined
+            }
+            header={
+                SYSTEM_HEADER || props.file === null ? undefined : (
+                    <Bar title={props.file.name}>
+                        <OpenOutside file={props.file} />
+                        <TakeOut file={props.file} />
+                    </Bar>
+                )
+            }
+        >
+            <View class="flex-1 bg-background">
+                <If
+                    when={state() !== 'unshowable'}
+                    else={<If when={file()}>{(one) => <Unshowable file={one()} />}</If>}
+                >
+                    <WebView
+                        ref={(view: WebViewRef) => {
+                            web = view;
+                            load();
+                        }}
+                        onLoad={() => state.set('shown')}
+                        onError={({ message }) => {
+                            console.warn(`网页没打开：${message}`);
+                            // 已经打开了的，里面的某一步没成由网页自己说
+                            if (state() === 'loading') state.set('failed');
+                        }}
+                        // 显示不了的才会变成下载。手机上不听：听了，本来显示得了的文档也会变成下载
+                        onDownload={
+                            platform.desktop && props.file
+                                ? ({ state: step }: WebViewDownload) => {
+                                      if (step === 'started') state.set('unshowable');
+                                  }
+                                : undefined
+                        }
+                        onMessage={({ data }) => {
+                            const wish = wishOf(data, props);
+                            if (wish === 'close') goBack();
+                            else if (wish) void openUrl(wish.open);
+                        }}
+                        style={{ flex: 1 }}
+                    />
+                </If>
+                {/* 网页还没出来时，它自己的返回按钮也没有 */}
+                <If when={state() === 'loading' || state() === 'failed'}>
+                    <View class="absolute inset-0 bg-background">
+                        <Unready
+                            problem={state() === 'failed' ? '网页没打开' : null}
+                            onRetry={load}
+                        />
+                        <If when={props.file === null}>
+                            <View class="absolute right-3" style={{ top: 10 + safeArea().top }}>
+                                <IconButton icon="close" label="返回对话" onPress={goBack} />
+                            </View>
+                        </If>
+                    </View>
+                </If>
+            </View>
+        </NavPage>
+    );
+}
+
+/** 告诉网页上下被系统占了多少，见网页的 `style.css`。 */
+const insets = (top: number, bottom: number) =>
+    `for (const [name, value] of [['top', ${top}], ['bottom', ${bottom}]])
+        document.documentElement.style.setProperty('--app-safe-' + name, value + 'px')`;
+
+/** 看不了的文件：是什么、多大，直接存下来。 */
+function Unshowable(props: { file: AppFile }) {
+    return (
+        <View class="flex-1 items-center justify-center gap-6 px-6 py-10">
+            <View class="items-center gap-2">
+                <InkIcon name={iconOf(props.file)} size={64} />
+                <Text class="mt-1 max-w-[420px] text-center text-[16px] font-semibold text-foreground">
+                    {props.file.name}
+                </Text>
+                <Text class="text-[13px] text-muted-foreground">
+                    {`${kindOf(props.file)} · ${sizeLabel(props.file.size)}`}
+                </Text>
+            </View>
+            <Save file={props.file} />
+        </View>
+    );
+}

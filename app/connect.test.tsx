@@ -1,0 +1,280 @@
+/** 连上一个 Bot 的各种路：填地址、粘贴、网页上点开的链接，和 Bot 搬家以后换地址。 */
+import { type App, expect, open, type OpenOptions, test } from 'nsh/test';
+import { API, BASE, CODE, FIRST, frame, type Network, paired } from './testing';
+
+const DESKTOP = { platform: 'linux', width: 1000, height: 760 } as const;
+/** 另一个 Bot，或者同一个 Bot 搬去的地方。 */
+const OTHER = 'https://new.example.com';
+const THERE = `${OTHER}/api/app/v1`;
+
+const link = (base: string, code = CODE) =>
+    `lilith://pair?to=${encodeURIComponent(`${base}/agent/pair#${code}`)}`;
+const answers = (api: string, key: string): Network => ({
+    [`POST ${api}/pair`]: { status: 201, body: { device: { id: 'd', name: '电脑' }, key } },
+    [`GET ${api}/stream*`]: { body: frame(FIRST), open: true },
+    [`GET ${api}/commands`]: { body: { features: [] } },
+});
+const error = (status: number, code: string, message: string) => ({
+    status,
+    body: { error: { code, message } },
+});
+const start = (network: Network = {}, options: Partial<OpenOptions> = {}) =>
+    open('./App.tsx', { ...DESKTOP, ...options, network: { ...answers(API, 'k-1'), ...network } });
+const kept = (app: App) =>
+    app.fake('vault', 'read', ['account']).then((text) => JSON.parse(text as string) as object);
+/** 发给那里的请求里带过的密钥。 */
+const keysGiven = (app: App, base: string) =>
+    app
+        .requests()
+        .filter(({ url }) => url.startsWith(base))
+        .map(({ headers }) => new Headers(headers).get('authorization'));
+
+test('电脑上打字填好连接地址，回车就连上', async () => {
+    const app = await start();
+    await app.type('label:连接地址', `bot.example.com/agent/pair#${CODE}`);
+    await app.submit('label:连接地址');
+    await app.waitFor('text:在呢');
+    const { code, name } = JSON.parse(app.requests()[0]!.body!) as { code: string; name: string };
+    expect(code).toBe(CODE);
+    // 这台电脑的主机名，不是都叫一个名字
+    expect(name).not.toBe('电脑');
+    expect(name.length).toBeGreaterThan(0);
+});
+
+test('只填了网址时说清还缺什么，能打开那个网页去拿', async () => {
+    const app = await start();
+    await app.type('label:连接地址', 'bot.example.com');
+    await app.press('text:连接');
+    await app.waitFor('text:/没有配对码/');
+    expect(app.requests()).toEqual([]);
+    await app.press('text:打开这个网页');
+    expect(app.openedUrls()).toEqual([`${BASE}/agent/#settings`]);
+});
+
+test('正在连哪里、为什么没连上，各说各的', async () => {
+    const attempts: Network[string][] = [
+        { ...error(403, 'invalid_code', '这个连接地址已经用过了'), delay: 300 },
+        { error: 'refused' },
+        { status: 502, body: '<h1>Bad gateway</h1>' },
+        { status: 200, body: '<h1>路由器</h1>' },
+        { status: 404, body: 'Not found' },
+        error(404, 'unsupported_version', '这个 App 太旧了，请更新 App'),
+    ];
+    const app = await start({
+        [`POST ${API}/pair`]: (request) => {
+            const next = attempts.shift()!;
+            return typeof next === 'function' ? next(request) : next;
+        },
+    } as Network);
+    await app.type('label:连接地址', `${BASE}/agent/pair#${CODE}`);
+    await app.press('text:连接');
+    await app.waitFor('text:正在连接 bot.example.com…');
+    await app.waitFor('text:这个连接地址已经用过了');
+    for (const why of [
+        '连不上 bot.example.com，看看地址对不对、Bot 开着没有',
+        '现在连不上 Bot（502）',
+        'bot.example.com 上没有 Bot，看看地址对不对',
+        'bot.example.com 上没有 Bot，看看地址对不对',
+        '这个 App 太旧了，请更新 App',
+    ]) {
+        await app.press('text:连接');
+        await app.waitFor(`text:${why}`);
+    }
+});
+
+test('连上以后，对话画好了连接页才撤', async () => {
+    const app = await start({
+        [`GET ${API}/stream*`]: { body: frame(FIRST), delay: 600, open: true },
+    });
+    await app.type('label:连接地址', `${BASE}/agent/pair#${CODE}`);
+    await app.press('text:连接');
+    await app.waitUntil(() => app.requests().some(({ url }) => url.includes('/stream')));
+    await app.wait(300);
+    expect(app.shows('text:正在连接 bot.example.com…')).toBe(true);
+    await app.waitUntil(() => !app.shows('text:连接 Bot'));
+    expect(app.shows('text:在呢')).toBe(true);
+});
+
+test('没连过时，网页上点开的链接直接连上', async () => {
+    const app = await start({}, { urlScheme: link(BASE) });
+    await app.waitFor('text:在呢');
+    expect(await kept(app)).toEqual({ base: BASE, key: 'k-1' });
+    // 又点了一次同一个 Bot 的，窗口提到前面就够了
+    const asked = app.requests().length;
+    await app.openWithUrl(link(BASE));
+    expect(app.requests()).toHaveLength(asked);
+    expect(app.dialogs()).toEqual([]);
+});
+
+test('链接里不是能连的地址，就不去连', async () => {
+    const app = await start();
+    for (const bad of [
+        'lilith://pair',
+        'lilith://pair?to=javascript%3Aalert(1)',
+        link('http://bot.example.com'),
+        link(BASE, 'abc'),
+    ]) {
+        await app.openWithUrl(bad);
+        expect(app.requests()).toEqual([]);
+        expect(app.shows('text:连接 Bot')).toBe(true);
+    }
+    expect(app.shows('text:/不完整/')).toBe(true);
+});
+
+test('已经连着一个时先问，答应了才换，原来的密钥不给新的', async () => {
+    const app = await paired(answers(THERE, 'k-2'), DESKTOP);
+    let answer = '取消';
+    app.onDialog(() => answer);
+    await app.openWithUrl(link(OTHER));
+    expect(app.dialogs().at(-1)).toMatchObject({
+        title: '改连 new.example.com？',
+        message: '现在连着 bot.example.com。',
+    });
+    expect(keysGiven(app, OTHER)).toEqual([]);
+    expect(await kept(app)).toEqual({ base: BASE, key: 'k-1' });
+
+    answer = '改连';
+    await app.openWithUrl(link(OTHER));
+    await app.waitUntil(() => keysGiven(app, OTHER).length >= 2);
+    const [pairing, ...after] = keysGiven(app, OTHER);
+    expect(pairing).toBeNull();
+    expect(new Set(after)).toEqual(new Set(['Bearer k-2']));
+    expect(await kept(app)).toEqual({ base: OTHER, key: 'k-2' });
+    await app.waitFor('text:在呢');
+});
+
+test('换过去没连上时，原来的照旧', async () => {
+    const app = await paired(
+        { [`POST ${THERE}/pair`]: error(403, 'invalid_code', '这个连接地址过期了') },
+        DESKTOP,
+    );
+    app.onDialog(({ buttons }) => (buttons.length > 1 ? '改连' : '好'));
+    await app.openWithUrl(link(OTHER));
+    await app.waitUntil(() => app.dialogs().at(-1)?.title === '这个连接地址过期了');
+    expect(app.shows('text:在呢')).toBe(true);
+    expect(await kept(app)).toEqual({ base: BASE, key: 'k-1' });
+});
+
+test('正在连时又点开一个新的链接，改连新的，前一次的回答不算', async () => {
+    const slow = answers(API, 'k-1')[`POST ${API}/pair`] as object;
+    const app = await start({
+        [`POST ${API}/pair`]: { ...slow, delay: 2_000 },
+        ...answers(THERE, 'k-2'),
+    });
+    await app.type('label:连接地址', `${BASE}/agent/pair#${CODE}`);
+    await app.press('text:连接');
+    await app.waitFor('text:正在连接 bot.example.com…');
+    // 同一个又点了一下：配对码只能用一次，接着等前一次
+    await app.openWithUrl(link(BASE));
+    expect(app.requests()).toHaveLength(1);
+
+    await app.openWithUrl(link(OTHER));
+    await app.waitFor('text:在呢');
+    await app.wait(2_500);
+    expect(await kept(app)).toEqual({ base: OTHER, key: 'k-2' });
+    expect(keysGiven(app, BASE)).toEqual([null]);
+});
+
+/** 连着的 Bot 断开了，打开改地址的一页。 */
+async function lost(network: Network): Promise<App> {
+    let times = 0;
+    const app = await paired(
+        {
+            [`GET ${API}/stream*`]: () =>
+                times++ === 0 ? { body: frame(FIRST) } : { error: 'refused' },
+            [`GET ${API}/screens/home`]: { body: { title: '', blocks: [] } },
+            ...network,
+        },
+        DESKTOP,
+    );
+    await app.press('label:/打开任务和设置/');
+    await app.waitFor('text:连不上 bot.example.com，正在重连');
+    await app.press('label:换个地址连接');
+    await app.waitUntil(() => app.value('label:Bot 的地址') === BASE);
+    await app.clear('label:Bot 的地址');
+    await app.type('label:Bot 的地址', OTHER);
+    return app;
+}
+
+test('Bot 搬了家，换个地址接着用，不用重新配对', async () => {
+    const app = await lost({
+        [`GET ${API}/screens/home`]: { error: 'refused' },
+        [`GET ${THERE}/commands`]: { body: { features: [] } },
+        [`GET ${THERE}/stream*`]: { body: frame(FIRST), open: true },
+        [`GET ${THERE}/screens/home`]: {
+            body: { title: '', blocks: [{ kind: 'text', text: '搬过来的首页' }] },
+        },
+    });
+    // 打字的时候密钥哪儿也没去，按了连接才发
+    expect(keysGiven(app, OTHER)).toEqual([]);
+    await app.press('text:连接');
+    await app.waitUntil(() => keysGiven(app, OTHER).length >= 2);
+    expect(new Set(keysGiven(app, OTHER))).toEqual(new Set(['Bearer k-1']));
+    expect(await kept(app)).toEqual({ base: OTHER, key: 'k-1' });
+    expect(app.shows('label:Bot 的地址')).toBe(false);
+    // 对话接着聊，不从头来
+    expect(app.shows('text:在呢')).toBe(true);
+    const resumed = app.requests().find(({ url }) => url.startsWith(`${THERE}/stream`));
+    expect(resumed!.url).toContain('cursor=e.1');
+    // 垫在下面一直开着的首页，也去新地址要内容
+    await app.waitFor('text:搬过来的首页');
+    expect(app.shows('text:/现在连不上 Bot/')).toBe(false);
+});
+
+test('改地址还没问到结果，又点链接改连了别处，就以后来的为准', async () => {
+    const third = 'https://third.example.com';
+    const app = await lost({
+        [`GET ${THERE}/commands`]: { body: { features: [] }, delay: 2_000 },
+        [`GET ${THERE}/stream*`]: { body: frame(FIRST), open: true },
+        ...answers(`${third}/api/app/v1`, 'k-3'),
+    });
+    app.onDialog(() => '改连');
+    await app.press('text:连接');
+    await app.openWithUrl(link(third));
+    await app.waitUntil(() => keysGiven(app, third).includes('Bearer k-3'));
+    await app.wait(2_500);
+    expect(await kept(app)).toEqual({ base: third, key: 'k-3' });
+});
+
+test('新地址上不是原来的 Bot，或者连不上，都说清楚，原来的照旧', async () => {
+    const attempts = [
+        error(401, 'unpaired', '这台设备还没有配对，或者已经被断开，请扫码连接'),
+        { error: 'refused' as const },
+        { status: 200, body: { hello: 'world' } },
+    ];
+    const app = await lost({ [`GET ${THERE}/commands`]: () => attempts.shift()! });
+    for (const why of [
+        'text:/不认识这台设备，不是原来的那个/',
+        'text:/连不上 new.example.com/',
+        'text:/new.example.com 上没有 Bot/',
+    ]) {
+        await app.press('text:连接');
+        await app.waitFor(why);
+        expect(await kept(app)).toEqual({ base: BASE, key: 'k-1' });
+    }
+});
+
+test('还没存下对话就连不上时，也看得到连的是哪里、能改', async () => {
+    const lost = { [`GET ${API}/stream*`]: { error: 'refused' } };
+    const app = await start(lost);
+    await app.type('label:连接地址', `${BASE}/agent/pair#${CODE}`);
+    await app.submit('label:连接地址');
+    await app.waitFor('text:连不上 bot.example.com，正在重连');
+    await app.press('label:换个地址连接');
+    await app.waitFor('label:Bot 的地址');
+});
+
+test('连不上的时候被断开了，再连上时回到连接页', async () => {
+    const answers = [
+        { error: 'refused' },
+        error(401, 'unpaired', '这台设备已经断开'),
+    ] as Network[string][];
+    const app = await start({
+        [`GET ${API}/stream*`]: () => (answers.length > 1 ? answers.shift()! : answers[0]!),
+    } as Network);
+    await app.type('label:连接地址', `${BASE}/agent/pair#${CODE}`);
+    await app.submit('label:连接地址');
+    await app.waitFor('text:连不上 bot.example.com，正在重连');
+    await app.waitFor('text:连接 Bot');
+    expect(await app.fake('vault', 'read', ['account'])).toBe(null);
+});

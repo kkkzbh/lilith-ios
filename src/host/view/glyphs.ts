@@ -1,0 +1,38 @@
+/**
+ * 成列的小号图标的名字，图标取自 Phosphor，来源见网页的 `assets/glyphs/NOTICE.md`。双色的是一圈线加一块浅影，和 `ink-icons.ts`
+ * 里自己画的是同一种画法；名字带 `-bold` 的是粗线版，跟在小字前面用。
+ */
+export type GlyphName =
+    | 'alarm'
+    | 'arrow-bend-down-right-bold'
+    | 'arrow-bend-up-left-bold'
+    | 'arrow-down-bold'
+    | 'arrow-up-bold'
+    | 'arrows-in-line-vertical'
+    | 'bell-ringing'
+    | 'book-open'
+    | 'brain'
+    | 'brain-bold'
+    | 'browser'
+    | 'chat-circle-dots'
+    | 'chat-circle-text'
+    | 'chat-teardrop-text'
+    | 'clipboard-text'
+    | 'clock-counter-clockwise'
+    | 'coins-bold'
+    | 'command'
+    | 'desktop'
+    | 'file-plus'
+    | 'file-text'
+    | 'flag-checkered'
+    | 'globe-simple'
+    | 'lightning-bold'
+    | 'list-checks'
+    | 'magnifying-glass'
+    | 'pencil-simple-line'
+    | 'puzzle-piece'
+    | 'scroll'
+    | 'sign-in-bold'
+    | 'speaker-slash'
+    | 'terminal-window'
+    | 'wrench';

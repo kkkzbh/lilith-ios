@@ -1,0 +1,86 @@
+name: Build
+
+# 由 app/scripts/package-ios.sh 触发：编出没有签名、也没有莉莉丝素材的 App，素材回到她主人的电脑上再放进去。
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: app 是正式的一份，host 是调试用的外壳，两样都要写 "app host"
+        default: app
+      full:
+        description: 整体优化，最后用的那份才需要
+        type: boolean
+        default: false
+      version:
+        default: 0.1.0
+      build:
+        default: '1'
+
+permissions:
+  contents: read
+
+env:
+  NSH_VERSION: v0.11.1
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  CARGO_INCREMENTAL: '0'
+  # 源码和编译出来的东西放在一起缓存：没变的文件保留原来的时间，Cargo 才不会重编
+  WORK: /Users/runner/lilith
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore the last build
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/lilith
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: build-${{ inputs.full }}-${{ github.run_id }}
+          restore-keys: build-${{ inputs.full }}-
+
+      - name: Install nsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rustup target add aarch64-apple-ios
+          mkdir -p "$WORK" "$RUNNER_TEMP/nsh-cli" && cd "$RUNNER_TEMP/nsh-cli"
+          gh release download "$NSH_VERSION" --repo longbridge/nsh --pattern 'nsh-macos-arm64.tar.gz*'
+          shasum -a 256 -c nsh-macos-arm64.tar.gz.sha256
+          tar -xzf nsh-macos-arm64.tar.gz
+          echo "$PWD/nsh/bin" >> "$GITHUB_PATH"
+
+      - name: Lay out the sources
+        run: node ios/lay-out.mjs "$WORK"
+
+      - name: Build
+        run: ios/build.sh "$WORK" "$RUNNER_TEMP/out"
+        env:
+          WHAT: ${{ inputs.what }}
+          FULL: ${{ inputs.full }}
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ inputs.build }}
+
+      - name: Keep this build
+        if: always()
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/lilith
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: build-${{ inputs.full }}-${{ github.run_id }}
+
+      - name: Upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: apps
+          path: ${{ runner.temp }}/out/*.tar.gz
+          retention-days: 3
+          compression-level: 0

@@ -1,0 +1,59 @@
+//! App 里系统才做得到的几件事：把密钥放进系统的保管处、用相机扫码、知道对方在不在电脑跟前和桌面上的事、看对方玩游戏、带着
+//! 密钥收发文件、收好正要送的附件、画会动的她。界面和对话都在 TSX 里；哪个系统上都是同样的接口，做不到的如实说。
+
+mod desk;
+mod disk;
+mod ears;
+mod figure;
+mod files;
+mod net;
+mod outbox;
+mod presence;
+#[cfg(any(target_os = "ios", target_os = "android", target_os = "linux", test))]
+mod scanner;
+mod senses;
+#[cfg(target_os = "linux")]
+mod sound;
+mod told;
+mod vault;
+
+use std::sync::Arc;
+
+use nsh_core::{element::assets, prelude::*};
+use nsh_gpu::GpuRegistry;
+
+#[native_module("lilith-native")]
+fn native(registry: &mut Registry) {
+    registry
+        .assets(assets!())
+        .module::<vault::Vault>()
+        .fake("vault", Arc::new(vault::MemoryVault))
+        .module::<presence::Presence>()
+        .fake("presence", Arc::new(presence::Pretend))
+        .module::<desk::Desk>()
+        .fake("desk", Arc::new(desk::Pretend))
+        .module::<ears::Ears>()
+        .fake("ears", Arc::new(ears::Pretend))
+        .module::<senses::Senses>()
+        .fake("senses", Arc::new(senses::Pretend))
+        .module::<files::Files>()
+        .module::<outbox::Outbox>()
+        .fake("disk", Arc::new(disk::Shelf))
+        .gpu_renderer("lilith/figure", figure::FigureView::default)
+        .gpu_renderer("lilith/desktop", figure::DesktopView::default);
+}
+
+#[native_components(ios)]
+fn components(components: &nsh_platform_ios::Components) {
+    scanner::register(components);
+}
+
+#[native_components(android)]
+fn android_components(components: &nsh::Components) {
+    scanner::register(components);
+}
+
+#[native_components(linux)]
+fn linux_components(components: &nsh_platform_linux::Components) {
+    scanner::register(components);
+}

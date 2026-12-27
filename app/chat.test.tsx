@@ -1,0 +1,808 @@
+/** 对话里的事：长的内容排得下，没送到的留得住也撤得掉，附件、图片和文件拿得到。 */
+import { type App, expect, open, test } from 'nsh/test';
+import type { AppFeature, AppFile, AppNow } from '../src/host/app/contract';
+import {
+    API,
+    choosing,
+    COMMANDS,
+    FEATURES,
+    fileOf,
+    FIRST,
+    frame,
+    item,
+    paired,
+    taking,
+    type Network,
+} from './testing';
+
+const stream = (items: Parameters<typeof item>[1][], now = FIRST.now): Network => ({
+    [`GET ${API}/stream*`]: {
+        body: frame({
+            ...FIRST,
+            now,
+            items: [...FIRST.items!, ...items.map((over, index) => item(3 + index, over))],
+        }),
+        open: true,
+    },
+});
+
+/** 收下上传的文件，编号依次是 f1、f2……，`uploaded` 里记着传来的内容。 */
+const receiving = (uploaded: string[]): Network => ({
+    [`POST ${API}/files`]: (request) => {
+        const headers = new Headers(request.headers);
+        const name = decodeURIComponent(headers.get('x-file-name')!);
+        uploaded.push(`${name}：${request.body}`);
+        const id = `f${uploaded.length}`;
+        const url = `/api/app/v1/files/${id}`;
+        return {
+            status: 201,
+            body: { file: { id, name, mime: headers.get('content-type')!, size: 3, url } },
+        };
+    },
+});
+
+/** 关掉再打开，存着的都还在。 */
+const reopen = (app: App, network: Network, platform: 'linux' | 'ios' = 'linux') =>
+    open('./App.tsx', {
+        platform,
+        storage: app.storage(),
+        network: { [`GET ${API}/stream*`]: { body: frame(FIRST), open: true }, ...network },
+    });
+
+const shelf = (app: App, place: 'outbox' | 'downloads') =>
+    app.fake('disk', place) as Promise<string[]>;
+
+/** 电脑上选一个文件。 */
+async function choose(app: App, name: string, content: string | number): Promise<void> {
+    choosing(await fileOf(app, name, content));
+    await app.press('label:添加图片或文件');
+}
+
+test('一长串字符自动折行，代码横着滚，气泡再窄也不超出它那一栏', async () => {
+    const long = 'x'.repeat(400);
+    const app = await paired(
+        stream([
+            { side: 'mine', text: `我的${long}` },
+            { side: 'mine', text: `/查 ${long}`, command: true },
+            { text: `她的${long}` },
+            { text: `**看** https://example.com/${long}` },
+            { text: `\`\`\`sh\necho ${long}\n\`\`\`` },
+        ]),
+        { platform: 'linux', width: 1400, height: 4000 },
+    );
+    const inside = async (width: number) => {
+        await app.setViewport(width, 4000);
+        const column = Math.min(728, width - 32);
+        const left = (width - column) / 2;
+        const box = (text: string) => app.layout(`text:/^${text}/`)!;
+        for (const text of ['我的', '\\/查', '她的', '看']) {
+            const { x, width: wide } = box(text);
+            expect([text, x > left, x + wide < left + column]).toEqual([text, true, true]);
+        }
+        // 自己的靠右，窄的窗口里多占一点；她的留出右边一截，有代码时少留一点
+        const mine = width < 768 ? 0.92 : 0.85;
+        expect(box('我的').width).toBeLessThan(Math.min(600, column * mine));
+        expect(box('她的').width).toBeLessThan(column * 0.8);
+        const code = app.layout('id:code')!;
+        expect(code.width).toBeLessThan(column * 0.9);
+        expect(box('echo').width).toBeGreaterThan(code.width);
+    };
+    await inside(1400);
+    await inside(480);
+});
+
+test('代码块写着是什么语言，点一下整段复制', async () => {
+    const app = await paired(stream([{ text: '这样写：\n```ts\nconst a = 1;\nlet b;\n```' }]), {
+        platform: 'linux',
+    });
+    await app.waitFor('text:ts');
+    await app.press('text:复制');
+    expect(app.clipboard()).toBe('const a = 1;\nlet b;');
+    expect(app.shows('text:已复制')).toBe(true);
+    await app.waitFor('text:复制');
+});
+
+test('断着网发的附件，关掉再打开接着送，送到以后不留那一份', async () => {
+    let online = false;
+    const [uploaded, sent]: string[][] = [[], []];
+    const files = receiving(uploaded)[`POST ${API}/files`] as Function;
+    const network: Network = {
+        ...taking(sent),
+        [`POST ${API}/files`]: (request) => (online ? files(request) : { error: 'offline' }),
+    };
+    const app = await paired(network, { platform: 'linux' });
+    await choose(app, '作业.txt', '第一题');
+    await app.waitFor('text:作业.txt');
+    await app.type('label:消息', '交作业');
+    await app.press('label:发送');
+    await app.waitFor('text:还没送到：文件没传上去');
+    expect(await shelf(app, 'outbox')).toHaveLength(1);
+
+    online = true;
+    const again = await reopen(app, network);
+    await again.waitUntil(() => sent.length === 1);
+    expect([uploaded, sent]).toEqual([['作业.txt：第一题'], ['交作业']]);
+    await again.waitFor('text:交作业');
+    await again.wait(50);
+    expect(await shelf(again, 'outbox')).toEqual([]);
+});
+
+test('存不下的附件不带上，说清楚', async () => {
+    const app = await paired({}, { platform: 'linux' });
+    await app.fake('disk', 'fill', [true]);
+    await choose(app, '作业.txt', '第一题');
+    await app.waitFor('text:没选成：作业.txt 存不下来：磁盘满了');
+    expect(app.shows('label:拿掉')).toBe(false);
+    await app.fake('disk', 'fill', [false]);
+});
+
+test('几十上百 MB 的文件带得上，Bot 不收的那么大就先说', async () => {
+    const sent: string[] = [];
+    const app = await paired({ ...taking(sent), ...receiving([]) }, { platform: 'linux' });
+    await choose(app, '更大.bin', 512 * 1024 * 1024 + 1);
+    await app.waitFor('text:没选成：更大.bin 太大了');
+    expect(await shelf(app, 'outbox')).toEqual([]);
+    await choose(app, '大.bin', 70 * 1024 * 1024);
+    await app.waitFor('text:大.bin');
+    await app.press('label:发送');
+    await app.waitUntil(() => sent.length === 1);
+});
+
+test('Bot 前面的代理嫌文件太大，马上停下说清楚', async () => {
+    const app = await paired(
+        { [`POST ${API}/files`]: { status: 413, body: '<html>413</html>' } },
+        { platform: 'linux' },
+    );
+    await choose(app, '作业.txt', '第一题');
+    await app.waitFor('text:作业.txt');
+    await app.press('label:发送');
+    await app.waitFor('text:没发出去：文件太大，Bot 前面的代理不收');
+});
+
+test('文件传到一半能不发了，后面的接着发', async () => {
+    const sent: string[] = [];
+    const { [`POST ${API}/files`]: file } = receiving([]);
+    const slow: Network = {
+        [`POST ${API}/files`]: (request) => ({
+            ...(file as (one: typeof request) => object)(request),
+            delay: 60_000,
+        }),
+    };
+    const app = await paired({ ...taking(sent), ...slow }, { platform: 'linux', clock: {} });
+    await choose(app, '大.bin', '很大');
+    await app.waitFor('text:大.bin');
+    await app.press('label:发送');
+    await app.waitFor('text:发送中');
+    await app.type('label:消息', '算了');
+    await app.press('label:发送');
+    await app.press('text:不发了');
+    await app.waitUntil(() => sent.length === 1);
+    expect(sent).toEqual(['算了']);
+    expect(app.shows('text:大.bin')).toBe(false);
+    expect(await shelf(app, 'outbox')).toEqual([]);
+});
+
+test('拿掉的、不发了的，都不留那一份', async () => {
+    const app = await paired(
+        { [`POST ${API}/files`]: { error: 'offline' } },
+        { platform: 'linux' },
+    );
+    await choose(app, '作业.txt', '第一题');
+    await app.press('label:拿掉');
+    expect(await shelf(app, 'outbox')).toEqual([]);
+    await choose(app, '作业.txt', '第一题');
+    await app.waitFor('text:作业.txt');
+    await app.press('label:发送');
+    await app.press('text:不发了');
+    expect(app.shows('text:作业.txt')).toBe(false);
+    expect(await shelf(app, 'outbox')).toEqual([]);
+});
+
+test('Bot 办不成的一条不挡住后面的，试过几次停下，能重发', async () => {
+    const sent: string[] = [];
+    let broken = true;
+    const network = taking(sent);
+    const accept = network[`POST ${API}/messages`] as Function;
+    const app = await paired(
+        {
+            [`POST ${API}/messages`]: (request) =>
+                broken && request.body!.includes('坏的')
+                    ? { status: 500, body: { error: { code: 'internal', message: '存储出错' } } }
+                    : accept(request),
+        },
+        { platform: 'linux', clock: {} },
+    );
+    await app.type('label:消息', '坏的');
+    await app.keyboard.press('enter');
+    await app.waitFor('text:还没送到：存储出错');
+    await app.type('label:消息', '好的');
+    await app.keyboard.press('enter');
+    await app.waitUntil(() => sent.length === 1);
+    expect(sent).toEqual(['好的']);
+
+    await app.clock!.runFor(50_000);
+    await app.waitFor('text:没发出去：存储出错');
+    broken = false;
+    await app.press('text:重发');
+    await app.waitUntil(() => sent.length === 2);
+    expect(app.shows('text:/没发出去|还没送到/')).toBe(false);
+});
+
+test('连不上时写明原因，撤得掉；又连上了马上接着送', async () => {
+    let online = true;
+    const sent: string[] = [];
+    const network = taking(sent);
+    const accept = network[`POST ${API}/messages`] as Function;
+    const app = await paired(
+        {
+            [`GET ${API}/stream*`]: () =>
+                online
+                    ? { body: frame(FIRST), parts: [{ delay: 100, body: '' }] }
+                    : { error: 'offline' },
+            [`POST ${API}/messages`]: (request) =>
+                online ? accept(request) : { error: 'offline' },
+        },
+        { platform: 'linux', clock: {} },
+    );
+    online = false;
+    await app.clock!.fastForward(3_000);
+    for (const text of ['第一条', '第二条']) {
+        await app.type('label:消息', text);
+        await app.keyboard.press('enter');
+    }
+    await app.waitUntil(() => app.count('text:还没送到：现在连不上 Bot') === 2);
+    await app.press('text:不发了 >> nth=0');
+    expect(app.shows('text:第一条')).toBe(false);
+    // 断多久都不算它的错
+    await app.clock!.fastForward(600_000);
+    expect(app.shows('text:还没送到：现在连不上 Bot')).toBe(true);
+    online = true;
+    await app.clock!.fastForward(20_000);
+    await app.waitUntil(() => sent.length === 1);
+    expect(sent).toEqual(['第二条']);
+});
+
+test('关掉再打开还是连不上，照样写明原因', async () => {
+    const down: Network = {
+        [`GET ${API}/stream*`]: { error: 'offline' },
+        [`POST ${API}/messages`]: { error: 'offline' },
+    };
+    const app = await paired(
+        { [`POST ${API}/messages`]: { error: 'offline' } },
+        { platform: 'linux' },
+    );
+    await app.type('label:消息', '在吗');
+    await app.keyboard.press('enter');
+    await app.waitFor('text:/^还没送到/');
+    const again = await reopen(app, down);
+    await again.waitFor('text:还没送到：现在连不上 Bot');
+    expect(again.shows('text:不发了')).toBe(true);
+});
+
+test('鼠标停在头像上，说清她在做什么', async () => {
+    const task = { id: 't1', title: '查成绩', doing: '看网页', page: 'tasks/t1' };
+    const becoming = (now: AppNow) => ({ delay: 1_000, body: frame({ cursor: 'e.2', now }) });
+    const app = await paired(
+        {
+            [`GET ${API}/stream*`]: {
+                body: frame(FIRST),
+                parts: [
+                    becoming({ doing: '想着…', thinking: true, tasks: [] }),
+                    becoming({ doing: null, thinking: false, tasks: [task] }),
+                    becoming({
+                        doing: null,
+                        thinking: false,
+                        tasks: [task, { ...task, id: 't2' }],
+                    }),
+                ],
+                open: true,
+            },
+        },
+        { platform: 'linux', width: 1280, height: 900, clock: {} },
+    );
+    await app.hover('label:/打开任务和设置$/');
+    for (const note of ['在线', '正在回你', '正在做「查成绩」', '正在做 2 件事']) {
+        await app.waitFor(`text:${note}`);
+        await app.clock!.runFor(1_000);
+    }
+});
+
+test('正在回话时按 Esc 停下，先收起命令列表，写着的字留着', async () => {
+    let stopped = 0;
+    const app = await paired(
+        {
+            ...stream([], { doing: '想着…', thinking: true, tasks: [] }),
+            [`POST ${API}/stop`]: () => {
+                stopped += 1;
+                return { status: 200, body: {} };
+            },
+            ...COMMANDS,
+        },
+        { platform: 'linux' },
+    );
+    await app.type('label:消息', '/');
+    await app.waitFor('text:目录');
+    await app.keyboard.press('escape');
+    expect([app.shows('text:目录'), stopped]).toEqual([false, 0]);
+    await app.keyboard.press('escape');
+    await app.waitUntil(() => stopped === 1);
+    expect(app.value('label:消息')).toBe('/');
+    await app.keyboard.press('a');
+    expect(app.value('label:消息')).toBe('/a');
+});
+
+test('停不下来时写明原因，按 Esc 和点按钮都一样', async () => {
+    let answer: Exclude<Network[string], Function> = { error: 'offline' };
+    const app = await paired(
+        {
+            ...stream([], { doing: '想着…', thinking: true, tasks: [] }),
+            [`POST ${API}/stop`]: () => answer,
+        },
+        { platform: 'linux' },
+    );
+    await app.press('label:停下');
+    await app.waitFor('text:没停下来：现在连不上 Bot');
+    answer = { status: 500, body: { error: { code: 'internal', message: '存储出错' } } };
+    await app.keyboard.press('escape');
+    await app.waitFor('text:没停下来：存储出错');
+    answer = { status: 200, body: {} };
+    await app.keyboard.press('escape');
+    await app.waitUntil(() => !app.shows('text:/^没停下来/'));
+});
+
+test('Bot 更新后重新连上，打 / 就有新的命令', async () => {
+    let started = 0;
+    let updated = false;
+    const [feature] = FEATURES as [AppFeature];
+    const added = { name: '异环 抽卡', usage: '/异环 抽卡', description: '抽卡' };
+    const app = await paired(
+        {
+            [`GET ${API}/stream*`]: () => ({
+                body: frame({ ...FIRST, boot: `b${(started += 1)}` }),
+                // 第一次连上一会儿就断
+                ...(started === 1 ? { parts: [{ delay: 1_000, body: '' }] } : { open: true }),
+            }),
+            [`GET ${API}/commands`]: () => ({
+                body: {
+                    features: [
+                        updated ? { ...feature, commands: [...feature.commands, added] } : feature,
+                    ],
+                },
+            }),
+        },
+        { platform: 'linux', clock: {} },
+    );
+    await app.type('label:消息', '/签到');
+    await app.waitFor('text:异环 › 签到');
+    await app.clear('label:消息');
+    await app.type('label:消息', '/抽卡');
+    updated = true;
+    expect(started).toBe(1);
+    await app.clock!.runFor(5_000);
+    await app.waitUntil(() => started > 1);
+    await app.waitFor('text:异环 › 抽卡');
+});
+
+test('刚发出就断电，重开只有要送的那一条，输入框里没有它', async () => {
+    const [uploaded, sent]: string[][] = [[], []];
+    const app = await paired(
+        { [`POST ${API}/files`]: { error: 'offline' } },
+        { platform: 'linux' },
+    );
+    await choose(app, '作业.txt', '第一题');
+    await app.type('label:消息', '交作业');
+    // 草稿已经存过了
+    await app.wait(1_000);
+    await app.press('label:发送');
+    const again = await reopen(app, { ...receiving(uploaded), ...taking(sent) });
+    await again.waitUntil(() => sent.length === 1);
+    expect([uploaded, sent]).toEqual([['作业.txt：第一题'], ['交作业']]);
+    expect(again.value('label:消息')).toBe('');
+    expect(again.shows('label:拿掉')).toBe(false);
+});
+
+test('前面的文件还没传完，后面的写明在等，不用等也撤得掉', async () => {
+    const sent: string[] = [];
+    const { [`POST ${API}/files`]: file } = receiving([]);
+    const app = await paired(
+        {
+            ...taking(sent),
+            [`POST ${API}/files`]: (request) => ({
+                ...(file as (one: typeof request) => object)(request),
+                delay: 20_000,
+            }),
+        },
+        { platform: 'linux', clock: {} },
+    );
+    await choose(app, '大.bin', '很大');
+    await app.waitFor('text:大.bin');
+    await app.press('label:发送');
+    await app.waitFor('text:发送中');
+    for (const text of ['说明', '算了']) {
+        await app.type('label:消息', text);
+        await app.keyboard.press('enter');
+    }
+    await app.waitUntil(() => app.count('text:等前面的文件传完') === 2);
+    await app.press('text:不发了 >> nth=2');
+    expect(app.shows('text:算了')).toBe(false);
+    await app.clock!.runFor(25_000);
+    await app.waitUntil(() => sent.length === 2);
+    expect(sent).toEqual(['', '说明']);
+});
+
+test('一条里有一个文件没传上去，别的接着传完，再送时不重传', async () => {
+    const got: string[] = [];
+    const sent: string[] = [];
+    const { [`POST ${API}/files`]: file } = receiving([]);
+    const app = await paired(
+        {
+            ...taking(sent),
+            [`POST ${API}/files`]: (request) => {
+                const name = decodeURIComponent(new Headers(request.headers).get('x-file-name')!);
+                got.push(name);
+                if (name === '坏.bin' && got.length <= 2) {
+                    return {
+                        status: 500,
+                        body: { error: { code: 'internal', message: '出错了' } },
+                    };
+                }
+                return {
+                    ...(file as (one: typeof request) => object)(request),
+                    delay: name === '大.bin' ? 10_000 : 0,
+                };
+            },
+        },
+        { platform: 'linux', clock: {} },
+    );
+    choosing(await fileOf(app, '坏.bin', '1'), await fileOf(app, '大.bin', '2'));
+    await app.press('label:添加图片或文件');
+    await app.waitFor('text:大.bin');
+    await app.press('label:发送');
+    await app.clock!.runFor(20_000);
+    await app.waitUntil(() => sent.length === 1);
+    expect(got.toSorted()).toEqual(['坏.bin', '坏.bin', '大.bin']);
+});
+
+test('文件抄得慢时先写出来，抄完才能发；等不及就拿掉', async () => {
+    const [uploaded, sent]: string[][] = [[], []];
+    const app = await paired({ ...receiving(uploaded), ...taking(sent) }, { platform: 'linux' });
+    await app.fake('disk', 'slow', [true]);
+    await choose(app, '不要了.bin', '一');
+    await app.waitFor('text:不要了.bin');
+    await app.press('label:拿掉');
+    expect(app.shows('text:不要了.bin')).toBe(false);
+    await choose(app, '大.bin', '二');
+    await app.type('label:消息', '看这个');
+    await app.waitFor('text:大.bin');
+    await app.keyboard.press('enter');
+    expect(app.enabled('label:发送')).toBe(false);
+    expect([app.value('label:消息'), sent]).toEqual(['看这个', []]);
+
+    await app.fake('disk', 'slow', [false]);
+    await app.waitUntil(() => app.enabled('label:发送'));
+    expect(await shelf(app, 'outbox')).toHaveLength(1);
+    await app.keyboard.press('enter');
+    await app.waitUntil(() => sent.length === 1);
+    expect([uploaded, sent]).toEqual([['大.bin：二'], ['看这个']]);
+});
+
+test('没发出去的草稿和选好的文件，关掉再打开还在', async () => {
+    const [uploaded, sent]: string[][] = [[], []];
+    const network = { ...receiving(uploaded), ...taking(sent) };
+    const app = await paired(network, { platform: 'linux' });
+    await choose(app, '作业.txt', '第一题');
+    await app.type('label:消息', '写到一半');
+    await app.wait(1_000);
+    const again = await reopen(app, network);
+    await again.waitFor('text:作业.txt');
+    expect(again.value('label:消息')).toBe('写到一半');
+    await again.press('label:发送');
+    await again.waitUntil(() => sent.length === 1);
+    expect([uploaded, sent]).toEqual([['作业.txt：第一题'], ['写到一半']]);
+    await again.wait(1_000);
+    const last = await reopen(again, network);
+    await last.waitFor('text:在呢');
+    expect(last.value('label:消息')).toBe('');
+});
+
+test('光标在输入框里也能一屏一屏翻对话，写长了归它自己', async () => {
+    const items = Array.from({ length: 60 }, (_, index) => item(index, { text: `第 ${index} 句` }));
+    const app = await paired(
+        {
+            [`GET ${API}/stream*`]: {
+                body: frame({ ...FIRST, items: [...items, item(60, { text: '在呢' })] }),
+                open: true,
+            },
+        },
+        { platform: 'linux' },
+    );
+    const place = () => app.layout('text:在呢')?.y ?? Infinity;
+    const start = place();
+    await app.keyboard.press('pageup');
+    await app.wait(600);
+    expect(place() - start).toBeGreaterThan(500);
+    await app.keyboard.press('pagedown');
+    await app.wait(600);
+    expect(place()).toBe(start);
+
+    await app.type('label:消息', '很长的一段\n'.repeat(40));
+    await app.wait(100);
+    const now = place();
+    await app.keyboard.press('pageup');
+    await app.wait(600);
+    expect(place()).toBe(now);
+});
+
+const FILES: readonly AppFile[] = [
+    {
+        id: 'p1',
+        name: '计划.pdf',
+        mime: 'application/pdf',
+        size: 3_000,
+        url: '/api/app/v1/files/p1',
+    },
+    {
+        id: 'z1',
+        name: '材料.zip',
+        mime: 'application/zip',
+        size: 3_000,
+        url: '/api/app/v1/files/z1',
+    },
+];
+const PICTURES: readonly AppFile[] = ['海.png', '山.png', '城.png'].map((name, index) => ({
+    id: `i-${index}`,
+    name,
+    mime: 'image/png',
+    size: 2_100_000,
+    url: `/api/app/v1/files/i-${index}`,
+    preview: { url: `/api/app/v1/files/i-${index}/preview`, width: 1200, height: 600 },
+}));
+const PIXEL = new Uint8Array([137, 80, 78, 71]);
+const downloads: Network = { [`GET ${API}/files/*`]: { body: PIXEL } };
+
+test('看不了的文件点一下就存进“下载”，看得了的点开，Esc 回来', async () => {
+    const app = await paired(
+        { ...stream([{ text: '', files: FILES }]), ...downloads },
+        { platform: 'linux', width: 1280, height: 900 },
+    );
+    const before = (await shelf(app, 'downloads')).length;
+    await app.press('text:材料.zip');
+    await app.waitFor('text:已存到“下载”');
+    await app.press('label:保存 计划.pdf');
+    await app.waitUntil(() => app.count('text:已存到“下载”') === 2);
+    const saved = await shelf(app, 'downloads');
+    expect(saved).toHaveLength(before + 2);
+    expect(saved.filter((name) => ['材料.zip', '计划.pdf'].includes(name))).toHaveLength(2);
+
+    await app.press('text:计划.pdf');
+    await app.waitFor('label:用默认程序打开');
+    expect(app.shows('role:header[计划.pdf]')).toBe(true);
+    expect(app.shows('label:返回')).toBe(true);
+    await app.keyboard.press('escape');
+    expect(app.shows('label:用默认程序打开')).toBe(false);
+    await app.keyboard.press('a');
+    expect(app.value('label:消息')).toBe('a');
+});
+
+test('图片点右键能复制、另存，没有能做的事不弹菜单', async () => {
+    const app = await paired(
+        {
+            ...stream([
+                { text: '', files: [PICTURES[0]!] },
+                { text: '抱抱', kind: 'sticker', files: [PICTURES[1]!] },
+            ]),
+            ...downloads,
+        },
+        { platform: 'linux', width: 1280, height: 900 },
+    );
+    for (const name of ['海.png', '抱抱']) {
+        await app.rightClick(`label:${name}`);
+        await app.waitFor('text:复制图片');
+        expect(app.shows('text:另存为…')).toBe(true);
+        await app.keyboard.press('escape');
+        expect(app.shows('text:另存为…')).toBe(false);
+    }
+});
+
+test('看图：滚轮和双击放大，左右键换一张，Esc 关掉以后接着打字', async () => {
+    const app = await paired(
+        { ...stream([{ text: '', files: PICTURES }]), ...downloads },
+        { platform: 'linux', width: 1000, height: 800 },
+    );
+    await app.press('label:海.png');
+    await app.waitFor('text:/1 \\/ 3/');
+    await app.hover('label:关闭');
+    await app.waitFor('text:关闭（Esc）');
+    await app.hover('label:下一张');
+    await app.waitFor('text:下一张（→）');
+    const width = () => Math.round(app.layout('id:shown')!.width);
+    // 整张放进窗口，两边给换一张的按钮留 80
+    expect(width()).toBe(840);
+    await app.wheel('id:photo', { y: -200 });
+    expect(width()).toBeGreaterThan(1_000);
+    await app.keyboard.press('0');
+    expect(width()).toBe(840);
+    await app.keyboard.press('=');
+    expect(width()).toBe(1_260);
+    const left = () => Math.round(app.layout('id:shown')!.x);
+    const before = left();
+    await app.drag('id:photo', { x: -60, y: 0 });
+    expect(left()).toBe(before - 60);
+    await app.press('label:整图显示');
+    expect(width()).toBe(840);
+    for (const wide of [true, false]) {
+        for (let click = 0; click < 2; click += 1) {
+            await app.drag('id:photo', { x: 0, y: 0 }, { hold: 0 });
+        }
+        expect(width() > 840).toBe(wide);
+    }
+
+    await app.keyboard.press('left');
+    await app.waitFor('text:/3 \\/ 3/');
+    await app.keyboard.press('right');
+    await app.waitFor('text:/1 \\/ 3/');
+    await app.keyboard.press('escape');
+    expect(app.shows('id:photo')).toBe(false);
+    await app.keyboard.press('a');
+    expect(app.value('label:消息')).toBe('a');
+});
+
+test('面板和提问在宽窗口里和网页一样宽，窄了占满一栏', async () => {
+    const card = {
+        title: '异环',
+        kind: 'panel' as const,
+        blocks: [{ kind: 'text' as const, text: '今天还没签到' }],
+    };
+    const app = await paired(
+        stream([
+            { kind: 'card', text: '异环', card },
+            { kind: 'card', text: '登录', card: { ...card, kind: 'ask' as const } },
+        ]),
+        { platform: 'linux', width: 1280, height: 900 },
+    );
+    const widths = () => ['panel', 'ask'].map((id) => app.layout(`id:${id}`)!.width);
+    expect(widths()).toEqual([600, 420]);
+    await app.setViewport(400, 800);
+    expect(widths()).toEqual([368, 368]);
+});
+
+test('找到的在代码里，长的行折下来，右边的也看得见', async () => {
+    const text = `这样写：\n\`\`\`ts\nconst line = '${'字'.repeat(80)}晚饭';\n\`\`\``;
+    const app = await paired(stream([{ text }]), { platform: 'linux', width: 1280, height: 900 });
+    await app.waitFor('id:code');
+    const { height } = app.layout('id:code')!;
+    await app.keyboard.press('ctrl+f');
+    await app.type('label:在对话里找', '晚饭');
+    await app.waitFor('text:1 / 1');
+    expect(app.layout('id:code')!.height).toBeGreaterThan(height);
+    await app.keyboard.press('escape');
+    expect(app.layout('id:code')!.height).toBe(height);
+});
+
+test('Ctrl+F 在对话里找，从最近的一处往回，Esc 收起接着打字', async () => {
+    const items = Array.from({ length: 80 }, (_, index) =>
+        item(index, { text: index % 30 === 5 ? `第 ${index} 句，说到**晚饭**` : `第 ${index} 句` }),
+    );
+    const app = await paired(
+        {
+            [`GET ${API}/stream*`]: {
+                body: frame({ ...FIRST, items: [...items, item(80, { text: '在呢' })] }),
+                open: true,
+            },
+        },
+        { platform: 'linux', width: 1280, height: 900 },
+    );
+    await app.keyboard.press('ctrl+f');
+    await app.type('label:在对话里找', '到晚饭');
+    await app.waitFor('text:3 / 3');
+    await app.waitFor('text:/第 65 句/');
+    await app.keyboard.press('enter');
+    await app.waitFor('text:2 / 3');
+    await app.waitFor('text:/第 35 句/');
+    expect(app.shows('text:/第 65 句/')).toBe(false);
+    await app.press('label:下一处');
+    await app.press('label:下一处');
+    await app.waitFor('text:1 / 3');
+    await app.waitFor('text:/第 5 句/');
+    await app.clear('label:在对话里找');
+    await app.type('label:在对话里找', '夜宵');
+    await app.waitFor('text:没找到');
+    await app.keyboard.press('escape');
+    expect(app.shows('id:find')).toBe(false);
+    await app.keyboard.press('a');
+    expect(app.value('label:消息')).toBe('a');
+});
+
+/** 八十句，第 5、35、65 句说到晚饭；一会儿以后又来一句。 */
+const MANY = Array.from({ length: 80 }, (_, index) =>
+    item(100 + index, {
+        text: index % 30 === 5 ? `第 ${index} 句，说到晚饭` : `第 ${index} 句`,
+    }),
+);
+/** 现在画着的第一句和最后一句。 */
+const inView = (app: App) => {
+    const seen = MANY.filter(({ text }) => app.shows(`text:${text}`)).map(({ text }) => text);
+    return [seen[0], seen.at(-1)];
+};
+
+test('找着的时候自己翻到别处，来了新消息也停在那里；又按上一处才回去', async () => {
+    const app = await paired(
+        {
+            [`GET ${API}/stream*`]: {
+                body: frame({ ...FIRST, items: [...MANY, item(180, { text: '在呢' })] }),
+                parts: [
+                    {
+                        delay: 6_000,
+                        body: frame({ cursor: 'e.2', items: [item(181, { text: '晚饭好了' })] }),
+                    },
+                ],
+                open: true,
+            },
+        },
+        { platform: 'linux', width: 1280, height: 900, clock: {} },
+    );
+    await app.keyboard.press('ctrl+f');
+    await app.type('label:在对话里找', '晚饭');
+    await app.waitFor('text:/第 65 句/');
+    await app.wheel('id:messages', { y: -2_600 });
+    await app.clock!.runFor(1_000);
+    const before = inView(app);
+    expect(before).not.toContain('第 65 句，说到晚饭');
+    await app.clock!.runFor(7_000);
+    // 多了一处，正看着的还是原来那一处
+    await app.waitFor('text:3 / 4');
+    expect(inView(app)).toEqual(before);
+    await app.keyboard.press('up');
+    await app.waitFor('text:2 / 4');
+    await app.waitFor('text:/第 35 句/');
+});
+
+test('只找到一处时翻走了，按上一处回得去', async () => {
+    const app = await paired(
+        {
+            [`GET ${API}/stream*`]: {
+                body: frame({ ...FIRST, items: [...MANY, item(180, { text: '在呢' })] }),
+                open: true,
+            },
+        },
+        { platform: 'linux', width: 1280, height: 900 },
+    );
+    await app.keyboard.press('ctrl+f');
+    await app.type('label:在对话里找', '第 65 句');
+    await app.waitFor('text:1 / 1');
+    await app.wheel('id:messages', { y: -4_000 });
+    await app.wait(300);
+    expect(app.shows('text:第 65 句，说到晚饭')).toBe(false);
+    await app.press('label:上一处');
+    await app.waitFor('text:第 65 句，说到晚饭');
+});
+
+test('找的时候点了上一处、光标去了输入框，Esc 照样收起，再按 Ctrl+F 接着找', async () => {
+    const app = await paired({}, { platform: 'linux', width: 1280, height: 900 });
+    await app.keyboard.press('ctrl+f');
+    await app.type('label:在对话里找', '在');
+    await app.press('label:上一处');
+    await app.keyboard.press('a');
+    expect(app.value('label:在对话里找')).toBe('在a');
+    await app.type('label:消息', '写');
+    await app.keyboard.press('ctrl+f');
+    await app.keyboard.press('z');
+    expect([app.value('label:在对话里找'), app.value('label:消息')]).toEqual(['z', '写']);
+    await app.type('label:消息', '着');
+    await app.keyboard.press('escape');
+    expect(app.shows('id:find')).toBe(false);
+    await app.keyboard.press('b');
+    expect(app.value('label:消息')).toBe('写着b');
+});
+
+test('看图的时候按 Ctrl+F 不在底下开出查找', async () => {
+    const app = await paired(
+        { ...stream([{ text: '', files: [PICTURES[0]!] }]), ...downloads },
+        { platform: 'linux', width: 1280, height: 900 },
+    );
+    await app.press('label:海.png');
+    await app.waitFor('id:photo');
+    await app.keyboard.press('ctrl+f');
+    await app.keyboard.press('escape');
+    expect([app.shows('id:photo'), app.shows('id:find')]).toEqual([false, false]);
+});

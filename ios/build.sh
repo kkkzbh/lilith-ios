@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# 在 GitHub 的苹果机器上编译，结果是 <放在哪里>/<名字>.tar.gz，里面是没有身份签名的 .app。
+#
+# 用法：ios/build.sh <源码在哪里> <结果放在哪里>；WHAT、FULL、VERSION、BUILD 见 build.yml
+set -euo pipefail
+work=$1 out=$2
+export CARGO_TARGET_DIR=$work/target
+if [[ $FULL != true ]]; then
+    export CARGO_PROFILE_RUNNER_LTO=false CARGO_PROFILE_RUNNER_CODEGEN_UNITS=16
+fi
+mkdir -p "$out"
+cd "$work/app"
+
+nsh package App.tsx --target ios --app-version "$VERSION" --build "$BUILD" -o "$out"
+
+# 签一个没有身份的签名：SideStore 重签时照着它带上的权限来
+finish() {
+    codesign --force --deep --sign - "$out/$1.app"
+    codesign --verify --deep --strict "$out/$1.app"
+    tar -czf "$out/$1.tar.gz" -C "$out" "$1.app"
+}
+
+# 调试用的外壳：界面从电脑上的开发服务来，其余和正式的一样
+if [[ " $WHAT " == *" host "* ]]; then
+    package=$(sed -n 's/^name = "\(.*\)"$/\1/p' .nsh/rust/ios-host/Cargo.toml | head -1)
+    cargo build --manifest-path .nsh/rust/Cargo.toml -p "$package" --target aarch64-apple-ios --profile runner
+    cp -R "$out/Lilith.app" "$out/Host.app"
+    cp "$CARGO_TARGET_DIR/aarch64-apple-ios/runner/$package" "$out/Host.app/Lilith"
+    finish Host
+fi
+if [[ " $WHAT " == *" app "* ]]; then finish Lilith; fi

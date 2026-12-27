@@ -1,0 +1,63 @@
+{
+    "name": "Lilith",
+    "id": "cn.kkkzbh.lilith",
+    "version": "0.1.0",
+    "build": 1,
+    "icon": "icon.png",
+    "theme": "theme.json",
+    "singleInstance": true,
+    "schemes": ["lilith"],
+    "application": {
+        "quitMode": "lastWindowClosed"
+    },
+    "dependencies": {
+        "lilith-native": {
+            "path": "ext/lilith-native"
+        },
+        "nsh-extra": {
+            "version": "^0.11.1",
+            "features": ["camera", "share"]
+        }
+    },
+    "capabilities": {
+        "network": { "hosts": ["*"] },
+        "webview": { "hosts": ["*"] },
+        "fs": { "read": ["/"] },
+        "statusBar": true,
+        "clipboard": true,
+        "picker": true,
+        "share": true,
+        "audio": true,
+        "notifications": true,
+        "openUrl": {},
+        "application": true,
+        "windows": { "overlay": true }
+    },
+    "store": {
+        "locales": {
+            "zh-CN": {
+                "subtitle": "和你自己的 Bot 聊天",
+                "description": "和你自己的 Bot 聊天，看它在做的事，管理定时、记忆和设置。"
+            }
+        },
+        "linux": { "categories": ["Network", "InstantMessaging"] }
+    },
+    "linux": {
+        "assets": ["senses"],
+        "desktopEntry": {
+            "Exec": "/usr/bin/Lilith %u",
+            "X-KDE-Wayland-Interfaces": "zkde_screencast_unstable_v1"
+        }
+    },
+    "ios": {
+        "infoPlist": {
+            "NSCameraUsageDescription": "用相机扫描 Bot 设置页上的二维码，拍照发给它",
+            "ITSAppUsesNonExemptEncryption": false
+        }
+    },
+    "android": {
+        "targetSdk": 37,
+        "allowBackup": false,
+        "usesCleartextTraffic": true
+    }
+}
