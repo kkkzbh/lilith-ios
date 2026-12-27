@@ -18,6 +18,7 @@ import {
 import { Application } from 'nsh/desktop';
 import { Away } from 'lilith-native';
 import type {
+    AppAccepted,
     AppActed,
     AppAgent,
     AppFile,
@@ -31,12 +32,13 @@ import { startOver } from '../routes';
 import { account, signIn, signOut } from './account';
 import { type Account, Bot, BotError, reasonOf, UNREACHABLE } from './client';
 import { EMPTY, extended, placed, received, recent, type Conversation } from './conversation';
-import { forgetDownloads, unpack } from './downloads';
+import { downloadAgain, forgetDownloads, unpack } from './downloads';
 import { attached, BLANK, draft, type Draft, write } from './draft';
 import {
     type Attachment,
     drop,
     forgetUploads,
+    handIn,
     handOver,
     hopeless,
     passedOf,
@@ -45,6 +47,7 @@ import {
     uploadAll,
 } from './outbox';
 import { type Row, rowsOf } from './rows';
+import { unfinished } from './unfinished';
 
 const STORED = 'chat';
 /** 手机上存最近这么多条，打开时马上有得看。 */
@@ -61,6 +64,8 @@ const RESEND_MS = 3_000;
  * 刚断网时不会错怪这一条。
  */
 const SETBACK_MS = [3_000, 6_000, 12_000, 24_000];
+/** 更早的没读到，隔多久再读（毫秒）；连着这么多次都没有，就说明原因、等对方点。 */
+const [EARLIER_AGAIN_MS, EARLIER_TRIES] = [3_000, 3];
 /** 一件事还没做完时，隔多久再问（毫秒）。 */
 const ASK_AGAIN_MS = 1_000;
 /** 问不到做没做成时，隔多久再问（毫秒），一次比一次久；都问不到就报错。 */
@@ -110,6 +115,8 @@ interface Stored {
     readonly outgoing: readonly Outgoing[];
     /** 和要送的一次写完：刚发出去就断电，重开也不会又在输入框里。 */
     readonly draft: Draft;
+    /** 页面里填到一半的。 */
+    readonly unfinished: ReturnType<typeof unfinished>;
 }
 
 /** - `connecting`：正在连；`online`：连着；`lost`：断开了，正在重连。 */
@@ -121,6 +128,10 @@ const setbacks = signal<ReadonlyMap<string, Setback>>(new Map());
 const agentNow = signal<AppAgent | null>(null);
 const IDLE: AppNow = { doing: null, thinking: false, tasks: [] };
 const activity = signal<AppNow>(IDLE);
+/** 她收下了、马上要回，推送里还没说开始。 */
+const owedNow = signal(false);
+/** 说过几次她在做什么。 */
+let told = 0;
 const linkNow = signal<Link>('connecting');
 /** Bot 这一次启动的编号；打开 App 之后还没连上过时为 null。 */
 const bootNow = signal<string | null>(null);
@@ -182,6 +193,8 @@ export const hasEarlier = () => conversation().more;
 export const lastSent = () => lastSentNow();
 /** 还有几句收到了、没轮到显示。 */
 export const revealing = () => waiting().size > 0;
+/** 话已经到她那里，她还没开始回。 */
+export const owed = () => owedNow();
 /** 对话到哪一条了；还没有时为 0。 */
 export const latest = computed(() => conversation().items.at(-1)?.seq ?? 0);
 /** 还在送的消息的编号。 */
@@ -282,6 +295,7 @@ export function startChat(): void {
         if (!loaded()) return;
         draft();
         attached();
+        unfinished();
         untracked(saveSoon);
     });
     effect(() => {
@@ -305,12 +319,15 @@ async function load({ base }: Account): Promise<void> {
     unsettled.clear();
     batch(() => {
         write(written);
+        unfinished.set(usable?.unfinished ?? []);
         bootNow.set(null);
         conversation.set(usable?.conversation ?? EMPTY);
         agentNow.set(usable?.agent ?? null);
         outgoing.set(left);
         setbacks.set(new Map<string, Setback>());
         activity.set(IDLE);
+        owedNow.set(false);
+        missedNow.set(null);
         waiting.set(new Set<string>());
         linkNow.set('connecting');
         problemNow.set(null);
@@ -334,6 +351,7 @@ async function save(): Promise<void> {
         agent: agentNow(),
         outgoing: outgoing(),
         draft: { text: draft(), files: attached() },
+        unfinished: unfinished(),
     };
     await Storage.setItem(STORED, JSON.stringify(stored));
 }
@@ -403,6 +421,7 @@ function forget(): void {
     sending()?.stop.abort();
     outgoing.set([]);
     write(BLANK);
+    unfinished.set([]);
     tidy([]);
     startOver();
     void Storage.removeItem(STORED);
@@ -434,7 +453,11 @@ function receive(update: AppUpdate, first: boolean): void {
         for (const item of update.items ?? []) settle(item);
         const oldest = before.items[0]?.seq ?? 0;
         if (extending) early.push(...(update.items ?? []).filter(({ seq }) => seq < oldest));
-        if (update.now) activity.set(update.now);
+        if (update.now) {
+            told += 1;
+            activity.set(update.now);
+            owedNow.set(false);
+        }
         if (update.agent) agentNow.set(update.agent);
         if (update.boot) bootNow.set(update.boot);
         linkNow.set('online');
@@ -444,6 +467,11 @@ function receive(update: AppUpdate, first: boolean): void {
     if (spoken || happened.length > 0) noticing({ happened, spoken });
     if (news.length > 0) for (const tell of telling) tell(news, first);
     if (update.picture) showing();
+    if (first) {
+        // 断线时没拿到的
+        downloadAgain();
+        if (missedNow() !== null) void loadEarlier();
+    }
     if (first || update.changed) {
         for (const tell of changing) tell(first ? null : update.changed!);
     }
@@ -471,11 +499,19 @@ function hold(items: readonly AppItem[]): void {
 /** 翻页期间变了的、比存着的还早的消息。 */
 let early: AppItem[] = [];
 let extending = false;
+/** 更早的连着几次没读到。 */
+let misses = 0;
+let earlierSoon: ReturnType<typeof setTimeout> | undefined;
+/** 更早的没读到的原因；还会自己再读，或者读到了时为 null。 */
+const missedNow = signal<string | null>(null);
+export const missedEarlier = () => missedNow();
 
-/** 往前翻一页。 */
+/** 往前翻一页。没读到时自己再读几次，都没有就说明原因；断线的等连上了再读。 */
 export async function loadEarlier(): Promise<void> {
     const oldest = conversation().items[0];
     if (extending || !oldest || !conversation().more) return;
+    clearTimeout(earlierSoon);
+    missedNow.set(null);
     extending = true;
     early = [];
     try {
@@ -484,8 +520,16 @@ export async function loadEarlier(): Promise<void> {
         if (conversation().items[0]?.id === oldest.id) {
             conversation.update((before) => extended(before, page, early));
         }
+        misses = 0;
     } catch (error) {
         console.warn(`更早的没读到：${String(error)}`);
+        misses += 1;
+        if (linkNow() === 'online' && misses < EARLIER_TRIES) {
+            earlierSoon = setTimeout(() => void loadEarlier(), EARLIER_AGAIN_MS);
+        } else {
+            misses = 0;
+            missedNow.set(reasonOf(error));
+        }
     } finally {
         extending = false;
     }
@@ -708,8 +752,15 @@ async function sendOne(one: Outgoing, stop: AbortSignal): Promise<void> {
     const { item, attachments, said } = one;
     const files = await uploadAll(bot, attachments, stop);
     const body = { id: item.id, text: item.text, files: files.map(({ id }) => id), said };
-    const accepted = await bot.post<{ item: AppItem }>('/messages', body, stop);
-    accept(accepted.item);
+    const before = told;
+    const accepted = await handIn<AppAccepted>(bot, item.id, '/messages', body, stop);
+    batch(() => {
+        // 对话里不显示的，也不用再送
+        if (accepted.item) accept(accepted.item);
+        else remove(item.id);
+        // 路上推送已经说过她在做什么的，听推送的
+        if (accepted.busy && told === before) owedNow.set(true);
+    });
 }
 
 /** 没送成：再送也一样的停下；连不上的一起等；连着却没成的，自己隔一会儿再送。 */

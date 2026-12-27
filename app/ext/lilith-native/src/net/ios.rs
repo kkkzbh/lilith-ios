@@ -6,6 +6,7 @@ use std::{
     fs::{self, File},
     io::{self, Write},
     path::{Path, PathBuf},
+    ptr::NonNull,
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -13,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use block2::DynBlock;
+use block2::{DynBlock, RcBlock};
 use nsh_core::prelude::*;
 use nsh_platform_ios::SessionCompletion;
 use objc2::{
@@ -22,25 +23,25 @@ use objc2::{
     runtime::{NSObject, NSObjectProtocol, ProtocolObject},
 };
 use objc2_foundation::{
-    NSData, NSError, NSHTTPURLResponse, NSMutableURLRequest, NSString, NSURL, NSURLRequest,
-    NSURLSession, NSURLSessionConfiguration, NSURLSessionDataDelegate, NSURLSessionDataTask,
-    NSURLSessionDelegate, NSURLSessionDownloadDelegate, NSURLSessionDownloadTask, NSURLSessionTask,
-    NSURLSessionTaskDelegate,
+    NSArray, NSData, NSError, NSHTTPURLResponse, NSMutableURLRequest, NSString, NSURL,
+    NSURLRequest, NSURLSession, NSURLSessionConfiguration, NSURLSessionDataDelegate,
+    NSURLSessionDataTask, NSURLSessionDelegate, NSURLSessionDownloadDelegate,
+    NSURLSessionDownloadTask, NSURLSessionTask, NSURLSessionTaskDelegate,
 };
 use tokio::sync::oneshot::{self, Sender};
 
 use super::{Broken, Download, Reply, Upload};
-use crate::sheets::tray;
+use crate::{away, sheets::tray};
 
 /// 系统的传输服务里，这个 App 的那一份叫什么。
 pub const BACKGROUND: &str = "lilith.files";
-/// 比这大的交给系统的传输服务；小的自己传更快开始，离开 App 以后剩的那点工夫也够传完。
+/// 比这大的交给系统的传输服务；小的自己传更快开始，传到一半离开了再交给系统：没有信号时它等有了再传，App 停下了也不耽误。
 const LARGE: u64 = 4 << 20;
 /// 这么久一点动静都没有就是断了；一个文件最多传这么久（秒）。
 const SILENCE_S: f64 = 60.0;
 const LONGEST_S: f64 = 6.0 * 3600.0;
-/// 系统叫醒 App 说传完了一段，再留这么久，好接着传下一段。
-const NEXT: Duration = Duration::from_secs(3);
+/// 系统叫醒 App 说传完了，再留这么久，好接着传下一段、送出带着它的那条消息。App 被关掉过的话，这时要重新打开。
+const NEXT: Duration = Duration::from_secs(10);
 
 /// 正在收发的一个。
 struct Job {
@@ -122,51 +123,71 @@ pub async fn transfer(
         Some(from) => Some(Sent::of(from).await?),
         None => None,
     };
-    let (answer, watched) = {
-        let url = NSURL::URLWithString(&NSString::from_str(&request.url));
-        let url = url.ok_or_else(|| Broken::Net("地址不对".into()))?;
-        let asked = NSMutableURLRequest::requestWithURL(&url);
-        asked.setHTTPMethod(&NSString::from_str(&request.method));
-        for (name, value) in &request.headers {
-            asked.setValue_forHTTPHeaderField(
-                Some(&NSString::from_str(value)),
-                &NSString::from_str(name),
-            );
-        }
-        let size = from.as_ref().map(|from| from.size);
-        let size = size.or(into.as_ref().map(|into| into.size));
-        let large = size.is_some_and(|size| size > LARGE);
-        let line = if large { background() } else { here() };
-        let task: Retained<NSURLSessionTask> = match &from {
-            Some(from) => {
-                let file =
-                    NSURL::fileURLWithPath(&NSString::from_str(&from.path.to_string_lossy()));
-                let task = line.session.uploadTaskWithRequest_fromFile(&asked, &file);
-                Retained::into_super(Retained::into_super(task))
+    let size = from.as_ref().map(|from| from.size);
+    let size = size.or(into.as_ref().map(|into| into.size));
+    let large = size.is_some_and(|size| size > LARGE);
+    let system = large || (from.is_some() && !away::active());
+    let (answer, watched) = begin(&request, from.as_ref(), into, system)?;
+    let answer = if system || from.is_none() {
+        answer.await
+    } else {
+        tokio::select! {
+            done = answer => done,
+            () = away::left() => {
+                drop(watched);
+                let (answer, _watched) = begin(&request, from.as_ref(), None, true)?;
+                answer.await
             }
-            // 系统的传输服务只肯收成文件，收好了再挪过来
-            None if large => Retained::into_super(line.session.downloadTaskWithRequest(&asked)),
-            None => Retained::into_super(line.session.dataTaskWithRequest(&asked)),
-        };
-        let (tell, answer) = oneshot::channel();
-        let passed = from.as_ref().map(|from| from.passed.clone());
-        let passed = passed.or(into.as_ref().map(|into| into.passed.clone()));
-        let passed = passed.unwrap_or_default();
-        let job = Job {
-            into,
-            reply: Reply::default(),
-            broken: None,
-            before: passed.load(Ordering::Relaxed),
-            passed,
-            tell,
-        };
-        lock(&line.jobs).insert(task.taskIdentifier(), job);
-        task.resume();
-        (answer, Watched(task))
+        }
     };
-    let done = answer.await;
-    drop((watched, from));
-    done.unwrap_or_else(|_| Err(Broken::Net("请求断开了".into())))
+    answer.unwrap_or_else(|_| Err(Broken::Net("请求断开了".into())))
+}
+
+type Answer = oneshot::Receiver<Result<Reply, Broken>>;
+
+/// 开始收发；`system` 是交给系统的传输服务。
+fn begin(
+    request: &HttpRequest,
+    from: Option<&Sent>,
+    into: Option<Download>,
+    system: bool,
+) -> Result<(Answer, Watched), Broken> {
+    let url = NSURL::URLWithString(&NSString::from_str(&request.url));
+    let url = url.ok_or_else(|| Broken::Net("地址不对".into()))?;
+    let asked = NSMutableURLRequest::requestWithURL(&url);
+    asked.setHTTPMethod(&NSString::from_str(&request.method));
+    for (name, value) in &request.headers {
+        asked.setValue_forHTTPHeaderField(
+            Some(&NSString::from_str(value)),
+            &NSString::from_str(name),
+        );
+    }
+    let line = if system { background() } else { here() };
+    let task: Retained<NSURLSessionTask> = match from {
+        Some(from) => {
+            let file = NSURL::fileURLWithPath(&NSString::from_str(&from.path.to_string_lossy()));
+            let task = line.session.uploadTaskWithRequest_fromFile(&asked, &file);
+            Retained::into_super(Retained::into_super(task))
+        }
+        // 系统的传输服务只肯收成文件，收好了再挪过来
+        None if system => Retained::into_super(line.session.downloadTaskWithRequest(&asked)),
+        None => Retained::into_super(line.session.dataTaskWithRequest(&asked)),
+    };
+    let (tell, answer) = oneshot::channel();
+    let passed = from.map(|from| from.passed.clone());
+    let passed = passed.or(into.as_ref().map(|into| into.passed.clone()));
+    let passed = passed.unwrap_or_default();
+    let job = Job {
+        into,
+        reply: Reply::default(),
+        broken: None,
+        before: passed.load(Ordering::Relaxed),
+        passed,
+        tell,
+    };
+    lock(&line.jobs).insert(task.taskIdentifier(), job);
+    task.resume();
+    Ok((answer, Watched(task)))
 }
 
 /// App 自己的一份。
@@ -191,6 +212,30 @@ fn background() -> &'static Line {
         setup.setTimeoutIntervalForResource(LONGEST_S);
         Line::new(&setup)
     })
+}
+
+/// 以前打开 App 时交给系统、已经没人等结果的，停下。留着的话系统还会替它们重试，和现在传的抢。
+pub async fn alone() {
+    let (tell, asked) = oneshot::channel();
+    {
+        let line = background();
+        let jobs = line.jobs.clone();
+        let once = Mutex::new(Some(tell));
+        let sort = RcBlock::new(move |tasks: NonNull<NSArray<NSURLSessionTask>>| {
+            // SAFETY: 系统给的一串，一直有。
+            for task in unsafe { tasks.as_ref() } {
+                if !lock(&jobs).contains_key(&task.taskIdentifier()) {
+                    task.cancel();
+                }
+            }
+            if let Some(tell) = lock(&once).take() {
+                let _ = tell.send(());
+            }
+        });
+        // SAFETY: 块在系统的线程上叫一次，里面的东西都能换线程用。
+        unsafe { line.session.getAllTasksWithCompletionHandler(&sort) };
+    }
+    let _ = asked.await;
 }
 
 /// 传完了的那几个是系统叫醒 App 说的；说完了要告诉它，丢掉就是告诉了。

@@ -3,7 +3,7 @@
  * 或者改了，都照样送得到。
  */
 import { Outbox } from 'lilith-native';
-import { signal } from 'nsh';
+import { lifecycle, platform, signal } from 'nsh';
 import type { AppFile } from '../../../src/host/app/contract';
 import { type Bot, BotError, UNREACHABLE } from './client';
 import { keepLocal } from './downloads';
@@ -37,6 +37,8 @@ const uploaded = new Map<string, AppFile>();
 /** 正在传的，按编号，各传了多少字节；隔这么久（毫秒）看一次。 */
 const passing = signal<ReadonlyMap<string, number>>(new Map());
 const LOOK_EVERY_MS = 500;
+/** 一段 JSON 最多等这么久（毫秒）的回答，不算交给系统送的时候。 */
+const ANSWER_MS = 30_000;
 
 /** 正在传的这几个一共传了几成，从 0 到 1；还说不上来时为 null。 */
 export function passedOf(files: readonly Attachment[]): number | null {
@@ -93,6 +95,33 @@ export async function upload(bot: Bot, one: Attachment, stop?: AbortSignal): Pro
         stop?.removeEventListener('abort', halt);
         clearInterval(looking);
         pass(key, null);
+    }
+}
+
+/** 发给 Bot 一段 JSON，`key` 是这一次的编号。iPhone 上看不见 App 以后由系统送，一直等到有信号。 */
+export async function handIn<T>(
+    bot: Bot,
+    key: string,
+    route: string,
+    body: unknown,
+    stop: AbortSignal,
+): Promise<T> {
+    stop.throwIfAborted();
+    const halt = () => Outbox.stop(key);
+    stop.addEventListener('abort', halt);
+    let waited = 0;
+    const late = setInterval(() => {
+        if (platform.os === 'ios' && lifecycle() === 'background') return;
+        waited += LOOK_EVERY_MS;
+        if (waited >= ANSWER_MS) halt();
+    }, LOOK_EVERY_MS);
+    try {
+        return await bot.upload<T>((api, secret) =>
+            Outbox.post(key, `${api}${route}`, secret, JSON.stringify(body)),
+        );
+    } finally {
+        stop.removeEventListener('abort', halt);
+        clearInterval(late);
     }
 }
 

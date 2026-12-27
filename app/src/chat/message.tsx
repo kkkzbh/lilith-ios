@@ -32,7 +32,7 @@ import {
 } from '../bot/chat';
 import { previewOf } from '../bot/downloads';
 import { clockOf, type Row, timeLabel } from '../bot/rows';
-import { isPlaying, toggleVoice } from '../bot/voice';
+import { toggleVoice, voiceOf } from '../bot/voice';
 import { openScreen } from '../routes';
 import { type Action, Actions } from '../ui/actions';
 import { Bubble, LINE } from '../ui/bubble';
@@ -362,7 +362,7 @@ function Words(props: Of) {
 
 /** 语音：点了才放，说的话写在旁边。 */
 function Voice(props: Of) {
-    const on = () => isPlaying(props.item().id);
+    const on = () => voiceOf(props.item().id) !== null;
     return (
         <MessageActions item={props.item}>
             {() => (
@@ -372,7 +372,11 @@ function Voice(props: Of) {
                         onPress={() => void toggleVoice(props.item())}
                         class="flex-row items-center gap-[10px] rounded-[15px] active:opacity-70"
                     >
-                        <View class="h-[30px] w-[30px] items-center justify-center rounded-full bg-theirs-line">
+                        <View
+                            class={`h-[30px] w-[30px] items-center justify-center rounded-full bg-theirs-line ${
+                                voiceOf(props.item().id) === 'coming' ? 'animate-pulse' : ''
+                            }`}
+                        >
                             <Icon name={on() ? 'pause' : 'play'} size={15} class="tint-theirs" />
                         </View>
                         <View class="shrink">

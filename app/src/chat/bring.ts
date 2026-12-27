@@ -1,9 +1,10 @@
 /** 往要发的一条里带文件：选的、粘贴的、拖进来的，收好了才算带上。 */
 import { batch, computed, signal } from 'nsh';
+import { MESSAGE_CHARS } from '../../../src/host/app/contract';
 import { attached, draft } from '../bot/draft';
 import { drop } from '../bot/outbox';
 import { picking } from '../place';
-import { type Coming, given, located, MOST, pick, whyNot } from './attach';
+import { type Coming, given, located, longWords, MOST, pick, whyNot } from './attach';
 
 /** 选好了、还在抄的一个。 */
 interface Arriving {
@@ -51,6 +52,17 @@ export async function bringLocal({ files, uris, mimeTypes, links = [] }: Brought
         ...files.map(given),
         ...uris.map((uri, index) => located(uri, mimeTypes?.[index])),
     ]);
+}
+
+/** 输入框里写的一条消息装不下时，变成文本文件带上；没带上的话原样留着，返回能不能发。 */
+export async function foldWords(): Promise<boolean> {
+    const words = draft().trim();
+    if (words.length <= MESSAGE_CHARS) return true;
+    const before = attached().length;
+    await bring([longWords(words)]);
+    if (attached().length === before) return false;
+    draft.set('');
+    return true;
 }
 
 async function bring(coming: readonly Coming[]): Promise<void> {

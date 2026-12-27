@@ -23,7 +23,7 @@
     "capabilities": {
         "network": { "hosts": ["*"] },
         "webview": { "hosts": ["*"] },
-        "fs": { "read": ["${cacheDir}", "${dataDir}"] },
+        "fs": { "read": ["${cacheDir}", "${dataDir}", "/tmp/lilith-tests"] },
         "statusBar": true,
         "clipboard": true,
         "picker": true,

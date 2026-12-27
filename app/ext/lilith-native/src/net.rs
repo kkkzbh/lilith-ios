@@ -76,6 +76,58 @@ pub async fn ask(request: HttpRequest) -> Result<Reply, Broken> {
     transfer(request, None, None).await
 }
 
+/// 发出 `request`，内容是 `body`。和界面自己的请求走同一条连接；iPhone 上离开了就写在 `path`，交给系统送。
+pub async fn post(
+    request: HttpRequest,
+    body: Vec<u8>,
+    #[cfg_attr(not(target_os = "ios"), allow(unused_variables))] path: PathBuf,
+) -> Result<Reply, Broken> {
+    let mut quick = request.clone();
+    quick.follow_redirects = false;
+    quick.body = HttpBody::Bytes(body.clone());
+    let quick = async {
+        let answer = fetch(quick).await;
+        let answer = answer.map_err(|error| Broken::Net(error.to_string()))?;
+        Ok(Reply {
+            status: answer.status(),
+            body: answer.body,
+        })
+    };
+    #[cfg(target_os = "ios")]
+    if !crate::disk::pretending() {
+        if crate::away::active() {
+            tokio::select! {
+                reply = quick => return reply,
+                () = crate::away::left() => {}
+            }
+        }
+        let (to, size) = (path.clone(), body.len() as u64);
+        let kept = blocking(move || {
+            to.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+            std::fs::write(&to, body)?;
+            File::open(to)
+        });
+        let from = Upload {
+            file: settled(kept.await)?,
+            path: path.clone(),
+            part: 0..size,
+            passed: Arc::default(),
+        };
+        let reply = ios::transfer(request, Some(from), None).await;
+        let _ = std::fs::remove_file(path);
+        return reply;
+    }
+    quick.await
+}
+
+/// 开始分几次传以前叫一次：上次打开 App 时没传完的那几个不再传。只有 iPhone 上有。
+pub async fn alone() {
+    #[cfg(target_os = "ios")]
+    if !crate::disk::pretending() {
+        ios::alone().await;
+    }
+}
+
 /// 要写成的一个文件。
 pub struct Download {
     pub file: File,

@@ -358,6 +358,57 @@ test('先问一次，答应了才做；这一页没了就回上一页', async ()
     expect(app.shows('text:每天 9:00')).toBe(false);
 });
 
+test('填到一半退出去，再打开接着填；交上去了、原来的字变了就不留', async () => {
+    const form = (value: string, act = 'memory/1'): AppScreen => ({
+        title: '记忆',
+        blocks: [
+            {
+                kind: 'form',
+                label: '保存',
+                act,
+                fields: [
+                    { label: '内容', kind: 'long', value },
+                    { label: '口令', kind: 'password', optional: true },
+                ],
+            },
+        ],
+    });
+    let value = '爱喝茶';
+    const app = await paired({
+        [`GET ${API}/screens/home`]: () => ({ body: form(value) }),
+        [`POST ${API}/act`]: () => {
+            value = '爱喝茶，不加糖';
+            return { body: { screen: form(value) } };
+        },
+    });
+    const reenter = async () => {
+        await app.back();
+        await app.waitFor('label:内容', { state: 'gone' });
+        await enter(app);
+        await app.waitFor('label:内容');
+    };
+    await enter(app);
+    await app.waitFor('label:内容');
+    await app.type('label:内容', '，不加');
+    await app.type('label:口令', '1234');
+    await reenter();
+    expect(app.value('label:内容')).toBe('爱喝茶，不加');
+    expect(app.value('label:口令')).toBe('');
+    // 别处改过了：照着旧的改的不再用
+    value = '爱喝咖啡';
+    await reenter();
+    await app.waitUntil(() => app.value('label:内容') === '爱喝咖啡');
+    value = '爱喝茶';
+    await reenter();
+    await app.waitUntil(() => app.value('label:内容') === '爱喝茶，不加');
+    await app.type('label:内容', '糖');
+    await app.press('text:保存');
+    await app.waitUntil(() => deeds(app).length === 1);
+    value = '爱喝茶';
+    await reenter();
+    await app.waitUntil(() => app.value('label:内容') === '爱喝茶');
+});
+
 test('就地打开的内容做成了就关掉，还要决定的接着打开', async () => {
     const sent: unknown[] = [];
     const memory = (text: string): AppScreen => ({

@@ -99,6 +99,13 @@ function onDisk(path: string, type?: string): Coming {
     return { name, take: (key) => kept(key, name, Outbox.copy(key, path, type)) };
 }
 
+/** 太长、一条消息装不下的话，变成一个文本文件。 */
+export const longWords = (words: string): Coming => {
+    const name = '长文.txt';
+    const content = new TextEncoder().encode(words);
+    return { name, take: (key) => kept(key, name, Outbox.keep(key, content, 'text/plain')) };
+};
+
 /** 存一份在 App 自己的目录里，存好了才算带上。 */
 async function kept(key: string, name: string, saving: Promise<Kept>): Promise<Attachment> {
     const one = await saving.catch((error: Error) => {

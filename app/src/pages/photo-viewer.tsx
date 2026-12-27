@@ -3,6 +3,7 @@
  * 在整张和原来大小之间换，放大了能拖；一条里有几张时左右换，到头从另一头接上；点图片外面、按 Esc 关掉。
  */
 import {
+    computed,
     effect,
     type GestureResponderEvent,
     Image,
@@ -19,7 +20,7 @@ import {
 import { room as roomSize } from '../place';
 import type { AppFile } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
-import { download, isHere, openOutside, previewOf } from '../bot/downloads';
+import { isHere, picture, openOutside, previewOf } from '../bot/downloads';
 import { sizeLabel } from '../chat/files';
 import { goBack } from '../routes';
 import { hint } from '../ui/hint';
@@ -56,7 +57,11 @@ export function PhotoViewer(props: { files: readonly AppFile[]; index: number })
     };
 
     /** 原图，下载好了才有；在那之前放着对话里的那份。 */
-    const original = signal<string | null>(null);
+    const original = computed(() => {
+        const { url, preview, size } = file();
+        if (isHere(file())) return url;
+        return preview ? picture(connected(), url, size)() : null;
+    });
     /** 原图多大；还不知道时按对话里的那份算。 */
     const natural = signal<PixelSize>({ width: 1, height: 1 });
     const fit = () => {
@@ -76,21 +81,12 @@ export function PhotoViewer(props: { files: readonly AppFile[]; index: number })
     const wider = () => shown().width > room().width + 1 || shown().height > room().height + 1;
 
     effect(() => {
-        const { url, preview } = file();
+        const { preview } = file();
         untracked(() => {
-            original.set(null);
             natural.set(preview ?? { width: 1, height: 1 });
             zoomed.set(null);
             offset.set(CENTER);
         });
-        const here = isHere(file());
-        if (here || !preview) return void original.set(here ? url : null);
-        let left = false;
-        download(connected(), url).then(
-            (src) => left || original.set(src),
-            (error) => console.warn(`原图没下载下来：${String(error)}`),
-        );
-        return () => (left = true);
     });
     /** 原图到了，换上时看着还是一样大。 */
     const measured = (size: PixelSize) => {

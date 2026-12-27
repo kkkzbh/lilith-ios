@@ -1,5 +1,5 @@
 /**
- * App 和 Bot 之间的接口约定，地址都在 `/api/app/v1` 下。只有类型，App 的源码直接引用。
+ * App 和 Bot 之间的接口约定，地址都在 `/api/app/v1` 下。App 的源码直接引用。
  *
  * 网页随 Bot 一起更新，读的是内部的记录；App 装在手机上，常常比 Bot 旧，所以单独约定一套，不受内部
  * 结构变化影响。同一个版本里只许增加：新的字段、新的 {@link AppItem.kind}。App 忽略不认识的字段，
@@ -16,8 +16,8 @@
  * - `GET /news?after=<seq>&sent=&wait=`：App 看不见时问有什么要提醒对方的，返回 {@link AppNews}。`after` 是 App 离开前对话
  *   到哪一条了，`sent` 是那时还在送的消息的编号，用逗号隔开。`wait` 是等到有几句要提醒的再回答，做着的事都做完了、
  *   一直没有新的话时也回答；等的时候每隔一阵有一个空行，回答在最后一行。
- * - `POST /messages` `{ id, text, files, said? }`：发消息，`id` 由 App 生成，重发不会重复，返回 202 `{ item }`。
- *   `said` 是她刚才在 App 里随口说的几句（见 {@link AppScript}），智能体自己还不知道。
+ * - `POST /messages` `{ id, text, files, said? }`：发消息，`id` 由 App 生成，重发不会重复，返回 202 {@link AppAccepted}。
+ *   `text` 最长 {@link MESSAGE_CHARS}，再长的当文本文件带上。`said` 是她刚才在 App 里随口说的几句（见 {@link AppScript}），智能体自己还不知道。
  * - `POST /stop`：停下正在回的这一次。
  * - `GET /screens/<页>`：一页的内容，返回 {@link AppScreen}。有哪些页由 Bot 给出，从 {@link AppAgent.home} 进去。
  * - `POST /act` `{ id, act, values, page?, boot? }`：做一件页面或卡片上能做的事。`act` 照 {@link AppStep} 里给的
@@ -101,6 +101,17 @@ export interface AppPage {
     readonly more: boolean;
 }
 
+/** 一条消息最长多少个字。 */
+export const MESSAGE_CHARS = 8_000;
+
+/** 收下的一条消息。 */
+export interface AppAccepted {
+    /** 对话里不显示的为 null。 */
+    readonly item: AppItem | null;
+    /** 她有要回的，马上就开始；这时推送里的 {@link AppUpdate.now} 也许还没到。 */
+    readonly busy: boolean;
+}
+
 /** 分几次传的一份到哪一步了：Bot 收到了多少字节，收齐了的是那个文件。 */
 export type AppPieces = { readonly held: number } | { readonly file: AppFile };
 
@@ -110,10 +121,14 @@ export interface AppNews {
     readonly name: string;
     /** 对话到哪一条了，下次从这里往后问。 */
     readonly seq: number;
+    /** Bot 的消息重新从头编号了，`after` 是以前的：App 记着的那个数不能再用，这里给的都是它没见过的。 */
+    readonly restarted?: true;
     /** 对方还没看到的，从早到晚。 */
     readonly notices: readonly AppNotice[];
     /** 正在回话，或者有任务在做，多半一会儿还有。 */
     readonly busy: boolean;
+    /** App 离开时还在送的消息，有的还没到这里。 */
+    readonly arriving: boolean;
     /** 接下来到点一定会说的提醒，App 交给系统按时响；没写在里面的都取消。 */
     readonly reminders: readonly AppReminder[];
     /** 下一次可能有事的时间（毫秒）；没有安排时为 null。 */

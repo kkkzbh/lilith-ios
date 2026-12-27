@@ -1,5 +1,6 @@
 /** 对话：她的头像浮在上面，底下是对方打字的地方，中间都是说的话。样子以网页为准，见 Bot 的 `ChatView.vue`。 */
 import {
+    computed,
     createMotion,
     effect,
     keyboardFrame,
@@ -15,7 +16,7 @@ import {
     View,
     type ViewRef,
 } from 'nsh';
-import { hasEarlier, lastSent, link, loadEarlier, problem, rows } from '../bot/chat';
+import { hasEarlier, lastSent, link, loadEarlier, missedEarlier, problem, rows } from '../bot/chat';
 import { listing } from '../chat/commands';
 import { bringLocal } from '../chat/bring';
 import { Composer, dragging, startWriting } from '../chat/composer';
@@ -34,12 +35,15 @@ import { Halftone } from '../ui/halftone';
 import { Icon } from '../ui/icon';
 import { FADE, makeRoom } from '../ui/motion';
 import { Press } from '../ui/press';
+import { Missed } from './missed';
 import { Unreached } from './unreached';
 
 /** 离底部不到这么远，就算停在底部。 */
 const AT_END = 40;
-/** 往回翻了多少屏，才给一个回到最新的按钮。 */
+/** 往回翻了多少屏，才给一个回到最新的按钮；底下有没看到的时，离开一点就给。 */
 const AWAY = 0.8;
+/** 来了新的，列表自己跟着滚到底要一会儿（毫秒）；过了还没到底的才算没看到。 */
+const FOLLOWED_MS = 500;
 
 export function ChatPage() {
     /** 没有底，只浮着气泡和输入框。 */
@@ -61,11 +65,20 @@ export function ChatPage() {
     const away = signal(false);
     /** 离开底部时最后一条是哪条，它后面的都还没看到；停在底部时为 null。 */
     const left = signal<string | null>(null);
-    const unseen = () => {
+    const behind = computed(() => {
         const [all, from] = [rows(), left()];
         const last = from === null ? -1 : all.findLastIndex(({ item }) => item.id === from);
         return last < 0 ? 0 : all.length - 1 - last;
-    };
+    });
+    /** 过了一会儿还没跟上的有几条。 */
+    const lasting = signal(0);
+    effect(() => {
+        const count = behind();
+        if (count === 0) return;
+        const timer = setTimeout(() => lasting.set(count), FOLLOWED_MS);
+        return () => clearTimeout(timer);
+    });
+    const unseen = () => (behind() > 0 ? lasting() : 0);
     effect(() => {
         const by = peek.room() - room;
         room += by;
@@ -160,8 +173,10 @@ export function ChatPage() {
                             at = { y: offset.y, end, screen: size.height };
                             const before = atEnd;
                             atEnd = end - offset.y <= AT_END;
-                            if (atEnd) left.set(null);
-                            else if (before) left.set(untracked(rows).at(-1)?.item.id ?? null);
+                            if (atEnd) {
+                                left.set(null);
+                                lasting.set(0);
+                            } else if (before) left.set(untracked(rows).at(-1)?.item.id ?? null);
                             away.set(end - offset.y > size.height * AWAY);
                         }}
                         contentStyle={{
@@ -180,10 +195,22 @@ export function ChatPage() {
                             pointerEvents: bare() ? 'box-none' : 'auto',
                         }}
                     >
-                        {(row) => <Message row={row} />}
+                        {(row) => (
+                            <>
+                                <If when={row() === rows()[0] ? missedEarlier() : null}>
+                                    {(why) => (
+                                        <Missed
+                                            problem={why()}
+                                            onRetry={() => void loadEarlier()}
+                                        />
+                                    )}
+                                </If>
+                                <Message row={row} />
+                            </>
+                        )}
                     </List>
                 </If>
-                <If when={away()}>
+                <If when={away() || unseen() > 0}>
                     <Latest
                         unseen={unseen()}
                         onPress={() => list?.scrollToEnd({ animated: true })}

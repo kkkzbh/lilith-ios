@@ -197,10 +197,10 @@ pub(crate) fn reason(error: &io::Error) -> String {
     }
 }
 
+/// 只能在界面叫进来的时候要：系统叫进来的线程上不知道 App 的目录在哪，先在这边要好再带过去。
 pub(crate) fn folder() -> PathBuf {
-    nsh_core::cache_dir()
-        .unwrap_or_else(disk::temporary)
-        .join("bot")
+    let folder = nsh_core::cache_dir().unwrap_or_else(|| disk::astray("缓存"));
+    folder.join("bot")
 }
 
 /// 自己起的名字只能是一个文件名，不能带着路径跑到别处去。

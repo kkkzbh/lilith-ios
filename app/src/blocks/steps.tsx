@@ -7,6 +7,7 @@ import type { AppButton, AppInput } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
 import { BotError } from '../bot/client';
 import { type Attachment, drop, upload } from '../bot/outbox';
+import { finish, leave, leftIn } from '../bot/unfinished';
 import { type Coming, pick, SOURCES, whyNot } from '../chat/attach';
 import { openPage } from '../routes';
 import { sure } from '../ui/ask';
@@ -70,6 +71,8 @@ const toneOf = ({ tone }: AppButton) =>
 const SUBMIT = '\n提交';
 /** 短的几项，面板里名字写在框里、排成一行。 */
 const SHORT: readonly AppInput['kind'][] = ['text', 'number'];
+/** 填了不留的几种。 */
+const SECRET: readonly AppInput['kind'][] = ['password', 'code'];
 
 export function Form(props: PartProps<'form'>) {
     return (
@@ -83,7 +86,16 @@ export function Form(props: PartProps<'form'>) {
 function Filled(props: PartProps<'form'>) {
     const { at } = props;
     const { desk, path } = at;
-    const wordsOf = ({ label, value }: AppInput) => desk.words()[slot(path, label)] ?? value ?? '';
+    const act = () => props.block().act;
+    /** 刚填的，上次填到一半的，原来写着的。 */
+    const wordsOf = ({ kind, label, value = '' }: AppInput) =>
+        desk.words()[slot(path, label)] ??
+        (SECRET.includes(kind) ? null : leftIn(act(), label, value)) ??
+        value;
+    const fill = ({ kind, label, value = '' }: AppInput, words: string) => {
+        desk.words.update((all) => ({ ...all, [slot(path, label)]: words }));
+        if (!SECRET.includes(kind)) leave(act(), label, value, words);
+    };
     const pictureOf = ({ label }: AppInput) => desk.pictures()[slot(path, label)];
     const filled = () =>
         props
@@ -103,6 +115,7 @@ function Filled(props: PartProps<'form'>) {
         const { act, fields } = props.block();
         if (await desk.run(path, SUBMIT, act, () => Promise.all(fields.map(valueOf)))) {
             desk.forget(path);
+            finish(act);
         }
     };
     const inline = () =>
@@ -138,6 +151,7 @@ function Filled(props: PartProps<'form'>) {
                                     at={at}
                                     inline={inline()}
                                     value={wordsOf(field())}
+                                    onFill={(words) => fill(field(), words)}
                                     onSubmit={() => void submit()}
                                 />
                             )}
@@ -180,9 +194,10 @@ function Field(props: {
     at: Place;
     inline: boolean;
     value: string;
+    onFill: (words: string) => void;
     onSubmit: () => void;
 }) {
-    const { desk, path, where } = props.at;
+    const { desk, where } = props.at;
     const kind = () => props.field.kind;
     const long = () => kind() === 'long';
     const tall = signal(0);
@@ -203,10 +218,9 @@ function Field(props: {
             accessibilityLabel={props.field.label}
             onTouchStart={write}
             value={props.value}
-            onChange={({ value }) => {
-                const kept = kind() === 'number' ? value.replaceAll(/\D/g, '') : value;
-                desk.words.update((all) => ({ ...all, [slot(path, props.field.label)]: kept }));
-            }}
+            onChange={({ value }) =>
+                props.onFill(kind() === 'number' ? value.replaceAll(/\D/g, '') : value)
+            }
             placeholder={props.field.hint ?? (props.inline ? props.field.label : undefined)}
             masked={kind() === 'password'}
             multiline={long()}

@@ -524,6 +524,21 @@ test('没发出去的草稿和选好的文件，关掉再打开还在', async ()
     expect(last.value('label:消息')).toBe('');
 });
 
+test('写得比一条消息装得下的还长，变成文本文件发出去', async () => {
+    const [uploaded, sent]: string[][] = [[], []];
+    const app = await paired({ ...receiving(uploaded), ...taking(sent) }, { platform: 'linux' });
+    await app.paste('label:消息', { text: '长'.repeat(8_001) });
+    await app.press('label:发送');
+    await app.waitUntil(() => sent.length === 1);
+    expect(uploaded).toEqual([`长文.txt：${'长'.repeat(8_001)}`]);
+    expect(sent).toEqual(['']);
+    expect(app.value('label:消息')).toBe('');
+    await app.paste('label:消息', { text: '长'.repeat(8_000) });
+    await app.press('label:发送');
+    await app.waitUntil(() => sent.length === 2);
+    expect([uploaded.length, sent[1]!.length]).toEqual([1, 8_000]);
+});
+
 test('光标在输入框里也能一屏一屏翻对话，写长了归它自己', async () => {
     const items = Array.from({ length: 60 }, (_, index) => item(index, { text: `第 ${index} 句` }));
     const app = await paired(

@@ -37,7 +37,7 @@ import { InkIcon } from '../ui/ink-icon';
 import { REFILL } from '../ui/motion';
 import { Press } from '../ui/press';
 import { SOURCES } from './attach';
-import { awaited, bringLocal, choose, full, slowOnes, takeAway, trouble } from './bring';
+import { awaited, bringLocal, choose, foldWords, full, slowOnes, takeAway, trouble } from './bring';
 import { chosen, CommandList, dismiss, learnCommands, listing, step, typedOut } from './commands';
 import { glanceAtWriting } from './dock';
 import { iconOf } from './files';
@@ -106,6 +106,7 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
             return field?.commitComposition();
         }
         leaving = true;
+        if (!(await foldWords())) return void (leaving = false);
         const [box, words] = await Promise.all([shell?.measure(), field?.measure()]).finally(
             () => (leaving = false),
         );

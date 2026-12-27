@@ -3,7 +3,7 @@
  * 的那一张。先用对话里的那份，原图下载好了再换上。电脑上用滚轮和键盘看，见 `photo-viewer.tsx`。
  */
 import {
-    effect,
+    computed,
     Image,
     platform,
     Scroll,
@@ -18,7 +18,7 @@ import { Carousel, CarouselContent, CarouselItem, NavPage } from 'nsh/base';
 import { room } from '../place';
 import type { AppFile } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
-import { download, isHere, previewOf } from '../bot/downloads';
+import { isHere, picture, previewOf } from '../bot/downloads';
 import { goBack } from '../routes';
 import { IconButton } from '../ui/button';
 import { TakeOut } from '../ui/take-out';
@@ -113,7 +113,14 @@ function Album(props: {
 
 /** `shown`：正在看这张；`near`：正在看它或者旁边一张，原图只为这几张下载。 */
 function Photo(props: { file: AppFile; shown: boolean; near: boolean; onTap: () => void }) {
-    const original = signal<string | null>(null);
+    /** 看过一次就接着用原图，翻到旁边去也不换回来。 */
+    let seen = false;
+    const wanted = computed(() => (seen ||= props.near));
+    const original = () => {
+        const { url, preview, size } = props.file;
+        if (!wanted() || !preview || url === preview.url) return null;
+        return picture(connected(), url, size)();
+    };
     let scroll: ScrollRef | undefined;
     let scale = 1;
     let single: ReturnType<typeof setTimeout> | undefined;
@@ -130,14 +137,6 @@ function Photo(props: { file: AppFile; shown: boolean; near: boolean; onTap: () 
         single = undefined;
         scroll?.zoomTo(scale > 1.01 ? { scale: 1 } : { scale: CLOSER, x, y });
     };
-    effect(() => {
-        const { url, preview } = props.file;
-        if (!props.near || untracked(original) !== null) return;
-        if (!preview || url === preview.url) return;
-        download(connected(), url).then(original.set, (error) =>
-            console.warn(`原图没下载下来：${String(error)}`),
-        );
-    });
     const src = () => original() ?? previewOf(connected(), props.file)();
     const size = () => {
         const { width, height } = room();

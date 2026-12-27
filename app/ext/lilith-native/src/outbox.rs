@@ -29,6 +29,9 @@ const MOST_BYTES: u64 = 512 << 20;
 /// 比这大的分几次传，一次传这么多：对外的线路一次最多收 100 MB。
 const PIECE: u64 = 64 << 20;
 
+/// 和 Bot 收到的接不上时，最多重新问几次。
+const ASTRAY: u32 = 3;
+
 /// 正在传的一个；拿掉就停下。
 struct Sending {
     stop: oneshot::Sender<()>,
@@ -136,38 +139,24 @@ impl Outbox {
         called: String,
         mime: String,
     ) -> Later<Answer> {
-        // 马上记下：叫了这个就能停，不等它真的开始
-        let (stop, stopped) = oneshot::channel();
-        let passed = Arc::<AtomicU64>::default();
-        {
-            let mut all = sending();
-            let all = all.get_or_insert_default();
-            all.retain(|_, one| !one.stop.is_closed());
-            let passed = passed.clone();
-            all.insert(name.clone(), Sending { stop, passed });
-        }
-        Later::new(async move {
-            let to = Address {
-                api,
-                name,
-                key,
-                called,
-                mime,
-            };
-            let reply = tokio::select! {
-                reply = to.send(PIECE, passed) => reply,
-                _ = stopped => Err(Broken::Net("不传了".into())),
-            };
-            match reply {
-                Ok(reply) => Ok(Answer {
-                    status: reply.status.into(),
-                    body: String::from_utf8_lossy(&reply.body).into_owned(),
-                }),
-                Err(Broken::Disk(error)) => {
-                    Err(JsError::Error(reason(&error)).with_code("unreadable"))
-                }
-                Err(Broken::Net(why)) => Err(JsError::Error(why)),
-            }
+        let to = Address {
+            api,
+            name: name.clone(),
+            key,
+            called,
+            mime,
+        };
+        sent(name, async move |passed| to.send(PIECE, passed).await)
+    }
+
+    /// 带着密钥 `key` 把 `body`（一段 JSON）发到 `url`，叫 `name`，[`Outbox::stop`] 能停下。iPhone 上看不见 App 以后也送得到。
+    pub fn post(name: String, url: String, key: String, body: String) -> Later<Answer> {
+        let path = tray().join(format!("{name}.json"));
+        let request = HttpRequest::new("POST", url)
+            .header("Authorization", format!("Bearer {key}"))
+            .header("Content-Type", "application/json");
+        sent(name, async move |_| {
+            net::post(request, body.into_bytes(), path).await
         })
     }
 
@@ -226,6 +215,37 @@ impl Outbox {
     }
 }
 
+/// 传一个叫 `name` 的，`work` 边传边往它拿到的那个数上加；停下、问传了多少都按名字。
+fn sent(
+    name: String,
+    work: impl AsyncFnOnce(Arc<AtomicU64>) -> Result<Reply, Broken> + 'static,
+) -> Later<Answer> {
+    // 马上记下：叫了这个就能停，不等它真的开始
+    let (stop, stopped) = oneshot::channel();
+    let passed = Arc::<AtomicU64>::default();
+    {
+        let mut all = sending();
+        let all = all.get_or_insert_default();
+        all.retain(|_, one| !one.stop.is_closed());
+        let passed = passed.clone();
+        all.insert(name, Sending { stop, passed });
+    }
+    Later::new(async move {
+        let reply = tokio::select! {
+            reply = work(passed) => reply,
+            _ = stopped => Err(Broken::Net("不传了".into())),
+        };
+        match reply {
+            Ok(reply) => Ok(Answer {
+                status: reply.status.into(),
+                body: String::from_utf8_lossy(&reply.body).into_owned(),
+            }),
+            Err(Broken::Disk(error)) => Err(JsError::Error(reason(&error)).with_code("unreadable")),
+            Err(Broken::Net(why)) => Err(JsError::Error(why)),
+        }
+    })
+}
+
 /// 传到哪里、怎么说明传的是什么。
 struct Address {
     api: String,
@@ -263,13 +283,20 @@ impl Address {
         piece: u64,
         passed: Arc<AtomicU64>,
     ) -> Result<Reply, Broken> {
-        let size = self.open(path).await?.metadata()?.len();
+        let size = open(path).await?.metadata()?.len();
         if size <= piece {
             return self.part("/files", path, 0..size, passed).await;
         }
+        net::alone().await;
         let route = format!("/pieces/{}", self.name);
         let mut reply = net::ask(self.request("GET", &route)).await?;
+        let mut astray = 0;
         loop {
+            // 和 Bot 收到的接不上，多半是它没留住：再问一次从哪里接着传
+            if misplaced(&reply) && astray < ASTRAY {
+                astray += 1;
+                reply = net::ask(self.request("GET", &route)).await?;
+            }
             // 不是说到哪一步了，就是没做成；收齐了的也交给界面看
             let Some(held) = held(&reply).filter(|held| *held <= size) else {
                 return Ok(reply);
@@ -293,19 +320,33 @@ impl Address {
             .header("Content-Type", self.mime.clone())
             .header("X-File-Name", self.called.clone());
         let from = Upload {
-            file: self.open(path).await?,
+            file: open(path).await?,
             path: path.to_owned(),
             part,
             passed,
         };
         net::send(request, from).await
     }
+}
 
-    async fn open(&self, path: &Path) -> Result<fs::File, Broken> {
-        let path = path.to_owned();
-        let file = blocking(move || fs::File::open(path)).await;
-        Ok(file.map_err(io::Error::other).flatten()?)
+async fn open(path: &Path) -> Result<fs::File, Broken> {
+    let path = path.to_owned();
+    let file = blocking(move || fs::File::open(path)).await;
+    Ok(file.map_err(io::Error::other).flatten()?)
+}
+
+/// Bot 说这一段和已经收到的接不上。
+fn misplaced(reply: &Reply) -> bool {
+    #[derive(Deserialize)]
+    struct Refused {
+        error: Why,
     }
+    #[derive(Deserialize)]
+    struct Why {
+        code: String,
+    }
+    let refused = serde_json::from_slice::<Refused>(&reply.body);
+    reply.status == 409 && refused.is_ok_and(|refused| refused.error.code == "wrong_place")
 }
 
 /// Bot 说还没收齐时，收到了多少字节。

@@ -12,7 +12,7 @@ import { noticeOf, unseenOnes } from '../../../src/host/app/notices';
 import { out } from '../figure/desktop';
 import { backToChat } from '../routes';
 import { account } from './account';
-import { agent, lastSent, latest, now, onChanged, onNews, unsent } from './chat';
+import { agent, lastSent, latest, loaded, now, onChanged, onNews, owed, unsent } from './chat';
 
 const NOTICE = 'chat';
 /** 通知里最多写这么多句。 */
@@ -46,12 +46,12 @@ function fromHere(): void {
 function fromSystem(): void {
     effect(() => {
         // 看不见以后，看到哪一条就停在离开那时
-        if (!account() || lifecycle() !== 'active') return;
+        if (!account() || !loaded() || lifecycle() !== 'active') return;
         const { doing, tasks } = now();
         Away.know({
             seq: latest(),
             sending: [...unsent()],
-            busy: doing !== null || tasks.length > 0,
+            busy: doing !== null || tasks.length > 0 || owed(),
         });
     });
     const [line, idle] = [computed(doingNow), computed(() => doingNow() === null)];
@@ -89,7 +89,7 @@ function doingNow(): string | null {
     const [task, ...others] = tasks;
     if (others.length > 0) return `正在做 ${tasks.length} 件事`;
     if (task) return task.doing ?? `正在做「${task.title}」`;
-    return unsent().length > 0 ? '正在收你的话' : null;
+    return unsent().length > 0 || owed() ? '正在收你的话' : null;
 }
 
 /** 有的系统要先问过对方。 */

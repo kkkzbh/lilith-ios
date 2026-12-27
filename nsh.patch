@@ -587,6 +587,77 @@ index 269250420..a3666c60f 100644
      fn key(vk: u16, modifiers: Modifiers) -> KeyEvent {
          KeyEvent {
              vk,
+diff --git a/crates/nsh-base/src/rich_editor/view/render.rs b/crates/nsh-base/src/rich_editor/view/render.rs
+index c37838fce..812092ff6 100644
+--- a/crates/nsh-base/src/rich_editor/view/render.rs
++++ b/crates/nsh-base/src/rich_editor/view/render.rs
+@@ -41,7 +41,7 @@ use crate::{
+         tables::{TableRole, table_role},
+     },
+     syntax::Token,
+-    text_view::{highlight::Tokens, merge_styles, state_part_style},
++    text_view::{bullet, highlight::Tokens, merge_styles, state_part_style},
+     theme,
+ };
+ 
+@@ -1439,7 +1439,7 @@ fn marker_text(rv: &Rv, it: &BlockItem, terminal: bool) -> Option<String> {
+                 .filter(|&d| marker_kind(at.node(d)) == Some(ListMarker::Bullet))
+                 .count();
+             // Disc, circle, square, and around again deeper down.
+-            let bullet = ["•", "◦", "▪"][depth % 3];
++            let bullet = bullet((depth % 3) as u8);
+             Some(if terminal {
+                 format!("{bullet} ")
+             } else {
+diff --git a/crates/nsh-base/src/text_view/mod.rs b/crates/nsh-base/src/text_view/mod.rs
+index aeefbfe47..272774521 100644
+--- a/crates/nsh-base/src/text_view/mod.rs
++++ b/crates/nsh-base/src/text_view/mod.rs
+@@ -24,6 +24,8 @@ mod view;
+ #[doc(hidden)]
+ pub use self::formula::install as install_math;
+ pub(crate) use self::parts::{merge_styles, state_part_style};
++#[cfg(feature = "rich-editor")]
++pub(crate) use self::view::bullet;
+ pub use self::{
+     document::{
+         Alert, Block, CodeBlock, ColumnAlign, CustomNode, Document, Footnote, Image, ImageLength,
+diff --git a/crates/nsh-base/src/text_view/selection.rs b/crates/nsh-base/src/text_view/selection.rs
+index 406bcaaec..ba62d6221 100644
+--- a/crates/nsh-base/src/text_view/selection.rs
++++ b/crates/nsh-base/src/text_view/selection.rs
+@@ -201,7 +201,7 @@ fn without_list_markers(text: &str) -> std::borrow::Cow<'_, str> {
+         // `•\tItem` (a marker cell) or `• Item` (a copy's marker, #3284).
+         let (cell, _) = line.split_once('\t').or_else(|| line.split_once(' '))?;
+         let cell_trimmed = cell.trim_end();
+-        let is_marker = matches!(cell_trimmed, "•" | "◦" | "▪" | "☐" | "☑")
++        let is_marker = matches!(cell_trimmed, "•" | "◦" | "▪" | "▪\u{FE0E}" | "☐" | "☑")
+             || cell_trimmed
+                 .strip_suffix('.')
+                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 7b686ad01..589845efa 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -3553,12 +3553,15 @@ fn blank_in_terminal(block: &Block) -> bool {
+     matches!(block, Block::Rule)
+ }
+ 
+-/// A browser's list markers by depth: disc, circle, square.
+-fn bullet(depth: u8) -> &'static str {
++/// A browser's list markers by depth: disc, circle, square. The square is
++/// also an emoji: U+FE0E asks for the character in the text's color, where
++/// iOS and macOS draw a shaded tile. A terminal has only the character.
++pub(crate) fn bullet(depth: u8) -> &'static str {
+     match depth {
+         0 => "•",
+         1 => "◦",
+-        _ => "▪",
++        _ if is_terminal() => "▪",
++        _ => "▪\u{FE0E}",
+     }
+ }
+ 
 diff --git a/crates/nsh-bundler/Cargo.toml b/crates/nsh-bundler/Cargo.toml
 index 29ae062e6..02a7ed520 100644
 --- a/crates/nsh-bundler/Cargo.toml
@@ -3669,7 +3740,7 @@ index 3874a1450..9972fb79a 100644
      /// also what the app only tells assistive technologies
      /// (`accessibilityState`). Set by the core.
 diff --git a/crates/nsh-core/src/runtime/audio.rs b/crates/nsh-core/src/runtime/audio.rs
-index fd1f5d3c4..d7f877e1b 100644
+index fd1f5d3c4..b7c4436ca 100644
 --- a/crates/nsh-core/src/runtime/audio.rs
 +++ b/crates/nsh-core/src/runtime/audio.rs
 @@ -14,7 +14,7 @@ use std::{
@@ -3694,7 +3765,76 @@ index fd1f5d3c4..d7f877e1b 100644
  }
  
  /// Where a player is.
-@@ -692,6 +698,7 @@ impl AudioPlayer {
+@@ -344,6 +350,7 @@ pub(crate) enum AudioPlayerEvent {
+     Load,
+     Progress,
+     Buffer,
++    Pause,
+     End,
+     Error,
+ }
+@@ -366,13 +373,19 @@ pub(crate) enum AudioBufferEvent {
+     Buffer,
+ }
+ 
+-/// The event a player ends with (`on`'s fourth overload).
++/// The event a player stops for now with (`on`'s fourth overload).
++#[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
++pub(crate) enum AudioPauseEvent {
++    Pause,
++}
++
++/// The event a player ends with (`on`'s fifth overload).
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+ pub(crate) enum AudioEndEvent {
+     End,
+ }
+ 
+-/// The event a player fails with (`on`'s fifth overload).
++/// The event a player fails with (`on`'s sixth overload).
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+ pub(crate) enum AudioErrorEvent {
+     Error,
+@@ -417,6 +430,7 @@ pub(crate) enum Payload {
+     Load(AudioLoad),
+     Progress(AudioProgress),
+     Buffer(AudioBuffering),
++    Pause,
+     End,
+     Error(AudioErrorInfo),
+ }
+@@ -441,7 +455,7 @@ impl JsValue for Payload {
+             Payload::Load(load) => load.to_js(host),
+             Payload::Progress(progress) => progress.to_js(host),
+             Payload::Buffer(buffer) => buffer.to_js(host),
+-            Payload::End => Ret::into_js((), host),
++            Payload::Pause | Payload::End => Ret::into_js((), host),
+             Payload::Error(error) => error.to_js(host),
+         }
+     }
+@@ -451,7 +465,7 @@ impl JsValue for Payload {
+ const MAX_LISTENERS: usize = 64;
+ 
+ /// A player's listeners with their ids, by [`AudioPlayerEvent`].
+-type Listeners = [Vec<(u32, Callback<Payload>)>; 5];
++type Listeners = [Vec<(u32, Callback<Payload>)>; 6];
+ 
+ /// What a call made before the task opened the player asks of it.
+ #[derive(Debug, Clone, Copy)]
+@@ -592,8 +606,11 @@ async fn run(state: Rc<State>, cleanup: Cleanup) {
+                     state.settle(Ok(()));
+                 }
+                 AudioEvent::Paused => {
+-                    state.playing.set(false);
++                    let played = state.playing.replace(false);
+                     state.state.set(Some(AudioPlayerState::Paused));
++                    if played {
++                        state.post(AudioPlayerEvent::Pause, Payload::Pause);
++                    }
+                 }
+                 AudioEvent::Progress { position, duration } => {
+                     state.position.set(position);
+@@ -692,6 +709,7 @@ impl AudioPlayer {
              volume: volume(options.volume)?,
              rate: rate(options.rate)?,
              looped: options.r#loop.unwrap_or(false),
@@ -3702,6 +3842,24 @@ index fd1f5d3c4..d7f877e1b 100644
          };
          let PlayerSource { src, blob } = src;
          granted(&sys, &src)?;
+@@ -722,13 +740,16 @@ impl AudioPlayer {
+     /// Calls `listener` in JS's next turn: `load` once it knows its
+     /// duration; `progress` about 4 times a second while it plays, and
+     /// after a seek; `buffer` when it starts or stops waiting for data;
+-    /// `end` when it played to its end (never while it loops); `error`
++    /// `pause` when it stops for now, by `pause()` or because the system
++    /// paused it (a call, unplugged headphones); `play()` goes on from
++    /// there; `end` when it played to its end (never while it loops); `error`
+     /// when it failed, with a `code` (`not-allowed`, `network`, `decode`,
+     /// `not-supported`, `unavailable`, `failed`). Returns a function that
+     /// stops it; it also stops when what called `on` goes (a component).
+     #[overload(fn(event: AudioLoadEvent, #[args(load)] listener: Callback<AudioLoad>) -> Stop)]
+     #[overload(fn(event: AudioProgressEvent, #[args(progress)] listener: Callback<AudioProgress>) -> Stop)]
+     #[overload(fn(event: AudioBufferEvent, #[args(buffer)] listener: Callback<AudioBuffering>) -> Stop)]
++    #[overload(fn(event: AudioPauseEvent, listener: Callback<()>) -> Stop)]
+     #[overload(fn(event: AudioEndEvent, listener: Callback<()>) -> Stop)]
+     #[overload(fn(event: AudioErrorEvent, #[args(error)] listener: Callback<AudioErrorInfo>) -> Stop)]
+     pub(crate) fn on(
 diff --git a/crates/nsh-core/src/scroll.rs b/crates/nsh-core/src/scroll.rs
 index a314e215b..44051bdb1 100644
 --- a/crates/nsh-core/src/scroll.rs
@@ -4214,6 +4372,20 @@ index a314e215b..44051bdb1 100644
      #[test]
      fn a_pinch_keeps_the_content_under_the_pointer_and_springs_back() {
          let host = zooming((300.0, 500.0));
+diff --git a/crates/nsh-core/src/selection.rs b/crates/nsh-core/src/selection.rs
+index 4141fca29..2f79a5810 100644
+--- a/crates/nsh-core/src/selection.rs
++++ b/crates/nsh-core/src/selection.rs
+@@ -1939,7 +1939,8 @@ pub fn marker_of(
+     let beside = at.right() <= frame.left() + Points(1.0)
+         && at.top() < frame.top() + Points(24.0)
+         && frame.top() < at.bottom();
+-    (short && beside).then(|| text.to_string())
++    // How a marker is drawn (U+FE0E: as text, not as an emoji) is not copied.
++    (short && beside).then(|| text.replace('\u{FE0E}', ""))
+ }
+ 
+ /// Whether row `n` of a copy's [`SelectionModel::rows`] starts a new block
 diff --git a/crates/nsh-core/unitless.txt b/crates/nsh-core/unitless.txt
 index 15f9d2407..c21c543e7 100644
 --- a/crates/nsh-core/unitless.txt
@@ -6885,7 +7057,7 @@ index 5e2d1d103..3cedc5cbe 100644
      pub(crate) fn shown_texture(&self) -> Option<&wgpu::Texture> {
          self.shown.map(|i| &self.slots[i].texture)
 diff --git a/crates/nsh-engine/tests/engine/images.rs b/crates/nsh-engine/tests/engine/images.rs
-index 0a5a9d62d..dd3e754ea 100644
+index 0a5a9d62d..edaa9b2af 100644
 --- a/crates/nsh-engine/tests/engine/images.rs
 +++ b/crates/nsh-engine/tests/engine/images.rs
 @@ -9,7 +9,8 @@ use std::time::Duration;
@@ -6894,14 +7066,72 @@ index 0a5a9d62d..dd3e754ea 100644
      ApproxTextEngine, Command, EventKind, EventPayload, MountBatch, MountItem, NativeProps, NodeId,
 -    PayloadValue, ROOT_ID, audio::AudioCommand,
 +    PayloadValue, ROOT_ID,
-+    audio::{AudioCommand, AudioPlayerSession},
++    audio::{AudioCommand, AudioEvent, AudioPlayerSession},
  };
  use nsh_engine::{Bundle, Engine, EngineConfig, Environment};
  
-@@ -642,3 +643,49 @@ mount(() => <View onPress={() => player.pause()} />);
+@@ -642,3 +643,107 @@ mount(() => <View onPress={() => player.pause()} />);
      assert_eq!(std::fs::read(&path).unwrap(), [1, 2, 3, 4]);
      assert_eq!(&*sound.unwrap(), [1, 2, 3, 4]);
  }
++
++/// A player says when it stops for now, whoever paused it: a call or
++/// unplugged headphones do too. One that was not playing has nothing to
++/// say, and one that played to its end says that instead.
++#[test]
++fn a_player_says_that_it_paused() {
++    const APP: &str = r#"import { AudioPlayer, mount, View } from "nsh";
++
++const players = [new AudioPlayer("asset:/voice.m4a")];
++for (const event of ["pause", "end"] as const) {
++  const open = () => void players.push(new AudioPlayer(`asset:/${event}.m4a`));
++  if (event === "pause") players[0].on("pause", open);
++  else players[0].on("end", open);
++}
++
++// The view's handler keeps the players: one collected is closed.
++mount(() => <View onPress={() => players.forEach((player) => player.pause())} />);
++"#;
++    let environment = Environment {
++        audio: true,
++        ..Environment::default()
++    };
++    let (engine, rx) = start_in(APP, environment, Vec::new());
++    let control = engine.control();
++    let mut opened = Vec::new();
++    let deadline = std::time::Instant::now() + WAIT;
++    while opened.len() < 3 {
++        let batch = rx
++            .recv_deadline(deadline)
++            .expect("the players reach the platform");
++        for item in batch.items {
++            let MountItem::Command {
++                command: Command::Audio(AudioCommand::Open { id, src, .. }),
++                ..
++            } = item
++            else {
++                continue;
++            };
++            if opened.is_empty() {
++                for event in [
++                    AudioEvent::Paused,
++                    AudioEvent::Playing,
++                    AudioEvent::Paused,
++                    AudioEvent::Playing,
++                    AudioEvent::Ended,
++                ] {
++                    control.dispatch_event(
++                        ROOT_ID,
++                        EventKind::Audio,
++                        EventPayload::Audio { id, event },
++                    );
++                }
++            }
++            opened.push(src.rsplit('/').next().unwrap().to_owned());
++        }
++    }
++    assert_eq!(opened, ["voice.m4a", "pause.m4a", "end.m4a"]);
++}
 +
 +/// What a player does to other apps' audio reaches the platform with its
 +/// source, and is the platform's way when the app does not say.
@@ -9071,7 +9301,7 @@ index eb4eda4bf..e5f5c48ed 100644
      component::{ComponentContext, ComponentFactory, Components, NativeComponent},
      image::AssetBase,
 diff --git a/crates/nsh-platform-ios/src/mount.rs b/crates/nsh-platform-ios/src/mount.rs
-index 78bbee34d..1c557e7b8 100644
+index 78bbee34d..a94c8bc0c 100644
 --- a/crates/nsh-platform-ios/src/mount.rs
 +++ b/crates/nsh-platform-ios/src/mount.rs
 @@ -521,6 +521,40 @@ fn set_pan(view: &UIView, shift: CGFloat, motion: KeyboardMotion, mtm: MainThrea
@@ -9136,7 +9366,37 @@ index 78bbee34d..1c557e7b8 100644
              keyboard: 0.0,
              keyboard_motion: KeyboardMotion {
                  start: f64::NEG_INFINITY,
-@@ -1383,8 +1424,11 @@ impl Mounter {
+@@ -1312,6 +1353,29 @@ impl Mounter {
+         self.follow_background();
+     }
+ 
++    /// Puts `scroll`, whose viewport grew past the end of its content at
++    /// once, on that end. UIKit would slide there by itself over a third of
++    /// a second, and to the end as it was when it began: a row arriving
++    /// meanwhile moves the end on, and the view rests short of it. A
++    /// viewport that grows in a layout animation or along the keyboard is
++    /// left to UIKit, which clamps along that animation, and so is a scroll
++    /// the user's finger owns.
++    fn land_in_range(&self, scroll: &UIScrollView) {
++        if scroll.isTracking() || scroll.isDragging() || scroll.isDecelerating() {
++            return;
++        }
++        let offset = scroll.contentOffset();
++        let end = scroll_end(
++            scroll.contentSize(),
++            scroll.adjustedContentInset(),
++            scroll.bounds().size,
++        );
++        let landed = CGPoint::new(offset.x.min(end.x), offset.y.min(end.y));
++        if landed != offset {
++            self.target.set_offset(scroll, landed, false);
++        }
++    }
++
+     /// Narrows the content size of a vertical scroll view to its width when
+     /// nothing inside reaches past it — a stale extent left by an earlier
+     /// layout makes the page pan sideways over nothing. Judged here, after
+@@ -1383,8 +1447,11 @@ impl Mounter {
          }
      }
  
@@ -9150,7 +9410,7 @@ index 78bbee34d..1c557e7b8 100644
      fn focused_caret_moved(&self) {
          let Some(id) = self.focused else { return };
          let Some(Slot {
-@@ -1395,16 +1439,57 @@ impl Mounter {
+@@ -1395,16 +1462,57 @@ impl Mounter {
          else {
              return;
          };
@@ -9213,7 +9473,34 @@ index 78bbee34d..1c557e7b8 100644
          }
      }
  
-@@ -3368,11 +3453,16 @@ impl Mounter {
+@@ -1936,6 +2044,9 @@ impl Mounter {
+                         }
+                         _ => {
+                             set_frame(view, frame);
++                            if let Native::Scroll(scroll) = &s.native {
++                                self.land_in_range(scroll);
++                            }
+                             false
+                         }
+                     };
+@@ -2702,13 +2813,10 @@ impl Mounter {
+             }
+             (Command::ScrollTo { x, y, animated }, Native::Scroll(scroll)) => {
+                 let inset = scroll.adjustedContentInset();
+-                let size = scroll.contentSize();
+-                let bounds = scroll.bounds().size;
+-                let max_x = (size.width + inset.right - bounds.width).max(-inset.left);
+-                let max_y = (size.height + inset.bottom - bounds.height).max(-inset.top);
++                let end = scroll_end(scroll.contentSize(), inset, scroll.bounds().size);
+                 let offset = CGPoint::new(
+-                    (x.0 as CGFloat).clamp(-inset.left, max_x),
+-                    (y.0 as CGFloat).clamp(-inset.top, max_y),
++                    (x.0 as CGFloat).clamp(-inset.left, end.x),
++                    (y.0 as CGFloat).clamp(-inset.top, end.y),
+                 );
+                 self.target.scroll_applied(id);
+                 self.target.set_offset(scroll, offset, animated);
+@@ -3368,11 +3476,16 @@ impl Mounter {
              }) => {
                  let editor = input.editor_view();
                  let rect = editor.convertRect_toView(editor.bounds(), Some(&scroll));
@@ -9235,6 +9522,22 @@ index 78bbee34d..1c557e7b8 100644
              }
              _ => None,
          };
+@@ -8159,6 +8272,15 @@ fn end_frame_animations(view: &UIView) {
+     }
+ }
+ 
++/// The furthest offset a scroll view rests at: its content's end at its
++/// viewport's end, or its start when the content is shorter.
++fn scroll_end(content: CGSize, inset: objc2_ui_kit::UIEdgeInsets, viewport: CGSize) -> CGPoint {
++    CGPoint::new(
++        (content.width + inset.right - viewport.width).max(-inset.left),
++        (content.height + inset.bottom - viewport.height).max(-inset.top),
++    )
++}
++
+ /// Sets a frame through `bounds` + `center`: `frame` is undefined for
+ /// transformed views, and a scroll view's bounds origin is its scroll
+ /// offset, which must be kept.
 diff --git a/crates/nsh-platform-ios/src/native_view.rs b/crates/nsh-platform-ios/src/native_view.rs
 index 2a5f74d8b..0d10c5e6c 100644
 --- a/crates/nsh-platform-ios/src/native_view.rs
@@ -10186,6 +10489,59 @@ index 8a9a2ec59..195553d6f 100644
          }
      }
  
+diff --git a/crates/nsh-platform-ios/src/web.rs b/crates/nsh-platform-ios/src/web.rs
+index c773f6bfb..3668d6bcd 100644
+--- a/crates/nsh-platform-ios/src/web.rs
++++ b/crates/nsh-platform-ios/src/web.rs
+@@ -440,6 +440,15 @@ fn describe(object: &AnyObject) -> String {
+     d.to_string()
+ }
+ 
++/// Shows `html`, with `base_url` as its address.
++fn load_html(web: &AnyObject, html: &str, base_url: Option<&str>) {
++    let base = base_url.and_then(|b| NSURL::URLWithString(&NSString::from_str(b)));
++    // SAFETY: WebKit's documented API.
++    let _: Option<Retained<AnyObject>> = unsafe {
++        msg_send![web, loadHTMLString: &*NSString::from_str(html), baseURL: base.as_deref()]
++    };
++}
++
+ /// A JS string literal for `s`.
+ fn js_string(s: &str) -> String {
+     let mut out = String::with_capacity(s.len() + 2);
+@@ -689,10 +698,7 @@ impl WebHost {
+                         }
+                     }
+                     WebSource::Html { html, base_url } => {
+-                        let base = base_url
+-                            .as_deref()
+-                            .and_then(|b| NSURL::URLWithString(&NSString::from_str(b)));
+-                        let _: Option<Retained<AnyObject>> = msg_send![web, loadHTMLString: &*NSString::from_str(html), baseURL: base.as_deref()];
++                        load_html(web, html, base_url.as_deref());
+                     }
+                     WebSource::None => {}
+                 }
+@@ -742,7 +748,19 @@ impl WebHost {
+                     let _: () = msg_send![web, evaluateJavaScript: &*NSString::from_str(&js), completionHandler: std::ptr::null::<AnyObject>()];
+                 }
+                 (nsh_core::Command::Reload, _) => {
+-                    let _: Option<Retained<AnyObject>> = msg_send![web, reload];
++                    // A page given as `html` is in no history, so WebKit has
++                    // nothing to reload, least of all once the page's
++                    // process ended: it gets the page again.
++                    let list: Retained<AnyObject> = msg_send![web, backForwardList];
++                    let shown: Option<Retained<AnyObject>> = msg_send![&list, currentItem];
++                    match &self.props.source {
++                        WebSource::Html { html, base_url } if shown.is_none() => {
++                            load_html(web, html, base_url.as_deref());
++                        }
++                        _ => {
++                            let _: Option<Retained<AnyObject>> = msg_send![web, reload];
++                        }
++                    }
+                 }
+                 (nsh_core::Command::GoBack, _) => {
+                     let _: Option<Retained<AnyObject>> = msg_send![web, goBack];
 diff --git a/crates/nsh-platform-ios/tests/keyboard/GrowingInput.test.tsx b/crates/nsh-platform-ios/tests/keyboard/GrowingInput.test.tsx
 new file mode 100644
 index 000000000..2450aff2d
@@ -17386,7 +17742,7 @@ index a8adca5ee..9db09fc73 100644
              }
              MountItem::InputValue { id, text, count } => {
 diff --git a/crates/nsh-platform-linux/src/native.rs b/crates/nsh-platform-linux/src/native.rs
-index c40b04f20..1c126667b 100644
+index c40b04f20..654dc32bc 100644
 --- a/crates/nsh-platform-linux/src/native.rs
 +++ b/crates/nsh-platform-linux/src/native.rs
 @@ -12,6 +12,9 @@
@@ -17423,7 +17779,26 @@ index c40b04f20..1c126667b 100644
  /// A native component made by a registered factory.
  ///
  /// ```no_run
-@@ -1008,6 +1016,16 @@ impl Status {
+@@ -559,11 +567,15 @@ pub(crate) fn command(surface: &Rc<Surface>, view: &NshView, command: &Command)
+         _ => {
+             // Outside the hosts' borrow: WebKit may call back at once.
+             let web = match surface.native.hosts.borrow().get(&view.id()) {
+-                Some(Host::Web(Some(web))) => Some(web.request_target()),
++                Some(Host::Web(Some(web))) => Some((web.request_target(), web.given_page())),
+                 _ => None,
+             };
+-            if let Some((web, shared)) = web {
+-                web::command(&web, &shared, command);
++            match web {
++                Some(((web, shared), Some(page))) if matches!(command, Command::Reload) => {
++                    web::load(&web, &shared, &page);
++                }
++                Some(((web, shared), _)) => web::command(&web, &shared, command),
++                None => {}
+             }
+         }
+         // Web view commands: the placeholder has no page.
+@@ -1008,6 +1020,16 @@ impl Status {
              });
          }
      }
@@ -17440,7 +17815,7 @@ index c40b04f20..1c126667b 100644
  }
  
  /// A video: its stream and the widget showing it.
-@@ -1020,6 +1038,9 @@ struct VideoHost {
+@@ -1020,6 +1042,9 @@ struct VideoHost {
      /// The image shown until the first frame.
      poster: Option<gtk::Picture>,
      stream: Option<gtk::MediaFile>,
@@ -17450,7 +17825,7 @@ index c40b04f20..1c126667b 100644
      status: Rc<Status>,
      /// The props applied (`None` before the first).
      props: Option<VideoProps>,
-@@ -1059,6 +1080,7 @@ impl VideoHost {
+@@ -1059,6 +1084,7 @@ impl VideoHost {
              media: None,
              poster: None,
              stream: None,
@@ -17458,7 +17833,7 @@ index c40b04f20..1c126667b 100644
              status: Rc::default(),
              props: None,
              progress: None,
-@@ -1093,20 +1115,10 @@ impl VideoHost {
+@@ -1093,20 +1119,10 @@ impl VideoHost {
                  log::warn!(target: "js", "Video `rate` is not supported on Linux: it plays at 1×");
              }
          }
@@ -17483,7 +17858,7 @@ index c40b04f20..1c126667b 100644
          if let Some(media) = &self.media {
              if let Some(picture) = media.downcast_ref::<gtk::Picture>() {
                  picture.set_content_fit(fit(p.resize_mode));
-@@ -1125,6 +1137,23 @@ impl VideoHost {
+@@ -1125,6 +1141,23 @@ impl VideoHost {
          self.props = Some(p.clone());
      }
  
@@ -17507,7 +17882,7 @@ index c40b04f20..1c126667b 100644
      /// Opens `source` (or nothing).
      fn open(&mut self, source: Option<&str>, base: Option<&AssetBase>) {
          self.close();
-@@ -1140,9 +1169,37 @@ impl VideoHost {
+@@ -1140,9 +1173,37 @@ impl VideoHost {
                  return;
              }
          };
@@ -17546,7 +17921,7 @@ index c40b04f20..1c126667b 100644
          let (emitter, status) = (self.emitter.clone(), self.status.clone());
          self.handlers
              .push(stream.connect_prepared_notify(move |stream| loaded(stream, &emitter, &status)));
-@@ -1163,27 +1220,38 @@ impl VideoHost {
+@@ -1163,27 +1224,38 @@ impl VideoHost {
                  }
              }));
          let (emitter, status) = (self.emitter.clone(), self.status.clone());
@@ -17591,7 +17966,7 @@ index c40b04f20..1c126667b 100644
          let handlers = std::mem::take(&mut self.handlers);
          let Some(stream) = self.stream.take() else {
              return;
-@@ -1208,12 +1276,10 @@ impl VideoHost {
+@@ -1208,12 +1280,10 @@ impl VideoHost {
              let video = gtk::Video::new();
              // nsh drives playback (`paused`), not the widget.
              video.set_autoplay(false);
@@ -17604,7 +17979,7 @@ index c40b04f20..1c126667b 100644
              // Touches go to the view (presses, gestures).
              picture.set_can_target(false);
              picture.upcast()
-@@ -1227,6 +1293,17 @@ impl VideoHost {
+@@ -1227,6 +1297,17 @@ impl VideoHost {
          fill(view, &widget);
          self.media = Some(media);
          self.widget = Some(widget);
@@ -17622,7 +17997,7 @@ index c40b04f20..1c126667b 100644
      }
  
      /// Shows `source` (an image) over the video until its first frame.
-@@ -1301,11 +1378,12 @@ impl VideoHost {
+@@ -1301,11 +1382,12 @@ impl VideoHost {
      }
  
      fn seek(&self, seconds: f64) {
@@ -17637,7 +18012,7 @@ index c40b04f20..1c126667b 100644
              stream.seek(micros(seconds));
              // A stream that ended stopped playing: a seek on one the app
              // has not paused plays it on from there, as the other
-@@ -1407,12 +1485,15 @@ fn error(message: String) -> EventPayload {
+@@ -1407,12 +1489,15 @@ fn error(message: String) -> EventPayload {
  
  #[cfg(test)]
  mod tests {
@@ -17655,7 +18030,7 @@ index c40b04f20..1c126667b 100644
  
      #[test]
      fn gtk_marks_its_egl_display_foreign_from_4_24_2() {
-@@ -1548,29 +1629,6 @@ mod tests {
+@@ -1548,29 +1633,6 @@ mod tests {
          });
      }
  
@@ -17685,7 +18060,7 @@ index c40b04f20..1c126667b 100644
      /// A paused video of `source` as node 2, and `seeks` in the same batch.
      fn video(source: &std::path::Path, seeks: &[f64]) -> Vec<MountItem> {
          let props = VideoProps {
-@@ -1612,6 +1670,8 @@ mod tests {
+@@ -1612,6 +1674,8 @@ mod tests {
      #[test]
      fn a_seek_before_the_load_is_done_with_it() {
          run(|| {
@@ -17694,7 +18069,7 @@ index c40b04f20..1c126667b 100644
              let clip = silence("early-seek");
              let surface = surface();
              apply(
-@@ -1632,6 +1692,8 @@ mod tests {
+@@ -1632,6 +1696,8 @@ mod tests {
      #[test]
      fn a_seek_before_the_load_goes_with_its_source() {
          run(|| {
@@ -17703,7 +18078,7 @@ index c40b04f20..1c126667b 100644
              let (first, second) = (silence("early-seek-a"), silence("early-seek-b"));
              let surface = surface();
              apply(
-@@ -1680,6 +1742,141 @@ mod tests {
+@@ -1680,6 +1746,141 @@ mod tests {
          });
      }
  
@@ -17846,7 +18221,7 @@ index c40b04f20..1c126667b 100644
      /// inside it: a text input's own field reports its focus itself, and
      /// any other view hosting a widget is no component.
 diff --git a/crates/nsh-platform-linux/src/native/web.rs b/crates/nsh-platform-linux/src/native/web.rs
-index 10bc6fc6b..cea5ba4f4 100644
+index 10bc6fc6b..dad0596b3 100644
 --- a/crates/nsh-platform-linux/src/native/web.rs
 +++ b/crates/nsh-platform-linux/src/native/web.rs
 @@ -93,6 +93,7 @@ use nsh_engine::{Access, EngineControl};
@@ -17916,7 +18291,27 @@ index 10bc6fc6b..cea5ba4f4 100644
          if self.web.is_mapped() {
              self.pending.borrow_mut().take();
              load(&self.web, &self.shared, source);
-@@ -556,6 +566,7 @@ pub(super) fn command(web: &WebView, shared: &Shared, command: &Command) {
+@@ -484,9 +494,18 @@ impl WebHost {
+             *self.pending.borrow_mut() = Some(source.clone());
+         }
+     }
++
++    /// The page it shows when the app gave it as `html`. Such a page is in
++    /// no history, so WebKit has nothing to reload, least of all once the
++    /// page's process ended: `reload()` gives it again.
++    pub(super) fn given_page(&self) -> Option<WebSource> {
++        let source = &self.props.as_ref()?.source;
++        let given = matches!(source, WebSource::Html { .. }) && !self.web.shows_history();
++        given.then(|| source.clone())
++    }
+ }
+ 
+-fn load(web: &WebView, shared: &Shared, source: &WebSource) {
++pub(super) fn load(web: &WebView, shared: &Shared, source: &WebSource) {
+     // Without a source the page, which `load()` may have opened, stays.
+     if *source != WebSource::None {
+         *shared.app_page.borrow_mut() = AppPage::shown(source, &shared.url_schemes);
+@@ -556,6 +575,7 @@ pub(super) fn command(web: &WebView, shared: &Shared, command: &Command) {
              let Ok(request) = URIRequest::new(&load.src) else {
                  return;
              };
@@ -17924,7 +18319,7 @@ index 10bc6fc6b..cea5ba4f4 100644
              if let Some(headers) = request.http_headers() {
                  for (name, value) in &load.headers {
                      headers.append(name, value);
-@@ -715,6 +726,7 @@ fn load_changed(web: &WebView, shared: &Rc<Shared>) -> glib::SignalHandlerId {
+@@ -715,6 +735,7 @@ fn load_changed(web: &WebView, shared: &Rc<Shared>) -> glib::SignalHandlerId {
                  navigation_state(web, true)
              });
          }
@@ -17932,7 +18327,7 @@ index 10bc6fc6b..cea5ba4f4 100644
          // A failed navigation finishes too: it was reported as an error.
          LoadEvent::Finished if !shared.failed.get() => {
              shared.emit(EventKind::Load, || navigation_state(web, false));
-@@ -1233,6 +1245,22 @@ fn presses(web: &WebView, surface: &Rc<Surface>, id: nsh_core::NodeId) {
+@@ -1233,6 +1254,22 @@ fn presses(web: &WebView, surface: &Rc<Surface>, id: nsh_core::NodeId) {
      web.add_controller(presses);
  }
  
@@ -18232,6 +18627,36 @@ index 000000000..fdb9c7d06
 +        });
 +    }
 +}
+diff --git a/crates/nsh-platform-linux/src/native/webkit.rs b/crates/nsh-platform-linux/src/native/webkit.rs
+index fcc1cf1b6..8486f4eea 100644
+--- a/crates/nsh-platform-linux/src/native/webkit.rs
++++ b/crates/nsh-platform-linux/src/native/webkit.rs
+@@ -102,6 +102,8 @@ api! {
+     webkit_web_view_go_forward: fn(Ptr);
+     webkit_web_view_can_go_back: fn(Ptr) -> c_int;
+     webkit_web_view_can_go_forward: fn(Ptr) -> c_int;
++    webkit_web_view_get_back_forward_list: fn(Ptr) -> Ptr;
++    webkit_back_forward_list_get_current_item: fn(Ptr) -> Ptr;
+     webkit_web_view_get_uri: fn(Ptr) -> *const c_char;
+     webkit_web_view_get_title: fn(Ptr) -> *const c_char;
+     webkit_web_view_get_settings: fn(Ptr) -> Ptr;
+@@ -377,6 +379,16 @@ impl WebView {
+         unsafe { (loaded().webkit_web_view_go_forward)(self.raw()) }
+     }
+ 
++    /// Whether the page it shows is one of its history's: a page given as
++    /// `html` is in none.
++    pub(crate) fn shows_history(&self) -> bool {
++        // SAFETY: a live web view; its list and the item are borrowed.
++        unsafe {
++            let list = (loaded().webkit_web_view_get_back_forward_list)(self.raw());
++            !(loaded().webkit_back_forward_list_get_current_item)(list).is_null()
++        }
++    }
++
+     pub(crate) fn can_go_back(&self) -> bool {
+         // SAFETY: a live view.
+         unsafe { (loaded().webkit_web_view_can_go_back)(self.raw()) != 0 }
 diff --git a/crates/nsh-platform-linux/src/navigation.rs b/crates/nsh-platform-linux/src/navigation.rs
 index 0d4cb9c05..41da4130e 100644
 --- a/crates/nsh-platform-linux/src/navigation.rs
@@ -23768,6 +24193,95 @@ index 632babb92..721f7adb5 100644
      fn press_in_scroll_fixture() -> (Rc<Surface>, NshView, NshView, NshView) {
          use nsh_core::{Bounds, EventMask, MountBatch, MountItem, Point, Points, Size, ViewKind};
          use nsh_engine::Environment;
+diff --git a/crates/nsh-platform-macos/src/native.rs b/crates/nsh-platform-macos/src/native.rs
+index 1ee2ac5f5..eb9df1d20 100644
+--- a/crates/nsh-platform-macos/src/native.rs
++++ b/crates/nsh-platform-macos/src/native.rs
+@@ -1005,18 +1005,22 @@ fn apply_command(surface: &Rc<Surface>, view: &NshView, command: &Command) {
+                     if let Command::Load(load) = command {
+                         web.opened(&load.src);
+                     }
+-                    (w, web.handler.ivars().evaluations.clone())
++                    let page = web.given_page().filter(|_| *command == Command::Reload);
++                    (w, web.handler.ivars().evaluations.clone(), page)
+                 }),
+                 _ => None,
+             };
+-            if let Some((web, evaluations)) = found {
++            if let Some((web, evaluations, page)) = found {
+                 if matches!(
+                     command,
+                     Command::Reload | Command::GoBack | Command::GoForward | Command::Load(_)
+                 ) {
+                     evaluations.navigated();
+                 }
+-                web_command(&web, command);
++                match page {
++                    Some((html, base_url)) => web_load_html(&web, &html, base_url.as_deref()),
++                    None => web_command(&web, command),
++                }
+             }
+         }
+     }
+@@ -3100,19 +3104,30 @@ impl WebHost {
+                     }
+                 }
+                 WebSource::Html { html, base_url } => {
+-                    let base = base_url
+-                        .as_deref()
+-                        .and_then(|b| NSURL::URLWithString(&NSString::from_str(b)));
+-                    let _: Option<Retained<AnyObject>> = msg_send![
+-                        web,
+-                        loadHTMLString: &*NSString::from_str(html),
+-                        baseURL: base.as_deref()
+-                    ];
++                    web_load_html(web, html, base_url.as_deref());
+                 }
+                 WebSource::None => {}
+             }
+         }
+     }
++
++    /// The page it shows (and its address) when the app gave it as `html`.
++    /// Such a page is in no history, so WebKit has nothing to reload, least
++    /// of all once the page's process ended: `reload()` gives it again.
++    fn given_page(&self) -> Option<(String, Option<String>)> {
++        let web = self.web.as_ref()?;
++        let WebSource::Html { html, base_url } = &self.props.as_ref()?.source else {
++            return None;
++        };
++        // SAFETY: WebKit's documented API.
++        let shown: Option<Retained<AnyObject>> = unsafe {
++            let list: Retained<AnyObject> = msg_send![web, backForwardList];
++            msg_send![&list, currentItem]
++        };
++        shown
++            .is_none()
++            .then(|| (html.to_string(), base_url.as_deref().map(str::to_owned)))
++    }
+ }
+ 
+ impl Drop for WebHost {
+@@ -3242,6 +3257,19 @@ fn web_command(web: &AnyObject, command: &Command) {
+     }
+ }
+ 
++/// Shows `html`, with `base_url` as its address.
++fn web_load_html(web: &AnyObject, html: &str, base_url: Option<&str>) {
++    let base = base_url.and_then(|b| NSURL::URLWithString(&NSString::from_str(b)));
++    // SAFETY: WebKit's documented API.
++    let _: Option<Retained<AnyObject>> = unsafe {
++        msg_send![
++            web,
++            loadHTMLString: &*NSString::from_str(html),
++            baseURL: base.as_deref()
++        ]
++    };
++}
++
+ /// `load()`: the page's request with the app's headers. Only this request
+ /// carries them; WebKit makes its subresources' and later navigations'
+ /// requests itself.
 diff --git a/crates/nsh-platform-macos/src/scroll.rs b/crates/nsh-platform-macos/src/scroll.rs
 index 9cb9d271a..2eba13cc6 100644
 --- a/crates/nsh-platform-macos/src/scroll.rs
@@ -26210,7 +26724,7 @@ index 496f9c2ed..65cc1e6ae 100644
  | W3C's `navigator.mediaSession` (`metadata`, `playbackState`, `setActionHandler("play" \| "pause" \| "stop", handler \| null)`) | TSX `MediaSession` (`nsh`), Rust `media_metadata()`, `set_media_metadata(Option<MediaMetadata>)`, `media_playback_state()`, `set_media_playback_state(MediaSessionPlaybackState)`, `set_media_action_handler(MediaSessionAction, impl Fn())`, `clear_media_action_handler(MediaSessionAction)` (`nsh_core::prelude`) | Where names come from; Shapes that can grow | 2026-12-16 (#6316): TSX matches the DOM's `navigator.mediaSession` verbatim (`#[getter]` + `#[setter]` on `#[module]`), starting with `title`/`artist`/`album` and `play`/`pause`/`stop`, except that unknown `playbackState` or action strings throw `TypeError` instead of being silently ignored as WebIDL enum attributes are; Rust's prelude exposes free functions qualified with `media_`, as `app_url` / `set_app_url` and `set_badge` do |
  | TSX's `host.call(name, args, { timeout })`, `host.post(name, data)`, `host.on(event, listener)` | Rust `host_call(name, args)`, `host_call_with(name, args, HostCallOptions)`, `host_post(name, data)`, `on_host_event(event, listener)`; `HostError` with `code()` | Where names come from | 2026-11-22: a runtime module's members are free functions of the prelude named for what they are (`host_` as `app_url` qualifies `url`); `_with` takes the options as `on_key_with` does; listening is `on_<event>` scoped to the owner, as `on_key` and `on_back_press`. `HostError`'s variants are TS's codes (`Failed` is `ERR_NSH_HOST_ERROR`, `Denied` as `LaunchAtLoginError::Denied`), and `HostCallOptions::timeout` is a `Duration` whose zero waits without limit, as TS's `0` |
 diff --git a/docs/dev/audio-design.md b/docs/dev/audio-design.md
-index 2c4efefd1..1fe9125ed 100644
+index 2c4efefd1..3aa8f8c3b 100644
 --- a/docs/dev/audio-design.md
 +++ b/docs/dev/audio-design.md
 @@ -90,12 +90,11 @@ them does), tweens, spatial audio, graphs; "Decisions" says why.
@@ -26251,7 +26765,17 @@ index 2c4efefd1..1fe9125ed 100644
  - `volume`, `rate`, `loop`: read / write properties, the setters a root
    command each; the same ranges as `Sound`.
  - `currentTime`, `duration` (`NaN` until `load`), `state`: read-only, kept by
-@@ -243,7 +249,8 @@ The rest of the Rust face is the builder's.
+@@ -210,7 +216,8 @@ player.dispose();
+   event's; apps that draw a scrubber read it from `progress`).
+ - `on(event, listener) => () => void` as everywhere (`api-naming.md`
+   "Listening"): `load` `{ duration }`, `progress` `{ currentTime, duration }`,
+-  `buffer` `{ buffering }`, `end` (once per play through; with `loop` never),
++  `buffer` `{ buffering }`, `pause` (by `pause()` or by the system: a call,
++  unplugged headphones), `end` (once per play through; with `loop` never),
+   `error` `{ code, message }`. A listener goes with its owner and with
+   `dispose`.
+ - `dispose(): void`: stops and releases the engine. Also with the owner and
+@@ -243,7 +250,8 @@ The rest of the Rust face is the builder's.
    `max_duration` how much the platform decodes at most), `Play { id, volume,
    rate }`, `Stop { id }`, `Unload { id }`; `Open { id, src, settings }`,
    `Preload`, `Resume`, `Pause`, `Seek { id, position }`, `Set { id, settings }`,
@@ -26261,7 +26785,7 @@ index 2c4efefd1..1fe9125ed 100644
  - `AudioEvent`: `Loaded { duration, bytes, truncated }` (`bytes` the decoded
    audio's size, for the budget) for sounds; `Load { duration }`, `Playing`,
    `Paused`, `Progress { position, duration }`, `Buffer { buffering }`,
-@@ -327,10 +334,10 @@ The rest of the Rust face is the builder's.
+@@ -327,10 +335,10 @@ The rest of the Rust face is the builder's.
  
  | Platform | `Sound` | `AudioPlayer` | Notes |
  |---|---|---|---|
@@ -26275,7 +26799,7 @@ index 2c4efefd1..1fe9125ed 100644
  | GPUI | not yet: `Environment::audio` off | not yet | |
  | Web | the core sends `AudioCommand::LoadUrl` (the browser fetches; the image loader has no threads there), checking the source first; `AudioContext` (one per NSH engine) + `decodeAudioData` at `Load`, an `AudioBufferSourceNode` per playback | an `HTMLAudioElement` as the `<video>` path in `nsh.js` | the `AudioContext` is created and resumed on the page's first user gesture the engine observes; `play` before it is `not-allowed` |
  
-@@ -430,8 +437,9 @@ My calls (change them if wrong):
+@@ -430,8 +438,9 @@ My calls (change them if wrong):
  4. **`AudioPlayer` is a class, `Sound` a module with instances** (`load`
     returns one). `new AudioPlayer(src)` reads as `new Audio(src)` does;
     `Sound.load` is asynchronous and a constructor cannot be.
@@ -26629,10 +27153,20 @@ index b991ebe9e..68b0c60ff 100644
  | Window state (`nsh/desktop`'s `WindowRef.state()`, `displays`, `setPlacement`) | `window_state.rs` | The window's move, resize, (de)miniaturize, full screen and screen notifications read its state again into the environment, which the engine holds back until a move stops; the displays are `NSScreen.screens`, in NSH's screen coordinates (the primary screen's top left, `y` down), sent before the app starts and again when the screens change, each with an id that stays from one launch to the next and its notch as a cutout (`NSScreen`'s auxiliary top areas and safe area); `setPlacement` restores the frame, then zooms or enters full screen; `hide()` (and a main window kept alive on close) takes a full screen window out of full screen first and orders it out once it is back on its desktop, so its space goes with it; AppKit ignores `toggleFullScreen:` while full screen animates, so a hide, `setMode` or `setPlacement` asked for then waits for the animation's end, and the last mode or placement asked for applies then (`FullScreenHide`) |
  | Windows (`nsh/desktop`'s `<Window>`, `Window.open`, `WindowRef`) | `window.rs` | Every window renders from the surface's one engine. A window of the app's own is a dialog root the core sends `OpenWindow` for: it leaves the main window's modals and becomes the content of a window of its own, its size the root's, its input routed to the surface with that root as the one events are picked in, shown once its first frame is in (focused, when the app called `focus()` meanwhile: `Window.open(..).focus()`). Kinds pick the class: `normal` and `dialog` are `NshWindow`s (a dialog is a child window of its parent; a modal one holds its parent's input), `panel` an `NSPanel` with the small title bar, `popup` and `overlay` borderless panels (an overlay ignores the mouse; a `pointerEvents: "box-none"` window takes it only over its views, as the input's picking finds them with the root aside: `box_none.rs`; a host's window the app is embedded in is left as it is); a panel whose `activate` attribute is false (the default of `panel` and `overlay`, not of `popup`) is non-activating (`NonactivatingPanel`) and never activates the app. `SetAttributes` maps each attribute onto the window (style mask, content size limits and aspect ratio, level, collection behavior, `NSVisualEffectView` backdrops, sharing type, document edited, represented URL, tabbing), the same code for the main window; requests are intents (`setMode` zooms or enters full screen, `requestAttention` asks the app's Dock icon); one whose AppKit call resizes the window within it (a mode, a placement, an animated `setBounds`) applies on the main queue's next turn, after the batch that asked for it, and the requests asked for after it wait behind it, so they keep their order. Each window reports its state (moves and resizes once they settle) and its hidden title bar's area on its root; `SetContentSize` (`sizeToContent`) sizes the content area (clamped to `minSize`/`maxSize` and the window's level-appropriate screen area), keeping the top left corner unless a window that started inside its screen area would grow past the bottom edge, in which case it shifts upward within that area. Popups the core places in a window's root, and dialogs presented in a window (`ModalConfig.window`), show in that window (those of its first render, presented in the batch that opens it before it is a window, move to it when it opens): their sizing, focus, Escape and back follow the window the key is in, and so do the app's shortcuts, sheets (alerts, open and save panels) and context menus. The close, Escape and blur policies are held natively and answered on the main thread; the app hears of them afterwards (the main window's close press waits briefly for the app's turn). `windowControl` views act as the window's buttons (and read as them to VoiceOver), `windowResize` views resize the window by their edge. AppKit's Dock lists apps, not windows: `taskbar` is the Window menu and Cmd+`, `progress` the app's Dock tile (the last window that set one), and `requestAttention` bounces the app's icon |
 diff --git a/docs/dev/pitfalls.md b/docs/dev/pitfalls.md
-index c2ce93b58..d4db39c78 100644
+index c2ce93b58..46a4d750a 100644
 --- a/docs/dev/pitfalls.md
 +++ b/docs/dev/pitfalls.md
-@@ -1199,8 +1199,14 @@ Things that were found the hard way. Read the section of the area you change bef
+@@ -164,6 +164,9 @@ Things that were found the hard way. Read the section of the area you change bef
+   follows its end, a bottom-aligned one too, takes itself for no further than the end it last anchored to
+   (`ListState::clamp_to_anchored_end`).
+   It sends no scroll for the growth itself: that would jump ahead of the frame's animation.
++  A viewport that grows at once, without an animation, the iOS backend puts on the content's end itself, in the same
++  mount (`Mounter::land_in_range`): UIKit would slide there over a third of a second, to the end as it was when it began,
++  and a row that arrives meanwhile leaves the list short of its end.
+ - **Scroll reports can predate the core's own scrolls**: each report carries how many `ScrollBy` / list `ScrollTo` the view
+   has applied (`EngineControl::scroll(.., applied)`), and the core adds the ones still pending; otherwise a stale offset
+   moves the window (and fires `onLoadMore`) backwards.
+@@ -1199,8 +1202,14 @@ Things that were found the hard way. Read the section of the area you change bef
    GLSL 4.20 on, and wgpu-hal sets the slots itself only where it finds no compute shaders, the extension included. So
    every uniform block and texture of a program reads slot 0: a shader's own uniforms come from the built-ins' buffer,
    and each of its pictures is the content's, which a transition has none of, so it draws nothing. No error says so. The
@@ -26648,7 +27182,7 @@ index c2ce93b58..d4db39c78 100644
  - **inotify reports reads** (`Access` events), FSEvents does not: file watchers (`nsh dev`, `cargo run`'s xtask) ignore
    `Access` events, or the build's own reads of the sources start the next build, forever. inotify also reports paths
    under the watched one as given: watch a canonical path (a `..` in it makes every path look like a dot entry).
-@@ -1253,6 +1259,11 @@ Things that were found the hard way. Read the section of the area you change bef
+@@ -1253,6 +1262,11 @@ Things that were found the hard way. Read the section of the area you change bef
    the web view.
  - **WebKitGTK's `decide-policy` does not say which frame a navigation is for** (`WebKitNavigationAction` has no main
    frame flag, and subframe navigations come through it too): a policy decided there applies to frames as well.
@@ -26660,7 +27194,7 @@ index c2ce93b58..d4db39c78 100644
  - **GTK delivers pointer events by allocation**, ignoring NSH's clipping (`overflow: hidden` in `snapshot`), `hidden`
    and `pointerEvents`: a hosted widget (a web view's page) gets clicks and wheels outside what is drawn of it unless
    the root's capture controller stops them (`input.rs`'s `shields_page`).
-@@ -1261,6 +1272,10 @@ Things that were found the hard way. Read the section of the area you change bef
+@@ -1261,6 +1275,10 @@ Things that were found the hard way. Read the section of the area you change bef
    root again when its size is the one it had. The main window's state reads it shown once it is sized
    (`window::report_once_sized`, from its `map`), and an app whose window starts hidden is laid out at the window's
    default size (`window::launch_hidden`).
@@ -81248,7 +81782,7 @@ index 40aa45651..18e7c9422 100644
  interface WindowPlacement {
    mode: WindowMode;
 diff --git a/website/modules/nsh.md b/website/modules/nsh.md
-index 17eedf6e6..6edb63c24 100644
+index 17eedf6e6..dd075f4ec 100644
 --- a/website/modules/nsh.md
 +++ b/website/modules/nsh.md
 @@ -1060,7 +1060,7 @@ See [Device and environment](../docs/device-and-environment.md) for the guide.
@@ -81278,6 +81812,15 @@ index 17eedf6e6..6edb63c24 100644
  type AudioErrorCode =
    | "not-allowed" | "network" | "decode" | "not-supported"
    | "quota-exceeded" | "unavailable" | "failed";
+@@ -2893,7 +2895,7 @@ function Key(props: { label: string }) {
+ A player takes an asset, a `file:` URL, a `data:` URI, a `blob:` URL (it can be revoked from `load` on) or an
+ `http(s)` URL `network` grants. It loads nothing until `play()` or `preload()`. Its `state` and `currentTime` follow the platform's reports:
+ `load` comes once it knows its duration (`Infinity` for a live stream), `progress` about four times a second while it
+-plays and after a seek, `buffer` when it waits for data, `end` when it played to its end (a player that loops starts
++plays and after a seek, `buffer` when it waits for data, `pause` when it pauses, by `pause()` or because the system paused it (a call, unplugged headphones), `end` when it played to its end (a player that loops starts
+ again instead). `play()` resolves once it plays and rejects as `error` reports a failure. A player stops with
+ `dispose()`, or when what made it goes: keep it as long as it plays.
+ 
 @@ -2921,6 +2923,35 @@ async fn play_message(url: &str) {
  }
  ```

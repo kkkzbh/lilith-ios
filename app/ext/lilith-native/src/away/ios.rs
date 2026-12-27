@@ -10,7 +10,7 @@ use std::{
     ptr::NonNull,
     sync::{
         Mutex, MutexGuard, Once, OnceLock, PoisonError,
-        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -29,9 +29,10 @@ use objc2::{
 use objc2_background_tasks::{BGAppRefreshTaskRequest, BGTask, BGTaskScheduler};
 use objc2_foundation::{
     NSArray, NSData, NSDate, NSError, NSHTTPURLResponse, NSMutableURLRequest, NSNotification,
-    NSNotificationCenter, NSNotificationName, NSNumber, NSString, NSURL, NSURLResponse,
-    NSURLSession, NSURLSessionConfiguration, NSURLSessionDelegate, NSURLSessionDownloadDelegate,
-    NSURLSessionDownloadTask, NSURLSessionTask, NSURLSessionTaskDelegate,
+    NSNotificationCenter, NSNotificationName, NSNumber, NSString, NSURL, NSURLErrorCancelled,
+    NSURLResponse, NSURLSession, NSURLSessionConfiguration, NSURLSessionDelegate,
+    NSURLSessionDownloadDelegate, NSURLSessionDownloadTask, NSURLSessionTask,
+    NSURLSessionTaskDelegate,
 };
 use objc2_ui_kit::{
     UIApplication, UIApplicationDidBecomeActiveNotification,
@@ -44,6 +45,7 @@ use objc2_user_notifications::{
     UNTimeIntervalNotificationTrigger, UNUserNotificationCenter,
 };
 use serde::Deserialize;
+use tokio::sync::Notify;
 
 use self::island::{Look, Pose};
 use super::{AtWork, Kept, Known, News, Notice, OVER, PRESSED, Ring};
@@ -67,17 +69,18 @@ const SETTLED: Duration = Duration::from_secs(60);
 /// Bot 每分钟给一个空行，这么久没有就是断了，系统会重新去问；它自己最多等一个小时。
 const SILENCE_S: f64 = 150.0;
 const LONGEST_S: f64 = 3_900.0;
+/// 没等到像样的回答（Bot 正在重启、线路断了）时，隔这么久再去等（秒），一次比一次久；都试过了就算了。
+const AGAIN_S: [f64; 9] = [15.0, 30.0, 60.0, 120.0, 240.0, 480.0, 600.0, 600.0, 600.0];
 /// 问一次最多等这么久。
 const LOOK_S: f64 = 20.0;
 /// 她在灵动岛上说的最后的话，之后在锁屏上留多久（秒）。
 const SAID_S: f64 = 900.0;
 
 /// App 正看得见、在用。
+static LEFT: Notify = Notify::const_new();
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// 正留着的工夫，没有时是系统说的那个无效的编号。
 static HOLD: AtomicUsize = AtomicUsize::new(0);
-/// 第几次离开。取消上一次的请求时，不能碰到这一次的。
-static ROUND: AtomicU32 = AtomicU32::new(0);
 /// 和系统传输服务的连接，按名字存。
 static SESSIONS: Mutex<Option<HashMap<String, Retained<NSURLSession>>>> = Mutex::new(None);
 /// 系统叫醒 App 收结果，收完了要告诉它；丢掉就是告诉了。
@@ -153,6 +156,16 @@ fn follow(name: &'static NSNotificationName, then: fn(MainThreadMarker)) {
     std::mem::forget(watching);
 }
 
+/// App 正看得见、在用。
+pub fn active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+}
+
+/// 等到离开。
+pub async fn left() {
+    LEFT.notified().await;
+}
+
 /// 点了这里发的通知。App 开着时来的不弹出来：对话里就有。
 struct Pressed;
 
@@ -175,6 +188,7 @@ impl ForeignNotificationHandler for Pressed {
 /// 快要看不见了。这时交出去的请求还算 App 在用时开始的，系统不会往后拖。
 fn resigned(_mtm: MainThreadMarker) {
     ACTIVE.store(false, Ordering::Relaxed);
+    LEFT.notify_waiters();
     let busy = with(|kept| kept.known.busy || !kept.known.sending.is_empty());
     if busy {
         watch();
@@ -244,8 +258,10 @@ fn later(wait: Duration, then: impl FnOnce() + Send + 'static) {
 
 // ---- 记着的 ----
 
+/// 要在系统叫进来的线程上读写，那时界面可能还没有，所以自己从系统给 App 的目录算起。
 fn path() -> Option<PathBuf> {
-    Some(nsh_core::data_dir()?.join("away.json"))
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    Some(home.join("Library/Application Support/lilith/away.json"))
 }
 
 /// 看一眼、改一改记着的；第一次从盘上读。
@@ -259,7 +275,9 @@ fn with<R>(change: impl FnOnce(&mut Kept) -> R) -> R {
 }
 
 fn save(kept: &Kept) {
-    let Some(path) = path() else { return };
+    let Some(path) = path() else {
+        return log::warn!("不知道 App 的目录在哪，离开以后要记着的没存");
+    };
     let text = serde_json::to_vec(kept).unwrap_or_default();
     let written = (path.parent())
         .map_or(Ok(()), fs::create_dir_all)
@@ -270,7 +288,7 @@ fn save(kept: &Kept) {
 }
 
 pub fn know(known: Known) {
-    with(|kept| kept.known = known);
+    with(|kept| kept.know(known));
 }
 
 pub fn remind() {
@@ -338,9 +356,13 @@ fn asking(wait: usize) -> Option<Retained<NSMutableURLRequest>> {
     Some(request)
 }
 
+fn status(response: Option<&NSURLResponse>) -> Option<isize> {
+    Some(response?.downcast_ref::<NSHTTPURLResponse>()?.statusCode())
+}
+
 /// 回答在最后一行，前面的空行是在等。
 fn read(body: &[u8], response: Option<&NSURLResponse>) -> Option<News> {
-    let status = response?.downcast_ref::<NSHTTPURLResponse>()?.statusCode();
+    let status = status(response)?;
     if status != 200 {
         log::warn!("问有没有新的话，Bot 回答 {status}");
         return None;
@@ -397,7 +419,9 @@ fn hear(news: &News) {
     }
     // 她在灵动岛上就在那里说，通知不再另外响一声
     let last = fresh.last().map(|notice| notice.text.clone());
-    let (name, busy, next) = (news.name.clone(), news.busy, news.next);
+    let (name, next) = (news.name.clone(), news.next);
+    // 离开时没送完的还在路上，也是还有事
+    let busy = news.busy || news.arriving;
     DispatchQueue::main().exec_async(move || {
         let there = speak(&name, last.as_deref(), busy);
         for notice in &fresh {
@@ -409,15 +433,14 @@ fn hear(news: &News) {
 
 /// 灵动岛上跟着换；她在那里说了最后的话时返回 true。
 fn speak(name: &str, last: Option<&str>, busy: bool) -> bool {
-    let Some(line) = last else {
-        if !busy {
-            island::rest();
-        }
-        return false;
-    };
     if busy {
+        island::keep(LONGEST_S);
         return false;
     }
+    let Some(line) = last else {
+        island::rest();
+        return false;
+    };
     island::finish(&Look {
         name,
         pose: Pose::Done,
@@ -436,38 +459,64 @@ fn line() -> &'static DispatchQueue {
 }
 
 fn watch() {
-    let round = ROUND.fetch_add(1, Ordering::Relaxed) + 1;
-    line().exec_async(move || begin(round));
+    // 用离开的时间当编号：App 被系统关掉、重新打开过，也比以前交出去的大
+    let round = now_ms() as u64;
+    line().exec_async(move || {
+        for index in 0..WATCHES.len() {
+            wait(index, round, 0);
+        }
+    });
 }
 
-fn begin(round: u32) {
-    let round = NSString::from_str(&round.to_string());
-    for (index, name) in WATCHES.iter().enumerate() {
-        let Some(request) = asking(index + 1) else {
-            return;
-        };
-        let task = session(name).downloadTaskWithRequest(&request);
-        task.setTaskDescription(Some(&round));
-        task.resume();
+/// 请系统等第 `index` 个；`tries` 是前面几次没等到像样的回答，要隔一会儿再去。
+fn wait(index: usize, round: u64, tries: usize) {
+    let Some(request) = asking(index + 1) else {
+        return;
+    };
+    let task = session(WATCHES[index]).downloadTaskWithRequest(&request);
+    if let Some(pause) = tries.checked_sub(1).and_then(|before| AGAIN_S.get(before)) {
+        task.setEarliestBeginDate(Some(&NSDate::dateWithTimeIntervalSinceNow(*pause)));
     }
+    task.setTaskDescription(Some(&NSString::from_str(&format!("{round}/{tries}"))));
+    task.resume();
+}
+
+/// 这个请求是哪次离开时交出去的，前面几次没等到。
+fn mark(task: &NSURLSessionTask) -> Option<(u64, usize)> {
+    let text = task.taskDescription()?.to_string();
+    let (round, tries) = text.split_once('/')?;
+    Some((round.parse().ok()?, tries.parse().ok()?))
+}
+
+/// 没等到像样的回答，还不知道她做得怎么样了：再等，除非对方回来了。
+fn lost(session: &NSURLSession, task: &NSURLSessionTask) {
+    let name = session.configuration().identifier();
+    let index = name.and_then(|name| {
+        let name = name.to_string();
+        WATCHES.iter().position(|watch| *watch == name)
+    });
+    let (Some(index), Some((round, tries))) = (index, mark(task)) else {
+        return;
+    };
+    if active() || tries >= AGAIN_S.len() {
+        return;
+    }
+    line().exec_async(move || wait(index, round, tries + 1));
 }
 
 /// 看得见了，自己连着，不用再等。App 被系统关掉过的话，这次启动之前交出去的也还在等。
 fn unwatch() {
-    let next = ROUND.load(Ordering::Relaxed) + 1;
-    line().exec_async(move || cancel(next));
+    let until = now_ms() as u64;
+    line().exec_async(move || cancel(until));
 }
 
-/// 停下第 `next` 次以外的。
-fn cancel(next: u32) {
+/// 停下到 `until` 为止交出去的；这中间又离开了一次的话，那一次的留着。
+fn cancel(until: u64) {
     for name in WATCHES {
         let cancel = RcBlock::new(move |tasks: NonNull<NSArray<NSURLSessionTask>>| {
             // SAFETY: 系统给的一串，一直有。
             for task in unsafe { tasks.as_ref() } {
-                let round = task.taskDescription();
-                let round = round.and_then(|round| round.to_string().parse::<u32>().ok());
-                // 这中间又离开了一次，那一次的要留着
-                if round != Some(next) {
+                if mark(&task).is_none_or(|(round, _)| round <= until) {
                     task.cancel();
                 }
             }
@@ -520,7 +569,19 @@ define_class!(
         }
     }
 
-    unsafe impl NSURLSessionTaskDelegate for Hearer {}
+    unsafe impl NSURLSessionTaskDelegate for Hearer {
+        #[unsafe(method(URLSession:task:didCompleteWithError:))]
+        fn completed(
+            &self,
+            session: &NSURLSession,
+            task: &NSURLSessionTask,
+            error: Option<&NSError>,
+        ) {
+            if error.is_some_and(|error| error.code() != NSURLErrorCancelled) {
+                lost(session, task);
+            }
+        }
+    }
 
     unsafe impl NSURLSessionDownloadDelegate for Hearer {
         #[unsafe(method(URLSession:downloadTask:didFinishDownloadingToURL:))]
@@ -534,7 +595,12 @@ define_class!(
             let body = location
                 .path()
                 .and_then(|path| fs::read(path.to_string()).ok());
-            let Some(news) = body.and_then(|body| read(&body, task.response().as_deref())) else {
+            let response = task.response();
+            let Some(news) = body.and_then(|body| read(&body, response.as_deref())) else {
+                // 不让连了的，再问也一样
+                if status(response.as_deref()) != Some(401) {
+                    lost(session, task);
+                }
                 return;
             };
             hear(&news);
@@ -603,21 +669,21 @@ fn tell(name: &str, notice: &Notice, unseen: u32, quiet: bool) {
     add(&format!("{NEWS}{}", notice.seq), &content, None);
 }
 
-/// 换成这些闹钟，已经在里面的不动。
+/// 换成这些闹钟，已经在里面、名字也一样的不动。
 fn ring(rings: Vec<Ring>) {
     let center = UNUserNotificationCenter::currentNotificationCenter();
     let sort = RcBlock::new(move |pending: NonNull<NSArray<UNNotificationRequest>>| {
         // SAFETY: 系统给的一串，一直有。
         let pending = unsafe { pending.as_ref() }.iter();
         let pending: Vec<_> = pending
-            .map(|request| request.identifier())
-            .filter(|id| id.to_string().starts_with(RING))
+            .map(|request| (request.identifier(), request.content().title().to_string()))
+            .filter(|(id, _)| id.to_string().starts_with(RING))
             .collect();
         let name = |ring: &Ring| format!("{RING}{}-{}", ring.due.id, ring.due.at);
         let wanted: Vec<_> = rings.iter().map(name).collect();
         let gone: Vec<_> = (pending.iter())
-            .filter(|id| !wanted.contains(&id.to_string()))
-            .cloned()
+            .filter(|(id, _)| !wanted.contains(&id.to_string()))
+            .map(|(id, _)| id.clone())
             .collect();
         if !gone.is_empty() {
             UNUserNotificationCenter::currentNotificationCenter()
@@ -627,7 +693,11 @@ fn ring(rings: Vec<Ring>) {
         }
         for (ring, id) in rings.iter().zip(&wanted) {
             let wait = (ring.due.at - now_ms()) / 1000.0;
-            if wait <= 0.0 || pending.iter().any(|one| one.to_string() == *id) {
+            // 换了名字的重新交一次，编号一样，系统会换掉原来的
+            let same = |(one, title): &(Retained<NSString>, String)| {
+                one.to_string() == *id && *title == ring.title
+            };
+            if wait <= 0.0 || pending.iter().any(same) {
                 continue;
             }
             let content = UNMutableNotificationContent::new();

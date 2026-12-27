@@ -43,6 +43,7 @@ pub enum Pose {
 struct Bridge {
     show: unsafe extern "C" fn(*const c_char) -> bool,
     finish: unsafe extern "C" fn(*const c_char) -> bool,
+    keep: unsafe extern "C" fn(f64),
     leave: unsafe extern "C" fn(bool),
 }
 
@@ -66,7 +67,7 @@ fn bridge() -> Option<&'static Bridge> {
                 let found = unsafe { dlsym(library, name.as_ptr()) };
                 (!found.is_null()).then_some(found)
             };
-            // SAFETY: 三个函数的样子和 `ios/island/Bridge.swift` 里写的一样。
+            // SAFETY: 四个函数的样子和 `ios/island/Bridge.swift` 里写的一样。
             unsafe {
                 Some(Bridge {
                     show: std::mem::transmute::<
@@ -77,6 +78,9 @@ fn bridge() -> Option<&'static Bridge> {
                         *mut c_void,
                         unsafe extern "C" fn(*const c_char) -> bool,
                     >(find(c"lilith_island_finish")?),
+                    keep: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(f64)>(find(
+                        c"lilith_island_keep",
+                    )?),
                     leave: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(bool)>(find(
                         c"lilith_island_leave",
                     )?),
@@ -101,6 +105,14 @@ pub fn show(look: &Look) -> bool {
 pub fn finish(look: &Look) -> bool {
     // SAFETY: 同上。
     bridge().is_some_and(|bridge| unsafe { (bridge.finish)(text(look).as_ptr()) })
+}
+
+/// 刚听说她还在做：再过 `lasts` 秒没有新的消息，才算不知道做得怎么样了。
+pub fn keep(lasts: f64) {
+    if let Some(bridge) = bridge() {
+        // SAFETY: 只有一个数。
+        unsafe { (bridge.keep)(lasts) }
+    }
 }
 
 /// 马上收走。

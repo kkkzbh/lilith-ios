@@ -7,12 +7,14 @@ import type { AppFile } from '../../../src/host/app/contract';
 import type { Bot } from './client';
 import { fileName } from './file-name';
 
-/** 没下载成的隔多久再试（毫秒），一次比一次久；都不成就等下次见到再试。 */
+/** 没下载成的隔多久再试（毫秒），一次比一次久；都不成就等下次连上了再试。 */
 const RETRIES_MS = [1_000, 3_000, 10_000, 30_000, 60_000];
 
 /** 从这台设备发出的图片，直接用本机的那份，不用再下载回来；送到以后那一份会挪个地方。 */
 const local = new Map<string, Signal<string>>();
 const pictures = new Map<string, Accessor<string | null>>();
+/** 试过几次都没下载成的，按地址，再试一轮的办法。 */
+const given = new Map<string, () => void>();
 
 /** 发出的图片传上去了，之后见到它就用本机的这份，`src` 是它现在的地址。 */
 export function keepLocal(file: AppFile, src: string): void {
@@ -124,29 +126,39 @@ export async function unpack(): Promise<void> {
 export function forgetDownloads(): void {
     local.clear();
     pictures.clear();
+    given.clear();
     Files.clear();
     void unpack();
 }
 
+/** 又连上了：没下载成的再试。 */
+export function downloadAgain(): void {
+    const all = [...given.values()];
+    given.clear();
+    for (const attempt of all) attempt();
+}
+
 /**
- * 一张图片（或者她的一份素材）在本机的地址，还没下载好时为 null。没下载过的马上开始下载，网络不好时自己再试几次。
+ * 一张图片（或者她的一份素材）在本机的地址，还没下载好时为 null。没下载过的马上开始下载，网络不好时自己再试几次，还不成就等
+ * 下次连上。
  *
  * @param bot - 从哪里下载。
  * @param path - 约定里给的地址。
+ * @param size - 它有多大，知道就给。
  */
-export function picture(bot: Bot, path: string): Accessor<string | null> {
+export function picture(bot: Bot, path: string, size?: number): Accessor<string | null> {
     const known = pictures.get(path);
     if (known) return known;
     const src = signal(cached(path));
     pictures.set(path, src);
     const attempt = async (tries: number): Promise<void> => {
         try {
-            src.set(await download(bot, path));
+            src.set(await download(bot, path, size));
         } catch (error) {
             console.warn(`没下载下来：${path}，${String(error)}`);
             const pause = RETRIES_MS[tries];
             if (pictures.get(path) !== src) return;
-            if (pause === undefined) pictures.delete(path);
+            if (pause === undefined) given.set(path, () => void attempt(0));
             else setTimeout(() => pictures.get(path) === src && attempt(tries + 1), pause);
         }
     };

@@ -23,8 +23,11 @@ private struct Asked: Decodable {
     }
 }
 
-/// 做完以后在灵动岛上再待多久。系统给的工夫一共不到半分钟。
-private let stay = Duration.seconds(20)
+/// 做完以后在灵动岛上最多再待多久。
+private let stay: TimeInterval = 20
+
+/// 系统给的工夫剩下这么多时就该收了：一到点还没收好，App 会被关掉，灵动岛就一直留在那里。
+private let spare: TimeInterval = 6
 
 /// 正在说的是哪一次的最后一句。换上去要过一会儿才算数，这期间也不能收，所以自己记着。
 @MainActor private var saying: UUID?
@@ -59,21 +62,51 @@ public func show(_ text: UnsafePointer<CChar>) -> Bool {
 public func finish(_ text: UnsafePointer<CChar>) -> Bool {
     guard let asked = asked(text), let one = living() else { return false }
     let said = AlertConfiguration(title: "\(asked.name)", body: "\(asked.line)", sound: .default)
-    // 是系统叫醒 App 来说的，说完它就要让 App 停下，先向它要这一会儿
-    let hold = UIApplication.shared.beginBackgroundTask()
-    let mine = UUID()
-    saying = mine
+    let words = Words(one, asked)
+    saying = words.id
+    words.hold = UIApplication.shared.beginBackgroundTask { Task { await words.end() } }
     Task { @MainActor in
         await one.update(asked.content, alertConfiguration: said)
-        try? await Task.sleep(for: stay)
+        // 离开时剩下的工夫和刚要来的算在一起，可能没有多少了
+        let left = UIApplication.shared.backgroundTimeRemaining - spare
+        try? await Task.sleep(for: .seconds(max(0, min(stay, left))))
+        await words.end()
+    }
+    return true
+}
+
+/// 正在说的最后一句。是系统叫醒 App 来说的，说完它就要让 App 停下，所以先向它要一会儿，说完了还。
+@MainActor
+private final class Words {
+    let id = UUID()
+    var hold = UIBackgroundTaskIdentifier.invalid
+    private let one: Activity<LilithAttributes>
+    private let asked: Asked
+
+    init(_ one: Activity<LilithAttributes>, _ asked: Asked) {
+        (self.one, self.asked) = (one, asked)
+    }
+
+    /// 从灵动岛上收走，留在锁屏上。
+    func end() async {
         // 这中间又接着做了、又说了别的，就不收
-        if saying == mine {
+        if saying == id {
             saying = nil
             await one.end(asked.content, dismissalPolicy: .after(.now.addingTimeInterval(asked.lasts)))
         }
+        guard hold != .invalid else { return }
         UIApplication.shared.endBackgroundTask(hold)
+        hold = .invalid
     }
-    return true
+}
+
+/// 刚听说她还在做：写的不变，再过 `lasts` 秒没有新的消息，才算不知道做得怎么样了。
+@MainActor
+@_cdecl("lilith_island_keep")
+public func keep(_ lasts: Double) {
+    guard let one = living() else { return }
+    let content = ActivityContent(state: one.content.state, staleDate: .now.addingTimeInterval(lasts))
+    Task { await one.update(content) }
 }
 
 /// 马上收走。`quiet` 是她没在做事了、也没有话要说：正在说最后一句的留着，说完自己会收。

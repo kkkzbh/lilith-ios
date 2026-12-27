@@ -368,6 +368,30 @@ test('图片先选好，提交时才上传', async () => {
     expect(acted(app)).toEqual([{ act: 'sticker', values: ['f7'] }]);
 });
 
+test('她做的网页没下载下来时说明原因，能再试', async () => {
+    let asked = 0;
+    const page = item(CARD, {
+        ...NOTHING,
+        kind: 'card',
+        card: {
+            kind: 'html',
+            title: '倒计时',
+            blocks: [],
+            html: '/api/app/v1/cards/3',
+        } as AppCard,
+    });
+    const app = await paired({
+        [`GET ${API}/stream*`]: showing(page),
+        [`GET ${API}/cards/3`]: () => {
+            asked += 1;
+            return asked === 1 ? { status: 502, body: '' } : { body: '<p>3 天</p>' };
+        },
+    });
+    await app.press('text:再试一次');
+    await app.waitUntil(() => asked === 2);
+    await app.waitFor('text:再试一次', { state: 'gone' });
+});
+
 test('每一种块都画得出来，不认识的不画、提醒更新', async () => {
     const future = { kind: 'hologram', text: '以后才有的' } as unknown as AppBlock;
     const everything: readonly AppBlock[] = [

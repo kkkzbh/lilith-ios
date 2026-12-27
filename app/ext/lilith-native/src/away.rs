@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::told::Told;
 
 #[cfg(target_os = "ios")]
-pub use ios::install;
+pub use ios::{active, install, left};
 
 /// App 看得见时知道的，离开以后从这里接着。
 #[derive(JsObject, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -100,8 +100,12 @@ static PRESSED: Told<u32> = Told::new(0);
 #[derive(Clone, Debug, Deserialize)]
 struct News {
     name: String,
+    seq: f64,
+    #[serde(default)]
+    restarted: bool,
     notices: Vec<Notice>,
     busy: bool,
+    arriving: bool,
     reminders: Vec<Reminder>,
     next: Option<f64>,
 }
@@ -159,9 +163,33 @@ impl Kept {
         self.known.seq.max(self.told)
     }
 
+    /// 看得见时知道的变了。
+    fn know(&mut self, known: Known) {
+        if known.seq < self.known.seq {
+            // Bot 的消息重新从头编号了
+            self.told = 0.0;
+        }
+        self.known = known;
+    }
+
     /// 收下 Bot 的回答，给出还没发过通知的。几个请求等到的有重复的，闹钟响过的也不再说。
     fn take(&mut self, news: &News) -> Vec<Notice> {
+        if news.restarted && self.known.seq > 0.0 {
+            // 几个请求都会这么说，只有头一个要从头算
+            (self.known.seq, self.told) = (0.0, 0.0);
+            return self.fresh(news, 0.0);
+        }
         let after = self.after();
+        if after == 0.0 && self.known.sending.is_empty() {
+            // 对话到哪一条了都不知道，就分不出哪些是新的
+            self.told = news.seq;
+            return Vec::new();
+        }
+        self.fresh(news, after)
+    }
+
+    /// 比 `after` 新的里面，闹钟没响过的。
+    fn fresh(&mut self, news: &News, after: f64) -> Vec<Notice> {
         let rung = |due: &Due| self.rings.contains(due);
         let fresh: Vec<_> = (news.notices.iter())
             .filter(|notice| notice.seq > after && !notice.due.as_ref().is_some_and(rung))
@@ -202,7 +230,7 @@ mod tests {
     const HOUR: f64 = 3_600_000.0;
 
     fn news(notices: &[(f64, Option<f64>)]) -> News {
-        let notices = notices
+        let notices: Vec<_> = notices
             .iter()
             .map(|(seq, due)| Notice {
                 seq: *seq,
@@ -215,8 +243,11 @@ mod tests {
             .collect();
         News {
             name: "莉莉丝".into(),
+            seq: notices.last().map_or(0.0, |last| last.seq),
+            restarted: false,
             notices,
             busy: false,
+            arriving: false,
             reminders: Vec::new(),
             next: None,
         }
@@ -241,8 +272,55 @@ mod tests {
     }
 
     #[test]
-    fn 闹钟响过的提醒不再说一遍_没来得及交给闹钟的照样说() {
+    fn 不知道看到哪一条了时旧的不当成新的() {
         let mut kept = Kept::default();
+        assert!(kept.take(&news(&[(7.0, None), (8.0, None)])).is_empty());
+        assert_eq!(seqs(&kept.take(&news(&[(8.0, None), (9.0, None)]))), [9.0]);
+        // 头一回说话，还没送到就离开了
+        let mut kept = Kept {
+            known: Known {
+                sending: vec!["一".into()],
+                ..Known::default()
+            },
+            ..Kept::default()
+        };
+        assert_eq!(seqs(&kept.take(&news(&[(2.0, None)]))), [2.0]);
+    }
+
+    #[test]
+    fn 重新从头编号以后新的照样提醒_只提醒一次() {
+        let known = |seq| Known {
+            seq,
+            ..Known::default()
+        };
+        let mut kept = Kept {
+            known: known(4000.0),
+            ..Kept::default()
+        };
+        let again = |seqs: &[(f64, Option<f64>)]| News {
+            restarted: true,
+            ..news(seqs)
+        };
+        assert_eq!(seqs(&kept.take(&again(&[(3.0, None)]))), [3.0]);
+        let both = again(&[(3.0, None), (5.0, None)]);
+        assert_eq!(seqs(&kept.take(&both)), [5.0]);
+        assert_eq!(kept.after(), 5.0);
+        // 换的时候 App 正开着
+        let mut kept = Kept {
+            known: known(4000.0),
+            told: 4002.0,
+            ..Kept::default()
+        };
+        kept.know(known(7.0));
+        assert_eq!(seqs(&kept.take(&news(&[(7.0, None), (8.0, None)]))), [8.0]);
+    }
+
+    #[test]
+    fn 闹钟响过的提醒不再说一遍_没来得及交给闹钟的照样说() {
+        let mut kept = Kept {
+            told: 0.5,
+            ..Kept::default()
+        };
         let water = Reminder {
             id: "水".into(),
             title: "喝水".into(),

@@ -40,6 +40,8 @@ const RECONNECTED_AFTER_MS = 5_000;
 const KEEP_MS = 30 * 60_000;
 /** 点她、摸她隔多久再理一次（毫秒）；一直摸就一直做，上一次快做完了再接。 */
 const [TOUCH_GAP_MS, RUB_GAP_MS] = [700, 2_000];
+/** 不知道配音有多长时，最多念这么久；知道时比它再多等一会儿（毫秒）。 */
+const [LONGEST_MS, SLACK_MS] = [60_000, 5_000];
 /** 说过的话在这段时间里还算刚说的（毫秒），对方接着开口时要带给智能体。 */
 const RECENT_MS = 3 * 60_000;
 /** 最多带最近这么多句：接口一次收 20 句，桌面上对方点着说的那一来一回也在里面。 */
@@ -316,11 +318,22 @@ function utter(voice: string): void {
     // 不打断手机上正在放的音乐；手机静音时跟着没有声音
     const next = new AudioPlayer(voice, { session: 'mixWithOthers' });
     player = next;
-    // 有配音时说到念完为止
-    next.on('end', () => player === next && finish(700));
-    next.on('error', ({ message }) => console.warn(`配音放不出来：${message}`));
+    // 有配音时说到念完为止；来了电话、放不下去了，也算念完
+    const over = () => player === next && finish(700);
+    next.on('end', over);
+    next.on('pause', over);
+    next.on('error', ({ message }) => {
+        console.warn(`配音放不出来：${message}`);
+        over();
+    });
     next.play().then(
-        () => player === next && clearTimeout(hushTimer),
+        () => {
+            if (player !== next) return;
+            clearTimeout(hushTimer);
+            // 万一没说念完了，也不能一直张着嘴
+            const lasts = next.duration;
+            finish((lasts > 0 ? lasts * 1000 : LONGEST_MS) + SLACK_MS);
+        },
         () => {},
     );
 }

@@ -11,7 +11,7 @@ use nsh_core::{JsonValue, fake::Fake};
 /// 正要送的附件放在哪。
 pub fn outbox() -> PathBuf {
     nsh_core::data_dir()
-        .unwrap_or_else(temporary)
+        .unwrap_or_else(|| astray("数据"))
         .join("outbox")
 }
 
@@ -27,9 +27,14 @@ pub fn downloads() -> Option<PathBuf> {
     dirs::download_dir().or_else(|| Some(dirs::home_dir()?.join("Downloads")))
 }
 
+/// 测试里系统不给目录，都放在这里，每次运行用自己的一格。`nsh.json` 里也写着它，图和声音才读得到。
+fn scratch() -> PathBuf {
+    std::env::temp_dir().join("lilith-tests")
+}
+
 /// 系统没有给目录时（例如没有界面的测试里）用的，只在这次运行里有效。
 pub fn temporary() -> PathBuf {
-    std::env::temp_dir().join(format!("lilith-{}", std::process::id()))
+    scratch().join(std::process::id().to_string())
 }
 
 /// 测试里假装盘满了时写不了，假装盘很慢时一直等着。
@@ -59,6 +64,14 @@ pub fn pretending() -> bool {
 
 fn pretend() -> MutexGuard<'static, Option<Pretend>> {
     PRETEND.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// 系统没有给 `which` 目录。测试里本来就没有；别的时候是在不该要的线程上要了，写下来好查。
+pub fn astray(which: &str) -> PathBuf {
+    if !pretending() {
+        log::error!("这个线程上不知道{which}目录在哪");
+    }
+    temporary()
 }
 
 /// 测试里顶替电脑的盘：`fill [是不是满了]`；`slow [是不是写得很慢]`，改成假之前什么都写不完；`make [名字, 内容]` 在电脑上放一个文件，返回它的路径，内容是数字时有那么大；
@@ -110,11 +123,9 @@ impl Fake for Shelf {
 /// 跑测试的程序都是直接停掉的，来不及收拾；临时目录多半在内存里，由后来的替它们删掉。
 #[cfg(target_os = "linux")]
 fn sweep() {
-    for entry in (fs::read_dir(std::env::temp_dir()).into_iter().flatten()).flatten() {
+    for entry in (fs::read_dir(scratch()).into_iter().flatten()).flatten() {
         let name = entry.file_name();
-        let owner = (name.to_str())
-            .and_then(|name| name.strip_prefix("lilith-"))
-            .and_then(|pid| pid.parse::<u32>().ok());
+        let owner = name.to_str().and_then(|pid| pid.parse::<u32>().ok());
         if owner.is_some_and(|pid| !Path::new(&format!("/proc/{pid}")).exists()) {
             let _ = fs::remove_dir_all(entry.path());
         }

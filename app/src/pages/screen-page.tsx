@@ -8,7 +8,6 @@ import {
     safeArea,
     Scroll,
     signal,
-    Text,
     untracked,
     View,
 } from 'nsh';
@@ -18,8 +17,8 @@ import { Room } from '../blocks/room';
 import { Seen } from '../blocks/seen';
 import { type Page, pageAt } from '../bot/screens';
 import { type InlineRoute, type ScreenRoute, topPage } from '../routes';
-import { Button } from '../ui/button';
 import { hostOf } from './host';
+import { Missed } from './missed';
 import type { Sheet } from './sheet';
 import { Unready } from './unready';
 
@@ -113,22 +112,6 @@ export function Reader(props: {
             </Seen.Provider>
             <Missed problem={page.stuck()} onRetry={() => page.extendAgain()} />
         </Column>
-    );
-}
-
-/** 有一段没读到的原因和再试一次；没有时不占地方。 */
-function Missed(props: { problem: string | null; onRetry: () => void }) {
-    return (
-        <If when={props.problem}>
-            {(problem) => (
-                <View class="flex-row items-center justify-between gap-3">
-                    <Text class="min-w-0 flex-1 text-[13px] text-muted-foreground">
-                        {problem()}
-                    </Text>
-                    <Button quiet label="再试一次" onPress={props.onRetry} />
-                </View>
-            )}
-        </If>
     );
 }
 

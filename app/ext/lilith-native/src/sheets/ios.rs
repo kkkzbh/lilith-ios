@@ -183,10 +183,15 @@ pub async fn browse(url: String) -> Result<(), String> {
 // ---- 从图库里挑 ----
 
 pub async fn gallery(most: u32) -> Result<Vec<Picked>, String> {
+    // 取的时候在系统的线程上，那里不知道 App 的目录在哪
+    let shelf = tray();
     let picked = {
         let (tell, picked) = oneshot::channel();
         over(move |mtm, top| {
-            let choosing = Choosing::alloc(mtm).set_ivars(RefCell::new(Some(tell)));
+            let choosing = Choosing::alloc(mtm).set_ivars(ChoosingIvars {
+                tell: RefCell::new(Some(tell)),
+                shelf,
+            });
             let (Some(setup), Some(filter), Some(picker)) = (
                 AnyClass::get(c"PHPickerConfiguration"),
                 AnyClass::get(c"PHPickerFilter"),
@@ -227,12 +232,18 @@ pub async fn gallery(most: u32) -> Result<Vec<Picked>, String> {
     Ok(picked.await.unwrap_or_default())
 }
 
+struct ChoosingIvars {
+    tell: RefCell<Option<Sender<Vec<Picked>>>>,
+    /// 取好的放在哪里。
+    shelf: PathBuf,
+}
+
 define_class!(
     /// 听对方挑了哪几个。
     // SAFETY: 父类没有要求；没有析构。
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = RefCell<Option<Sender<Vec<Picked>>>>]
+    #[ivars = ChoosingIvars]
     struct Choosing;
 
     unsafe impl NSObjectProtocol for Choosing {}
@@ -241,7 +252,8 @@ define_class!(
         #[unsafe(method(picker:didFinishPicking:))]
         fn finished(&self, picker: &UIViewController, results: &NSArray<AnyObject>) {
             picker.dismissViewControllerAnimated_completion(true, None);
-            self.tell(results.iter().map(|one| begin(&one)).collect());
+            let shelf = &self.ivars().shelf;
+            self.tell(results.iter().map(|one| begin(&one, shelf)).collect());
         }
 
         /// 往下一划关掉的，不会再说挑了什么。
@@ -254,7 +266,7 @@ define_class!(
 
 impl Choosing {
     fn tell(&self, picked: Vec<Picked>) {
-        if let Some(tell) = self.ivars().take() {
+        if let Some(tell) = self.ivars().tell.take() {
             let _ = tell.send(picked);
         }
         CHOOSING.set(None);
@@ -262,7 +274,7 @@ impl Choosing {
 }
 
 /// 开始取挑中的一个。
-fn begin(result: &AnyObject) -> Picked {
+fn begin(result: &AnyObject, shelf: &Path) -> Picked {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let id = COUNT.fetch_add(1, Ordering::Relaxed);
     let (tell, one) = oneshot::channel();
@@ -273,13 +285,14 @@ fn begin(result: &AnyObject) -> Picked {
     let name = name.unwrap_or_default();
     let movie = NSString::from_str("public.movie");
     let video = item.hasItemConformingToTypeIdentifier(&movie);
-    load(&item, id, name.clone(), video, tell);
+    let to = shelf.join(id.to_string());
+    load(&item, to, name.clone(), video, tell);
     Picked { id, name, video }
 }
 
 fn load(
     item: &NSItemProvider,
-    id: u32,
+    to: PathBuf,
     name: String,
     video: bool,
     tell: Sender<Result<Loaded, String>>,
@@ -296,7 +309,7 @@ fn load(
         let from = url.and_then(|url| url.path()).map(|path| path.to_string());
         // 这里一返回，系统就把它给的那一份删掉
         let loaded = match from {
-            Some(from) => take(Path::new(&from), id, &name, video),
+            Some(from) => take(Path::new(&from), &to, &name, video),
             None => Err(error.map_or_else(
                 || "没有取到".into(),
                 |error| error.localizedDescription().to_string(),
@@ -310,24 +323,24 @@ fn load(
     unsafe { item.loadFileRepresentationForTypeIdentifier_completionHandler(&kind, &got) };
 }
 
-/// 把系统给的一份留下：视频直接挪走，照片缩小、转成到处都打得开的格式。
-fn take(from: &Path, id: u32, name: &str, video: bool) -> Result<Loaded, String> {
+/// 把系统给的一份留在 `to`：视频直接挪走，照片缩小、转成到处都打得开的格式。
+fn take(from: &Path, to: &Path, name: &str, video: bool) -> Result<Loaded, String> {
     let extension = from.extension().and_then(|one| one.to_str());
     let extension = extension.unwrap_or(if video { "mov" } else { "jpg" });
     let stem = if name.is_empty() { "未命名" } else { name };
     let mut name = format!("{stem}.{}", extension.to_lowercase());
     let mut mime = file_mime_type(&name).to_owned();
-    let to = tray().join(id.to_string());
-    fs::create_dir_all(tray()).map_err(|error| error.to_string())?;
+    let shelf = to.parent().expect("a file in the tray");
+    fs::create_dir_all(shelf).map_err(|error| error.to_string())?;
     if video {
-        keep(from, &to)?;
+        keep(from, to)?;
     } else {
         let content = fs::read(from).map_err(|error| error.to_string())?;
         let mut wanted = PickRequest::default();
         wanted.max_dimension = Some(DevicePixels(PHOTO_EDGE));
         wanted.quality = Some(Percentage(PHOTO_QUALITY));
         let photo = prepare_image(content, &name, &wanted).ok_or("这张照片打不开")?;
-        fs::write(&to, &*photo.data).map_err(|error| error.to_string())?;
+        fs::write(to, &*photo.data).map_err(|error| error.to_string())?;
         name = photo.name;
         mime = photo.mime;
     }
@@ -339,7 +352,7 @@ fn take(from: &Path, id: u32, name: &str, video: bool) -> Result<Loaded, String>
 }
 
 /// 同一块盘上挪一下就行，不在就抄一份。
-fn keep(from: &Path, to: &PathBuf) -> Result<(), String> {
+fn keep(from: &Path, to: &Path) -> Result<(), String> {
     fs::rename(from, to)
         .or_else(|_| fs::copy(from, to).map(drop))
         .map_err(|error| error.to_string())

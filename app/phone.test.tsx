@@ -90,6 +90,65 @@ test('翻上去看时，来了几条写在按钮上，按一下回到最新', as
     expect(app.shows('label:/回到最新/')).toBe(false);
 });
 
+test('只差一点没到底时来了新的，也写在按钮上；跟着到底了的不写', async () => {
+    const lines = Array.from({ length: 60 }, (_, index) => ({ text: `第 ${index} 句` }));
+    const app = await opened(
+        stream(
+            [...lines, { text: '在呢' }],
+            [
+                { delay: 4_000, text: '跟着到底的一句' },
+                { delay: 4_000, text: '没跟上的一句' },
+            ],
+        ),
+        { clock: {} },
+    );
+    for (let spent = 0; spent < 5_500; spent += 100) {
+        await app.clock!.runFor(100);
+        expect(app.shows('label:/回到最新/')).toBe(false);
+    }
+    expect(app.shows('text:跟着到底的一句')).toBe(true);
+    await app.wheel('id:messages', { y: -200 });
+    await app.clock!.runFor(1_000);
+    expect(app.shows('label:/回到最新/')).toBe(false);
+    await app.clock!.runFor(4_000);
+    expect(app.shows('label:回到最新，1 条没看')).toBe(true);
+});
+
+test('更早的没读到，自己再读几次；都没有就在最上面说明，再试一次接着读', async () => {
+    let asked = 0;
+    const app = await opened(
+        {
+            [`GET ${API}/stream*`]: {
+                body: frame({
+                    ...FIRST,
+                    reset: { more: true },
+                    items: Array.from({ length: 30 }, (_, index) =>
+                        item(50 + index, { text: index === 29 ? '在呢' : `第 ${index} 句` }),
+                    ),
+                }),
+                open: true,
+            },
+            [`GET ${API}/items*`]: () => {
+                asked += 1;
+                if (asked <= 3) return { error: 'offline' };
+                return { body: { items: [item(9, { text: '很早的一句' })], more: false } };
+            },
+        },
+        { clock: {} },
+    );
+    await app.wheel('id:messages', { y: -20_000 });
+    await app.clock!.runFor(20_000);
+    expect(asked).toBe(3);
+    await app.wheel('id:messages', { y: -20_000 });
+    await app.clock!.runFor(500);
+    await app.press('text:再试一次');
+    await app.clock!.runFor(1_000);
+    expect(app.shows('text:再试一次')).toBe(false);
+    await app.wheel('id:messages', { y: -20_000 });
+    await app.clock!.runFor(500);
+    expect(app.shows('text:很早的一句')).toBe(true);
+});
+
 test('点开一个文件，下载好了交给系统看；等不及又点了一下就不打开', async () => {
     const seen: string[] = [];
     const film = { ...PLAN, id: 'p2', name: '录像.mov', url: '/api/app/v1/files/p2' };
@@ -180,6 +239,32 @@ test('她正在做什么随时交代给系统，离开 App 以后好接着说', 
         ['正在做「整理照片」', false],
         null,
     ]);
+});
+
+test('话到了、她还没开始回，也算还有事：这时离开，灵动岛上才有她', async () => {
+    const said: unknown[] = [];
+    const app = await opened(
+        {
+            [`POST ${API}/messages`]: (request) => {
+                const { id, text } = JSON.parse(request.body!) as { id: string; text: string };
+                return {
+                    status: 202,
+                    body: { item: item(3, { id, text, side: 'mine' }), busy: text !== '不用回' },
+                };
+            },
+        },
+        native({
+            'Away.doing': (doing: { line: string } | null) => void said.push(doing && doing.line),
+        }),
+    );
+    for (const words of ['不用回', '在吗']) {
+        await app.type('label:消息', words);
+        await app.press('label:发送');
+        await app.waitFor(`text:${words}`);
+        await app.waitUntil(() => !app.shows('label:/还没送到|正在送/'));
+        await app.wait(300);
+    }
+    expect(said).toEqual([null, '正在收你的话', null, '正在收你的话']);
 });
 
 test('点灵动岛回到对话，不当成要连接的地址', async () => {

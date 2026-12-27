@@ -47,9 +47,7 @@ export function TakeOut(props: { file: AppFile; tint?: string }) {
     const sharing = signal(false);
     const hand = async () => {
         sharing.set(true);
-        await share(connected(), props.file, anchor).catch((error) =>
-            console.warn(`没拿出去：${String(error)}`),
-        );
+        await attempt('没拿出去', () => share(connected(), props.file, anchor));
         sharing.set(false);
     };
     const busy = () => sharing() || step() === 'busy';
