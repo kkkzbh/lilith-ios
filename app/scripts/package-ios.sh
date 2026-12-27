@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 打出 iPhone 上用的安装包 app/.nsh/out/Lilith.ipa，由 SideStore 用使用者自己的账号签名安装。先跑过 `pnpm app:skin`
+# 打出 iPhone 上用的安装包 app/.nsh/out/Lilith.ipa，还没有签名，由使用者自己的账号签名安装。先跑过 `pnpm app:skin`
 # 才带着她。只打包已经提交的代码。
 #
 # 用法：app/scripts/package-ios.sh [--full] [--host ws://电脑的地址:8790/ws]
@@ -47,9 +47,19 @@ url=$(gh workflow run build.yml --repo "$repository" --ref main \
     -f what="$what" -f full="$full" -f version="$version" -f build="$(($(date +%s) / 60))")
 run=$(sed -n 's#.*/runs/\([0-9]*\).*#\1#p' <<<"$url")
 echo "在编译：https://github.com/$repository/actions/runs/$run"
-gh run watch "$run" --repo "$repository" --exit-status --interval 15 >/dev/null ||
+# 要等十几分钟，中间网络断一下是常事，问不到就过会儿再问
+outcome=
+until [[ $outcome == completed* ]]; do
+    sleep 15
+    outcome=$(gh run view "$run" --repo "$repository" --json status,conclusion --jq '.status + " " + .conclusion' || true)
+done
+[[ $outcome == "completed success" ]] ||
     { gh run view "$run" --repo "$repository" --log-failed | tail -60 >&2 && exit 1; }
-gh run download "$run" --repo "$repository" --name apps --dir "$out"
+for again in 1 2 3; do
+    gh run download "$run" --repo "$repository" --name apps --dir "$out" && break
+    ((again < 3)) || exit 1
+    sleep 10
+done
 
 name=Lilith
 [[ $what == app ]] || name=Host
@@ -60,10 +70,3 @@ rm -f "app/.nsh/out/$name.ipa"
 (cd "$out" && zip -qry "../$name.ipa" Payload)
 rm -rf "$out"
 echo "好了：app/.nsh/out/$name.ipa（$version）"
-if [[ $what == app ]]; then
-    # 本机的 Bot 从这里给手机更新，手机上的首页会说有新版本
-    packages=${BOT_CORE_DATA_DIR:-$HOME/.local/share/bot}/packages
-    mkdir -p "$packages"
-    find "$packages" -name 'Lilith-*.ipa' -delete
-    cp "app/.nsh/out/$name.ipa" "$packages/.new" && mv "$packages/.new" "$packages/Lilith-$version.ipa"
-fi

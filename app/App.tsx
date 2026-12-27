@@ -5,7 +5,6 @@ import { account, locked } from './src/bot/account';
 import { link, startChat } from './src/bot/chat';
 import { startNotices } from './src/bot/notices';
 import { followSkin } from './src/bot/skin';
-import { startUpdates } from './src/bot/update';
 import { startBeside } from './src/figure/beside';
 import { startFigure } from './src/figure/desktop';
 import { startHer } from './src/figure/her';
@@ -68,7 +67,6 @@ mount(() => {
     startPortrait();
     startHer();
     startNotices();
-    startUpdates();
     startInvitations(show);
     followZoom();
     Application.on('reopen', show);

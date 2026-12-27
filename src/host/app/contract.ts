@@ -49,8 +49,6 @@
  *   {@link AppPieces}。`GET /pieces/<编号>` 问收到哪里了。
  * - `GET /files/<id>`、`GET /files/<id>/preview`：原文件，和缩到适合手机看的图片；内容不会变。认得
  *   `Range`，一次要一段。
- * - `GET /update`：iPhone 上 App 最新的一版，返回 {@link AppRelease}。
- * - `GET /packages/<票>`：安装包，不用密钥。地址来自 {@link AppRelease.url}，过一会儿作废。
  * - `GET /groups/<群号>/avatar`：设置里列着的一个群的头像，由 Bot 向 QQ 要来转一手。
  *
  * 请求带 `Authorization: Bearer <密钥>`。地址都从服务的根开始写。出错时返回
@@ -101,13 +99,6 @@ export interface AppPage {
     readonly items: readonly AppItem[];
     /** 更早的还有没有。 */
     readonly more: boolean;
-}
-
-/** App 最新的一版；Bot 那里没有安装包时两样都为 null。 */
-export interface AppRelease {
-    /** 一段段数字，例如 `0.1.1290`。 */
-    readonly version: string | null;
-    readonly url: string | null;
 }
 
 /** 分几次传的一份到哪一步了：Bot 收到了多少字节，收齐了的是那个文件。 */

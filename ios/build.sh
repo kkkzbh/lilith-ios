@@ -24,7 +24,7 @@ nsh package App.tsx --target ios --app-version "$VERSION" --build "$BUILD" -o "$
 
 "$here/island/build.sh" "$out/Lilith.app"
 
-# 签一个没有身份的签名：SideStore 重签时照着它带上的权限来
+# 签一个没有身份的签名：重签时照着它带上的权限来
 finish() {
     codesign --force --deep --sign - "$out/$1.app"
     codesign --verify --deep --strict "$out/$1.app"

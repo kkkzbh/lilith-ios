@@ -83,7 +83,7 @@ export function opened(route: ScreenRoute): {
 
 /**
  * 一页的内容，拉到底接着读更早的。`top` 摆在内容上面，跟着一起滚，不满一屏时由它占满；`under` 是它的下边斜了多少，
- * 内容接着它；`note` 是夹在中间的一行。
+ * 内容接着它。
  */
 export function Reader(props: {
     page: Page;
@@ -91,7 +91,6 @@ export function Reader(props: {
     seen: () => boolean;
     top?: JSX.Element;
     under?: number;
-    note?: Note | null;
 }) {
     const { page, host, seen } = untracked(() => ({
         page: props.page,
@@ -105,12 +104,11 @@ export function Reader(props: {
             {props.top}
             {/* 读不到新的时，上次看到的还留着 */}
             <Missed problem={page.problem()} onRetry={() => page.retry()} />
-            <If when={props.note}>{(note) => <Noted {...note()} />}</If>
             <Seen.Provider value={seen}>
                 <Blocks
                     blocks={blocks}
                     host={host}
-                    under={page.problem() || props.note ? 0 : (props.under ?? 0)}
+                    under={page.problem() ? 0 : (props.under ?? 0)}
                 />
             </Seen.Provider>
             <Missed problem={page.stuck()} onRetry={() => page.extendAgain()} />
@@ -122,24 +120,15 @@ export function Reader(props: {
 function Missed(props: { problem: string | null; onRetry: () => void }) {
     return (
         <If when={props.problem}>
-            {(problem) => <Noted text={problem()} label="再试一次" onPress={props.onRetry} />}
+            {(problem) => (
+                <View class="flex-row items-center justify-between gap-3">
+                    <Text class="min-w-0 flex-1 text-[13px] text-muted-foreground">
+                        {problem()}
+                    </Text>
+                    <Button quiet label="再试一次" onPress={props.onRetry} />
+                </View>
+            )}
         </If>
-    );
-}
-
-interface Note {
-    readonly text: string;
-    /** 后面的按钮。 */
-    readonly label: string;
-    readonly onPress: () => void;
-}
-
-function Noted(props: Note) {
-    return (
-        <View class="flex-row items-center justify-between gap-3">
-            <Text class="min-w-0 flex-1 text-[13px] text-muted-foreground">{props.text}</Text>
-            <Button quiet label={props.label} onPress={props.onPress} />
-        </View>
     );
 }
 

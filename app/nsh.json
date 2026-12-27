@@ -23,7 +23,7 @@
     "capabilities": {
         "network": { "hosts": ["*"] },
         "webview": { "hosts": ["*"] },
-        "fs": { "read": ["/"] },
+        "fs": { "read": ["${cacheDir}", "${dataDir}"] },
         "statusBar": true,
         "clipboard": true,
         "picker": true,

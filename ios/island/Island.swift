@@ -18,16 +18,24 @@ struct Beside: Widget {
                 .widgetURL(chat)
         } dynamicIsland: { context in
             let (state, lost) = (context.state, context.isStale)
+            // 中间那一格会把两边的挤没，所以镜头两侧只放短的，她和那句话占下面一整行
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Her(pose: state.pose).frame(height: 62).padding(.leading, 4)
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    Line(name: context.attributes.name, state: state, lost: lost)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(context.attributes.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 8)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Passed(state: state, lost: lost).font(.callout).padding(.trailing, 4)
+                    Passed(state: state, lost: lost).font(.subheadline).padding(.trailing, 8)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    HStack(spacing: 12) {
+                        Her(pose: state.pose).frame(height: 62)
+                        Said(line: state.line, lost: lost)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.leading, 4)
                 }
             } compactLeading: {
                 Her(pose: state.pose).frame(height: 30)
@@ -68,12 +76,22 @@ private struct Line: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            Text(state.line)
-                .font(.subheadline)
-                .lineLimit(3)
-                .contentTransition(.opacity)
-                .opacity(lost ? 0.5 : 1)
+            Said(line: state.line, lost: lost)
         }
+    }
+}
+
+/// 她在做什么，或者说的话。
+private struct Said: View {
+    let line: String
+    let lost: Bool
+
+    var body: some View {
+        Text(line)
+            .font(.subheadline)
+            .lineLimit(3)
+            .contentTransition(.opacity)
+            .opacity(lost ? 0.5 : 1)
     }
 }
 

@@ -1,7 +1,6 @@
 /** 点头像看到的第一页：最上面是她，下面每种内容一格，由 Bot 给。 */
 import { platform, View } from 'nsh';
 import { agent } from '../bot/chat';
-import { newer, update } from '../bot/update';
 import { openFind } from '../chat/find';
 import { backToChat, type ScreenRoute, split } from '../routes';
 import { IconButton } from '../ui/button';
@@ -27,22 +26,7 @@ export function homeSheet(route: ScreenRoute): Sheet {
                     if (!split()) glance(x, y);
                 }}
             >
-                <Reader
-                    page={page}
-                    host={host}
-                    seen={seen}
-                    top={<Splash />}
-                    under={SLOPE}
-                    note={
-                        newer() === null
-                            ? null
-                            : {
-                                  text: `有新版本 ${newer()}`,
-                                  label: '更新',
-                                  onPress: () => void update(),
-                              }
-                    }
-                />
+                <Reader page={page} host={host} seen={seen} top={<Splash />} under={SLOPE} />
             </View>
         ),
     };
