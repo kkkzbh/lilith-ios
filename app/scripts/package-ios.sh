@@ -13,11 +13,11 @@ cd "$(dirname "$0")/../.."
 
 repository=${LILITH_IOS_REPOSITORY:-kkkzbh/lilith-ios}
 nsh=${NSH_SOURCE:?用 NSH_SOURCE 指明改过的 nsh 源码}
-full=false what=app server=
+full=false what=app server=()
 while (($#)); do
     case $1 in
         --full) full=true ;;
-        --host) what=host server=$2 && shift ;;
+        --host) what=host server=("$2") && shift ;;
         *) echo "不认得 $1" >&2 && exit 2 ;;
     esac
     shift
@@ -44,7 +44,7 @@ git -C "$clone" push --quiet origin HEAD:main
 out=app/.nsh/out/ios
 rm -rf "$out" && mkdir -p "$out"
 url=$(gh workflow run build.yml --repo "$repository" --ref main \
-    -f what="$what" -f full="$full" -f version="$version" -f build="$(date +%Y%m%d%H%M)")
+    -f what="$what" -f full="$full" -f version="$version" -f build="$(($(date +%s) / 60))")
 run=$(sed -n 's#.*/runs/\([0-9]*\).*#\1#p' <<<"$url")
 echo "在编译：https://github.com/$repository/actions/runs/$run"
 gh run watch "$run" --repo "$repository" --exit-status --interval 15 >/dev/null ||
@@ -54,7 +54,7 @@ gh run download "$run" --repo "$repository" --name apps --dir "$out"
 name=Lilith
 [[ $what == app ]] || name=Host
 tar -xzf "$out/$name.tar.gz" -C "$out"
-uv run --quiet --script app/ios/dress.py "$out/$name.app" $server
+uv run --quiet --script app/ios/dress.py "$out/$name.app" "${server[@]}"
 mkdir "$out/Payload" && mv "$out/$name.app" "$out/Payload/Lilith.app"
 rm -f "app/.nsh/out/$name.ipa"
 (cd "$out" && zip -qry "../$name.ipa" Payload)
