@@ -1,5 +1,5 @@
-/** 文件是哪种、多大，写法和网页一样，见 Bot 的 `FileAttachments.vue`。 */
-import type { InkIconName } from '../../../src/host/web/client/src/ink-icons';
+/** 文件是哪种、多大。 */
+import type { InkIconName } from '../ui/ink-icons';
 
 /** 按类型认，前面的先算。 */
 const KINDS: readonly { is: RegExp; icon: InkIconName; name?: string }[] = [

@@ -1,9 +1,9 @@
 /**
  * 首页最上面的一格：大的会动的她，背后是集中线，名字在右下角。够高时她在正中，说的话在头顶；不够高时她靠左，话在
- * 右边。点一下、来回摸都有回应。样子照网页的 `OverviewPage.vue`。
+ * 右边。点一下、来回摸都有回应。
  */
 import { cleanup, signal, Text, untracked, View, type ViewRef } from 'nsh';
-import { RubGesture } from '../../../src/host/web/client/src/portrait/behavior';
+import { RubGesture } from '../portrait/behavior';
 import { agent, link, now } from '../bot/chat';
 import { canStepOut, out, stepIn, stepOut } from '../figure/desktop';
 import {

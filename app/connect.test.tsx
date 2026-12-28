@@ -521,14 +521,10 @@ test('原来的地址不通时换到局域网的，密钥不在没有加密的�
     expect(resumed!.url).toContain('cursor=e.1');
 });
 
-test('几个地址都通时走 Tailscale，换过去不断开重连；别的也通就不去打扰', async () => {
+test('填域名连上以后，Tailscale 通就马上换过去，不算断开', async () => {
     const app = await paired(
         {
-            ...vouching(API, 'k-1'),
-            [`GET ${API}/stream*`]: {
-                body: frame(known(EVERY)),
-                parts: [{ delay: 500, body: '' }],
-            },
+            [`GET ${API}/stream*`]: { body: frame(known(EVERY)), open: true },
             ...there(`${LAN}/api/app/v1`, EVERY),
             ...there(`${TAILNET}/api/app/v1`, EVERY),
         },
@@ -538,6 +534,24 @@ test('几个地址都通时走 Tailscale，换过去不断开重连；别的也�
     await app.wait(1_000);
     expect(streams(app)).toEqual([BASE, TAILNET]);
     expect(await kept(app)).toEqual({ base: TAILNET, key: 'k-1' });
+    expect(app.shows('text:在呢')).toBe(true);
+});
+
+test('更好的路看着通、却换不过去时，接着用原来的，不来回重连', async () => {
+    const api = `${TAILNET}/api/app/v1`;
+    const app = await paired(
+        {
+            [`GET ${API}/stream*`]: { body: frame(known([BASE, TAILNET])), open: true },
+            ...vouching(API, 'k-1'),
+            ...vouching(api, 'k-1'),
+            [`GET ${api}/stream*`]: { error: 'refused' },
+        },
+        DESKTOP,
+    );
+    await app.waitUntil(() => streams(app).filter((one) => one === BASE).length === 2);
+    await app.wait(1_500);
+    expect(streams(app)).toEqual([BASE, TAILNET, BASE]);
+    expect(await kept(app)).toEqual({ base: BASE, key: 'k-1' });
     expect(app.shows('text:在呢')).toBe(true);
 });
 

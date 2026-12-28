@@ -1,4 +1,4 @@
-/** 漫画的集中线，只衬在一页的主角后面，铺满它所在的那一格。形状和网页的 `assets/focus-lines.svg` 是同一份。 */
+/** 漫画的集中线，只衬在一页的主角后面，铺满它所在的那一格。 */
 import { Canvas, Path2D, token, untracked } from 'nsh';
 
 /**

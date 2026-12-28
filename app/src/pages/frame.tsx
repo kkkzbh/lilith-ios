@@ -177,7 +177,8 @@ function Steps(props: { steps: readonly AppButton[]; host: BlockHost }) {
     );
 }
 
-function Step(props: { step: AppButton; host: BlockHost }) {
+/** 标题旁边能做的一件事，没做成时说原因。 */
+export function Step(props: { step: AppButton; host: BlockHost }) {
     const busy = signal(false);
     const press = async () => {
         const { step, host } = props;

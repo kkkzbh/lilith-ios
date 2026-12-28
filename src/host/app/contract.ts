@@ -1,21 +1,27 @@
 /**
- * App 和 Bot 之间的接口约定，地址都在 `/api/app/v1` 下。App 的源码直接引用。
+ * App 和 Bot 之间的接口约定，地址都在 `/api/app/v1` 下。App 的源码直接引用；网页是同一份 App 编成的，用的也是它。
  *
- * 网页随 Bot 一起更新，读的是内部的记录；App 装在手机上，常常比 Bot 旧，所以单独约定一套，不受内部
- * 结构变化影响。同一个版本里只许增加：新的字段、新的 {@link AppItem.kind}。App 忽略不认识的字段，
+ * 装在手机和电脑上的 App 常常比 Bot 旧，所以单独约定一套，不受内部结构变化影响。同一个版本里只许增加：新的字段、新的 {@link AppItem.kind}。App 忽略不认识的字段，
  * 不认识的种类按 `text` 显示成普通气泡，有 `card` 的照卡片显示。要改掉已有的含义时另开一个版本。
  *
  * 对话以外的页面和要对方操作的卡片，App 都不认识具体是什么：Bot 把内容和能做的事写成一串 {@link AppBlock}，
  * App 只有一套画法。以后加功能、加设置只改 Bot，手机上的 App 不用更新就有。
  *
- * 不用密钥就能调的：
+ * 不用密钥就能调的。给浏览器的密钥放进脚本读不到的 Cookie，不写在回答里：前两条总是这样，别的写上 `browser: true` 时这样。
  *
  * - `GET /about`：那里是哪个服务端，返回 {@link AppAbout}。App 在 Tailscale 里挨个问，找出哪台电脑上开着。
- * - `POST /pair` `{ code, name }`：拿二维码里的码换这台设备的密钥，返回 {@link AppPaired}。
- * - `POST /apply` `{ name }`：申请连接，返回 {@link AppApplied}。配对码显示给对方看，由他在已经连着的设备上批准；太多
+ * - `GET /entry`：还没连上的浏览器能怎么进来，返回 {@link AppEntry}。
+ * - `POST /claim` `{ name, password, code? }`：还没有人设置过时定下登录密码，把这个浏览器登记成第一台，返回
+ *   {@link AppPaired}。`code` 是设置链接里的，什么时候不用见 `devices/claimant.ts`；不该让对方设置时返回 `setup_link`
+ *   （403），已经有人设置过返回 `claimed`（409），密码太短返回 `password`（400）。
+ * - `POST /login` `{ name, password }`：用密码登记这个浏览器，返回 {@link AppPaired}；密码不对返回 `wrong_password`
+ *   （403），错得太多返回 `too_many`（429）。
+ * - `POST /pair` `{ code, name, browser? }`：拿二维码里的码换这台设备的密钥，返回 {@link AppPaired}；码不能用返回
+ *   `invalid_code`（403）。
+ * - `POST /apply` `{ name }`：申请连接，返回 {@link AppApplied}。配对码显示给对方看，由对方在已经连着的设备上批准；太多
  *   设备在等时返回 `busy`（429），服务端还没有人设置过、没人能批准时返回 `unclaimed`（409）。
- * - `POST /apply/wait` `{ ticket }`：问批准了没有。批准了返回 201 {@link AppPaired}，只给这一次；十几秒还没有人决定返回
- *   202，再问；拒绝了是 `refused`、过期了是 `expired`（403）。
+ * - `POST /apply/wait` `{ ticket, browser? }`：问批准了没有。批准了返回 201 {@link AppPaired}，只给这一次；十几秒还没有人
+ *   决定返回 202，再问；拒绝了是 `refused`、过期了是 `expired`（403）。
  * - `POST /apply/cancel` `{ ticket }`：不等了。
  * - `POST /hello` `{ nonce, proof }`：把密钥发给一个新地址之前，先确认那里是配对过的服务端，见 {@link AppVouched}；不
  *   认得这台设备时返回 `unpaired`（401），带着 `server`，是那个服务端的编号，见 {@link AppServer.id}。
@@ -64,6 +70,10 @@
  *   {@link AppPieces}。`GET /pieces/<编号>` 问收到哪里了。
  * - `GET /files/<id>`、`GET /files/<id>/preview`：原文件，和缩到适合手机看的图片；内容不会变。认得
  *   `Range`，一次要一段。
+ * - `GET /takeover/pages`、`GET /takeover/stream?page=`、`POST /takeover/input` `{ page, inputs }`：接管 Bot 的浏览器，见
+ *   `takeover-routes.ts`；画面和输入的写法见 `view/takeover.ts`。
+ * - `GET /avatar`：{@link AppAgent.avatar} 是自己放的图片时在这里。
+ * - `GET /portrait/<版本>/<文件>`：皮肤里的素材，地址由 {@link AppAgent} 给；换了皮肤版本就变，内容不会变。
  * - `GET /groups/<群号>/avatar`：设置里列着的一个群的头像，由 Bot 向 QQ 要来转一手。
  *
  * 请求带 `Authorization: Bearer <密钥>`。没有加密的 `http` 地址上不带密钥，带通行证 `pass.<毫秒>.<签名>`：算法和
@@ -73,17 +83,19 @@
  * `unsupported_version`（404）带着 `supported`，是服务认得的版本。
  */
 
-/**
- * App 打开的网页用 `window.nsh.postMessage` 说的话：`close` 是回到 App；`open <网址>` 是用系统的浏览器打开这个网页，只能是
- * http 和 https 的，而且只有带着 `outside` 的那几页说了才算。
- */
-export type AppPageMessage = 'close' | `open ${string}`;
-
-/** 扫码连上的结果。 */
+/** 连上的结果。 */
 export interface AppPaired {
     readonly device: { readonly id: string; readonly name: string };
-    /** 这台设备的密钥，只给这一次。 */
-    readonly key: string;
+    /** 这台设备的密钥，只给这一次；给浏览器的在 Cookie 里。 */
+    readonly key?: string;
+}
+
+/** 还没连上的浏览器能怎么进来。 */
+export interface AppEntry {
+    /** 还没有人设置过：`open` 是谁打开都行的这一次，`link` 是要用设置链接；设置过了为 null。 */
+    readonly setup: 'open' | 'link' | null;
+    /** 能用密码登录。 */
+    readonly password: boolean;
 }
 
 /** 申请连接以后等着。 */
@@ -527,7 +539,7 @@ export interface AppCard {
     /** 对方回应了什么，或者过期了；还没有结果时省略。 */
     readonly result?: string;
     /**
-     * 网页卡片的内容，一份 HTML 源码的地址，直接显示在对话里。它是模型写的，App 要放在单独的网页视图里、不让它
+     * 网页卡片的内容，一份 HTML 源码的地址，直接显示在对话里，点了放大看。它是模型写的，App 要放在单独的网页视图里、不让它
      * 联网，见 Bot 的 `html-card.ts`。
      */
     readonly html?: string;
@@ -543,6 +555,8 @@ export interface AppScreen {
     readonly more?: string;
     /** 只在 {@link AppActed.next} 里有：它自己的地址，App 照这个地址打开，内容跟着变，没有这一页了就自己收起。 */
     readonly page?: string;
+    /** 只在 {@link AppActed.next} 里有：打开这一页时，用系统的浏览器打开的网页。 */
+    readonly outside?: string;
 }
 
 /** 做完一件事之后。 */
@@ -591,7 +605,7 @@ export interface AppStamp {
  * - `files`：文件和图片；
  * - `picture`：一张画好的图，例如二维码，`url` 可以是 `data:`；
  * - `link`：用浏览器打开的网页；
- * - `web`：只能在 Bot 的网页里做的事，App 里打开它。
+ * - `takeover`：打开接管窗口，看 Bot 浏览器的画面、替它操作，见 `takeover-routes.ts`；`act` 是操作完了。
  *
  * `text`、`say`、`code` 的 `fold`：超过五行先只露开头，点了再展开。
  */
@@ -655,13 +669,7 @@ export type AppBlock =
           readonly height: number;
       }
     | { readonly kind: 'link'; readonly label: string; readonly url: string }
-    | {
-          readonly kind: 'web';
-          readonly label: string;
-          readonly path: string;
-          /** 这一页能让 App 用系统的浏览器打开外面的网页。页里嵌着别人写的内容时不能有。 */
-          readonly outside?: true;
-      }
+    | { readonly kind: 'takeover'; readonly label: string; readonly act: string }
     | AppStep;
 
 /** 首页和设置里并排的一格。 */
@@ -669,7 +677,7 @@ export interface AppTile {
     readonly title: string;
     /** 点了去哪一页；为空字符串时点不开。 */
     readonly page: string;
-    /** 衬在角上的图标，名字见网页的 `ink-icons.ts`；不认识的不画。 */
+    /** 衬在角上的图标，名字见 App 的 `ui/ink-icons.ts`；不认识的不画。 */
     readonly icon: string;
     /** 最要紧的一句，用大字。 */
     readonly big?: string;
@@ -743,8 +751,13 @@ export interface AppButton {
     readonly label: string;
     readonly act?: string;
     readonly open?: readonly AppBlock[];
-    /** `main` 是这里最要紧的；`danger` 是做了就回不来的；`quiet` 是不想做时退出去的，只写字。 */
-    readonly tone?: 'main' | 'danger' | 'quiet';
+    /**
+     * `main` 是这里最要紧的；`danger` 是做了就回不来的；`quiet` 是不想做时退出去的，只写字；`brand` 照品牌规定的样子画，
+     * 浅色界面黑底，深色界面白底。
+     */
+    readonly tone?: 'main' | 'danger' | 'quiet' | 'brand';
+    /** 画在字的前面，只用在 `brand` 上。 */
+    readonly mark?: AppMark;
     /** 点了会怎样，鼠标停着时才看得到。 */
     readonly note?: string;
     /** 先问一句再做，例如 `删除「早报」？`。 */

@@ -305,8 +305,11 @@ impl Clock {
 }
 
 fn open(src: &str) -> Result<(Figure, data::Picture), String> {
-    let path = src.strip_prefix("file://").unwrap_or(src);
-    let content = std::fs::read(path).map_err(|error| error.to_string())?;
+    #[cfg(target_arch = "wasm32")]
+    let content = crate::files::content(src).ok_or("还没下载好")?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let content = std::fs::read(src.strip_prefix("file://").unwrap_or(src))
+        .map_err(|error| error.to_string())?;
     let figure = Figure::read(&content)?;
     let picture = figure.picture()?;
     Ok((figure, picture))
@@ -323,8 +326,7 @@ fn blank(frame: &mut GpuFrame<'_>) {
 }
 
 fn seed() -> u64 {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    since.map_or(1, |since| since.as_nanos() as u64)
+    nsh_core::time::unix_ms() as u64
 }
 
 fn read<T: for<'a> Deserialize<'a>>(value: Option<&JsonValue>) -> Option<T> {

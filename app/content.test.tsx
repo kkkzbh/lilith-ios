@@ -294,7 +294,7 @@ test('添加设备的那一页，新设备连上后自己收起', async () => {
 });
 
 test('鼠标移到她身上就先叫醒耳机，静音时不叫', async () => {
-    const skin = '/api/agent/v1/portrait/p9/';
+    const skin = '/api/app/v1/portrait/p9/';
     const portrait = {
         figure: `${skin}figure.bin`,
         desktop: null,
@@ -320,7 +320,7 @@ test('鼠标移到她身上就先叫醒耳机，静音时不叫', async () => {
 });
 
 test('轮到她出声了就叫醒耳机；Bot 答得慢时不干等，照常说', async () => {
-    const skin = '/api/agent/v1/portrait/p8/';
+    const skin = '/api/app/v1/portrait/p8/';
     const line = { text: '时间到啦', voice: 'voice/due.m4a', face: 'smile' };
     const portrait = {
         figure: `${skin}figure.bin`,

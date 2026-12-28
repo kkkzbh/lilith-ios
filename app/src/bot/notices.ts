@@ -76,7 +76,9 @@ function fromHere(): void {
         if (lastSent() !== null) apart.saidHere();
     });
     Notifications.on('press', seeLatest);
-    ask();
+    // 浏览器只在对方刚做过什么时才肯问
+    if (platform.os === 'web') askOnceSaid();
+    else ask();
 }
 
 function fromSystem(): void {
@@ -130,7 +132,11 @@ function fromSystem(): void {
             if (pressed() > 0) untracked(seeLatest);
         }),
     );
-    // 第一次说话以后再问：这时才有话要等
+    askOnceSaid();
+}
+
+/** 第一次说话以后再问：这时才有话要等。 */
+function askOnceSaid(): void {
     effect(() => {
         if (lastSent() !== null) ask();
     });

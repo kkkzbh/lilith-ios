@@ -1,10 +1,6 @@
-/** 自己画的小图标，和框是同样的线、同样的影子。图形和网页用同一份，画法见 Bot 的 `InkIcon.vue`。 */
+/** 自己画的小图标，和框是同样的线、同样的影子。图形见 `ink-icons.ts`。 */
 import { Image, token } from 'nsh';
-import {
-    INK_DRAWINGS,
-    type InkDrawing,
-    type InkIconName,
-} from '../../../src/host/web/client/src/ink-icons';
+import { INK_DRAWINGS, type InkDrawing, type InkIconName } from './ink-icons';
 
 /** 线粗和影子的宽度，不管图标多大都一样。 */
 const [LINE, CAST] = [1.5, 2.5];

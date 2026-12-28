@@ -8,6 +8,7 @@ import { FILLING, FRAME } from '../ui/bubble';
 import { IconButton } from '../ui/button';
 import { InkIcon } from '../ui/ink-icon';
 import { Press } from '../ui/press';
+import { browse } from '../ui/browse';
 import { receiving, useSaving } from '../ui/take-out';
 import { FileActions } from './file-actions';
 import { iconOf, kindOf, sizeLabel } from './files';
@@ -119,7 +120,11 @@ function Document(props: { file: AppFile }) {
     const { got: viewed, open } = useViewing(() => props.file);
     const got = () => viewed() ?? (step() === 'busy' ? saving.got() : 0);
     const press = () => {
-        if (platform.os === 'ios') void open(row);
+        // 浏览器自己会看文件，另开一页
+        if (platform.os === 'web') {
+            if (isHere(props.file)) save();
+            else browse(connected().url(props.file.url));
+        } else if (platform.os === 'ios') void open(row);
         else if (!platform.desktop || VIEWABLE.test(props.file.mime)) openFile(props.file);
         else save();
     };

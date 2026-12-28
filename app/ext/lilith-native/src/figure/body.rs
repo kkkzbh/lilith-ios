@@ -227,7 +227,7 @@ impl Body {
             posture.to_owned(),
             posture == self.name,
         );
-        std::thread::spawn(move || {
+        let work = move || {
             let read = || {
                 let (clip, carried) = rest(&figure, &name)?;
                 let posture = if same {
@@ -242,7 +242,12 @@ impl Body {
                 })
             };
             let _ = send.send(read());
-        });
+        };
+        // 网页上没有别的线程，当场解开
+        #[cfg(target_arch = "wasm32")]
+        work();
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::spawn(work);
         self.loading = Some(Loading { next, start });
     }
 

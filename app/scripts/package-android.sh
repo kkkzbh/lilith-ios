@@ -38,4 +38,4 @@ JAVA_HOME=$(first_with bin/javac "${JAVA_HOME:-}" /usr/lib/jvm/*21* /usr/lib/jvm
     { echo '没找到 JDK，用 JAVA_HOME 指明' >&2; exit 1; }
 export ANDROID_HOME ANDROID_NDK_HOME JAVA_HOME
 
-nsh package App.tsx --target android --abi arm64-v8a "$@"
+scripts/nsh.sh package App.tsx --target android --abi arm64-v8a "$@"

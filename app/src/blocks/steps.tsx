@@ -9,10 +9,10 @@ import { BotError } from '../bot/client';
 import { type Attachment, drop, upload } from '../bot/outbox';
 import { actOf, carryOver, finish, leave, leftIn } from '../bot/unfinished';
 import { type Coming, pick, SOURCES, whyNot } from '../chat/attach';
-import { openPage, openScanner } from '../routes';
+import { openScanner, openTakeover } from '../routes';
 import { sure } from '../ui/ask';
 import { browse } from '../ui/browse';
-import { Option, OptionFace, QuietOption } from '../ui/option';
+import { BrandOption, Option, OptionFace, QuietOption } from '../ui/option';
 import { MenuButton, Press } from '../ui/press';
 import { roomy } from '../ui/roomy';
 import { slot } from './desk';
@@ -32,34 +32,55 @@ export function Buttons(props: PartProps<'buttons'>) {
     return (
         <View class="flex-row flex-wrap items-center gap-2">
             <Each of={props.block().buttons} key={({ label }) => label}>
-                {(button) => (
-                    <If
-                        when={button().tone === 'quiet'}
-                        else={
-                            <Option
+                {(button) => {
+                    const states = () => ({
+                        working: shining(at, button().label),
+                        dim: faded(at, button().label),
+                        disabled: at.desk.busy(),
+                    });
+                    return (
+                        <If
+                            when={button().tone === 'quiet'}
+                            else={
+                                <If
+                                    when={button().tone === 'brand'}
+                                    else={
+                                        <Option
+                                            label={button().label}
+                                            note={button().note}
+                                            role={button().on === undefined ? 'button' : 'switch'}
+                                            tone={toneOf(button())}
+                                            box={button().on !== undefined}
+                                            on={button().on}
+                                            after={button().open ? 'chevron' : undefined}
+                                            working={states().working}
+                                            dim={states().dim}
+                                            disabled={states().disabled}
+                                            onPress={() => void press(button())}
+                                        />
+                                    }
+                                >
+                                    <BrandOption
+                                        label={button().label}
+                                        mark={button().mark}
+                                        working={states().working}
+                                        dim={states().dim}
+                                        disabled={states().disabled}
+                                        onPress={() => void press(button())}
+                                    />
+                                </If>
+                            }
+                        >
+                            <QuietOption
                                 label={button().label}
-                                note={button().note}
-                                role={button().on === undefined ? 'button' : 'switch'}
-                                tone={toneOf(button())}
-                                box={button().on !== undefined}
-                                on={button().on}
-                                after={button().open ? 'chevron' : undefined}
-                                working={shining(at, button().label)}
-                                dim={faded(at, button().label)}
-                                disabled={at.desk.busy()}
+                                working={states().working}
+                                dim={states().dim}
+                                disabled={states().disabled}
                                 onPress={() => void press(button())}
                             />
-                        }
-                    >
-                        <QuietOption
-                            label={button().label}
-                            working={shining(at, button().label)}
-                            dim={faded(at, button().label)}
-                            disabled={at.desk.busy()}
-                            onPress={() => void press(button())}
-                        />
-                    </If>
-                )}
+                        </If>
+                    );
+                }}
             </Each>
         </View>
     );
@@ -415,15 +436,15 @@ export function Outward(props: PartProps<'link'>) {
     );
 }
 
-/** 只能在 Bot 的网页里做的事。提问里它就是要对方做的那件，所以是最要紧的按钮。 */
-export function Inward(props: PartProps<'web'>) {
+/** 打开接管窗口。 */
+export function Takeover(props: PartProps<'takeover'>) {
     return (
         <View class="flex-row">
             <Option
                 label={props.block().label}
-                tone={props.at.where === 'ask' ? 'primary' : 'plain'}
+                tone="primary"
                 after="chevron"
-                onPress={() => openPage(props.block().path, props.block().outside)}
+                onPress={() => openTakeover(props.block().act, props.at.desk.host)}
             />
         </View>
     );

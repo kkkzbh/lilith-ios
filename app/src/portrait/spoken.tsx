@@ -1,4 +1,4 @@
-/** 她随口说出声的一句，画成漫画里的对白框，一条尾巴指着她；样子照网页的 `SpokenBubble.vue`。 */
+/** 她随口说出声的一句，画成漫画里的对白框，一条尾巴指着她。 */
 import { createMotion, Image, type ImageAsset, Text, View, type ViewStyle } from 'nsh';
 import { Bubble, LINE } from '../ui/bubble';
 import { hint } from '../ui/hint';

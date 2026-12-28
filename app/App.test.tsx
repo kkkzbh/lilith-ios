@@ -20,7 +20,7 @@ import {
 test('粘贴地址连上，接着就是对话', async () => {
     const app = await paired({});
     const [pair, stream] = app.requests();
-    expect(JSON.parse(pair!.body!)).toEqual({ code: CODE, name: 'iPhone' });
+    expect(JSON.parse(pair!.body!)).toEqual({ code: CODE, name: 'iPhone', browser: false });
     expect(new Headers(stream!.headers).get('authorization')).toBe('Bearer k-1');
     expect(await app.fake('vault', 'read', ['account'])).toBe(
         JSON.stringify({ base: BASE, key: 'k-1' }),
@@ -156,7 +156,7 @@ for (const { wait, aloud, name } of [
     { wait: 3_000, aloud: false, name: '别处的她正在说话时，只写出来不出声' },
 ])
     test(name, async () => {
-        const skin = '/api/agent/v1/portrait/p1/app/';
+        const skin = '/api/app/v1/portrait/p1/app/';
         const line = { text: '时间到啦', voice: 'voice/due.mp3', face: 'smile' };
         const app = await paired({
             [`GET ${API}/stream*`]: {
@@ -194,7 +194,7 @@ for (const { wait, aloud, name } of [
     });
 
 test('放着语音时她只写出来不出声；她正说着时放语音，马上停下让它', async () => {
-    const skin = '/api/agent/v1/portrait/p1/app/';
+    const skin = '/api/app/v1/portrait/p1/app/';
     const lines = { due: [{ text: '时间到啦', voice: 'voice/due.mp3' }] };
     const voice = item(3, {
         kind: 'voice',

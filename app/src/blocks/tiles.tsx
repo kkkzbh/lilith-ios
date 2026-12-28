@@ -3,7 +3,7 @@ import { fontScale, Image, type JSX, Text, View } from 'nsh';
 import type { AppBlock, AppTile, AppTileItem } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
 import { picture } from '../bot/downloads';
-import { INK_DRAWINGS, type InkIconName } from '../../../src/host/web/client/src/ink-icons';
+import { INK_DRAWINGS, type InkIconName } from '../ui/ink-icons';
 import { Cap } from '../ui/cap';
 import { InkIcon } from '../ui/ink-icon';
 import { Press } from '../ui/press';

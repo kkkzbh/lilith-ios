@@ -3,9 +3,10 @@
 #[cfg(target_os = "ios")]
 mod ios;
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
 use std::{
     collections::HashMap,
-    path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
@@ -91,6 +92,7 @@ fn coming() -> MutexGuard<'static, Option<HashMap<u32, Coming>>> {
 
 /// 取好的放在哪里。
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn tray() -> PathBuf {
     crate::files::folder().join("picked")
 }

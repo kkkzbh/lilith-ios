@@ -1,5 +1,5 @@
 /** 能点的回答和小按钮：一个小气泡，或者列表里的一行。选中的就是对方的回答，换成对方气泡的颜色。 */
-import { createMotion, Text, untracked, View } from 'nsh';
+import { colorScheme, createMotion, Text, untracked, View } from 'nsh';
 import type { AppMark } from '../../../src/host/app/contract';
 import { Brand } from './brand';
 import { Bubble, type Tone } from './bubble';
@@ -139,6 +139,39 @@ export function QuietOption(
                     <Working class="tint-muted-foreground" />
                 </View>
             </If>
+        </Press>
+    );
+}
+
+/** 样子由品牌规定的按钮：浅色界面黑底白字，深色界面白底黑字，两头是圆的。 */
+export function BrandOption(
+    props: Pick<Face, 'label' | 'working' | 'disabled'> & {
+        mark?: AppMark;
+        dim?: boolean;
+        onPress: () => void;
+    },
+) {
+    return (
+        <Press
+            accessibilityState={{ busy: props.working ?? false }}
+            disabled={props.disabled}
+            onPress={props.onPress}
+            class={`min-h-10 flex-row items-center justify-center gap-[10px] rounded-full bg-black px-[18px] active:opacity-84 dark:bg-white ${
+                props.disabled ? '' : 'hover:opacity-84'
+            } ${props.dim || props.working ? 'opacity-38' : ''}`}
+        >
+            <If when={props.mark}>
+                {(mark) => (
+                    <Brand
+                        mark={mark()}
+                        size={18}
+                        ink={colorScheme() === 'dark' ? '#000' : '#fff'}
+                    />
+                )}
+            </If>
+            <Text class="text-[14px] leading-[21px] font-medium text-white dark:text-black">
+                {props.label}
+            </Text>
         </Press>
     );
 }

@@ -31,6 +31,7 @@
         "audio": true,
         "notifications": true,
         "openUrl": {},
+        "host": ["file.*", "page.*"],
         "application": true,
         "windows": { "overlay": true }
     },
@@ -43,6 +44,7 @@
         },
         "linux": { "categories": ["Network", "InstantMessaging"] }
     },
+    "web": { "host": "./web-host.js" },
     "linux": {
         "assets": ["senses"],
         "desktopEntry": {

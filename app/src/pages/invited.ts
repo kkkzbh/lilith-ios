@@ -7,7 +7,7 @@
  *
  * 链接谁都能写，所以配对只认能连的地址，已经连着一个 Bot 时先问；批准的那一页上写着是哪台设备，要对方自己点允许。
  */
-import { UrlScheme } from 'nsh';
+import { platform, UrlScheme } from 'nsh';
 import { account, locked, readAgain, setAside, settled } from '../bot/account';
 import { act } from '../bot/chat';
 import { type Address, hostOf, readAddress, reasonOf } from '../bot/client';
@@ -19,6 +19,8 @@ import { latestOnly } from './latest';
 
 /** 从打开 App 起听着；`show` 把窗口提到前面。在界面的入口里叫一次。 */
 export function startInvitations(show: () => void): void {
+    // 网页上打开的是它自己的页面，见 `where.ts`
+    if (platform.os === 'web') return;
     // 正问着对方时又点开一个，答完接着问新的
     const come = latestOnly(follow);
     UrlScheme.on('open', ({ url }) => {
@@ -49,7 +51,7 @@ async function follow(link: string): Promise<void> {
 }
 
 /** 打开那台设备的批准页；码不对、过期了时说一声。 */
-async function approve(code: string): Promise<void> {
+export async function approve(code: string): Promise<void> {
     if (!account()) return explain({ text: '这台设备未连接 Lilith' });
     try {
         const { next } = await act('settings/applicant', [code]);

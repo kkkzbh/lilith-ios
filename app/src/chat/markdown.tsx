@@ -10,7 +10,6 @@ import {
 } from 'nsh/base';
 import type { AppItem } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
-import { openPage } from '../routes';
 import { browse } from '../ui/browse';
 import { HOVER } from '../ui/hover';
 import { Press } from '../ui/press';
@@ -30,9 +29,7 @@ const OUTWARD = /^(?:https?|mailto|tel):/i;
 
 function follow(url: string): void {
     const { base } = connected().account;
-    // Bot 自己的网页在 App 里打开，别的交给浏览器
-    if (url.startsWith('/agent/')) openPage(url);
-    else if (url.startsWith(`${base}/agent/`)) openPage(url.slice(base.length));
+    if (url.startsWith('/agent/')) browse(base + url);
     else if (OUTWARD.test(url)) browse(url);
 }
 
@@ -144,7 +141,7 @@ function marked({ code }: TextViewCodeBlock, { matches, current }: Marks): TextV
     ];
 }
 
-/** 代码块：上面一条写着是什么语言，能整段复制；代码长了横着滚。和网页的 `.code-block` 一样。 */
+/** 代码块：上面一条写着是什么语言，能整段复制；代码长了横着滚。 */
 function Code(props: { code: TextViewCodeBlock; marks: Marks | null }) {
     const copied = signal(false);
     const copy = () => {

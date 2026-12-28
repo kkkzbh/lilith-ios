@@ -4,7 +4,7 @@
  */
 import { computed, type JSX, Text, untracked, View } from 'nsh';
 import type { AppBlock } from '../../../src/host/app/contract';
-import { INK_DRAWINGS, type InkIconName } from '../../../src/host/web/client/src/ink-icons';
+import { INK_DRAWINGS, type InkIconName } from '../ui/ink-icons';
 import { Brand } from '../ui/brand';
 import { Cap } from '../ui/cap';
 import { FocusLines } from '../ui/focus-lines';
@@ -16,7 +16,7 @@ import { Failure } from './failure';
 import { isWhole, longLists, Pick } from './pick';
 import { type PartProps, type Place, roundedIn } from './place';
 import { Rows } from './rows';
-import { Buttons, Form, Inward, Outward } from './steps';
+import { Buttons, Form, Outward, Takeover } from './steps';
 import { Code, Drawing, Files, Head, Prose, Said, Stamp, Words } from './things';
 import { Tiles } from './tiles';
 
@@ -44,7 +44,7 @@ const PARTS: {
     files: Files,
     picture: Drawing,
     link: Outward,
-    web: Inward,
+    takeover: Takeover,
     buttons: Buttons,
     pick: Pick,
     form: Form,

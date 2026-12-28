@@ -14,6 +14,7 @@ import {
     type ScreenRoute,
     topPage,
 } from '../routes';
+import { browse } from '../ui/browse';
 import { attempt } from '../ui/take-out';
 
 /** 打开这一页时叫一次。`route` 是内容所在的那一页，关掉以后正在做的事照样做完。 */
@@ -40,6 +41,7 @@ export function hostOf(route: ScreenRoute | InlineRoute): BlockHost {
                 if (next.page === undefined) return openInline(next, from);
                 pageAt(next.page).replace(next);
                 openScreen(next.page);
+                if (next.outside) browse(next.outside);
             });
             return true;
         },

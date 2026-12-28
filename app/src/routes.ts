@@ -4,6 +4,7 @@
  */
 import { batch, computed, signal } from 'nsh';
 import type { AppFile, AppScreen } from '../../src/host/app/contract';
+import type { BlockHost } from './blocks/desk';
 
 /** Bot 给的一页：首页、任务、定时、活动、记忆、设置。 */
 export interface ScreenRoute {
@@ -30,14 +31,12 @@ export interface AddressRoute {
 /** 宽窗口里排在右边一栏的。 */
 export type SideRoute = ScreenRoute | InlineRoute | AddressRoute;
 
-/** Bot 的网页。 */
-export interface WebRoute {
-    readonly page: 'web';
-    readonly path: string;
-    /** 打开的是一个文件；它自己没有标题和返回按钮，由 App 给。 */
-    readonly file: AppFile | null;
-    /** 它能让 App 用系统的浏览器打开外面的网页，由 Bot 说了算。 */
-    readonly outside: boolean;
+/** 接管 Bot 的浏览器。 */
+export interface TakeoverRoute {
+    readonly page: 'takeover';
+    /** 操作完了要做的事，交给谁做。 */
+    readonly done: string;
+    readonly host: BlockHost;
 }
 
 /** 手机上扫一张二维码，扫到的字交给 `found`。 */
@@ -48,7 +47,11 @@ export interface ScanRoute {
 
 /** 总是盖住整个窗口的。 */
 export type FullRoute =
-    | WebRoute
+    /** 一个文件。 */
+    | { readonly page: 'file'; readonly file: AppFile }
+    /** 放大看她做的一张网页，`html` 是内容的地址。 */
+    | { readonly page: 'html'; readonly title: string; readonly html: string }
+    | TakeoverRoute
     | ScanRoute
     /** 放大看一条里的图片，先看第几张。 */
     | { readonly page: 'photo'; readonly files: readonly AppFile[]; readonly index: number };
@@ -154,6 +157,21 @@ export function openScreen(address: string, home = false): void {
     push(leaving().find(same) ?? { page: 'screen', address, home });
 }
 
+/**
+ * 对话上面换成 Bot 给的这几页，已经开着的留着不重来。
+ *
+ * @param addresses - 约定里给的地址，从下到上；空的只剩对话。
+ * @param home - 首页的地址。
+ */
+export function visit(addresses: readonly string[], home: string): void {
+    const pages = addresses.map(
+        (address) =>
+            opened().find((route) => route.page === 'screen' && route.address === address) ??
+            ({ page: 'screen', address, home: address === home } as const),
+    );
+    show([CHAT, ...new Set(pages)]);
+}
+
 /** 打开改地址的一页。 */
 export function openAddress(): void {
     if (!opened().some(({ page }) => page === 'address')) push({ page: 'address' });
@@ -169,19 +187,19 @@ export function openInline(screen: AppScreen, from: string | null): void {
     push({ page: 'inline', screen, from });
 }
 
-/**
- * 打开 Bot 的一个网页。
- *
- * @param path - 约定里给的地址。
- * @param outside - 见 {@link WebRoute.outside}。
- */
-export function openPage(path: string, outside = false): void {
-    push({ page: 'web', path, file: null, outside });
-}
-
 /** 打开一个文件。 */
 export function openFile(file: AppFile): void {
-    push({ page: 'web', path: file.url, file, outside: false });
+    push({ page: 'file', file });
+}
+
+/** 放大看她做的一张网页。 */
+export function openHtml(title: string, html: string): void {
+    push({ page: 'html', title, html });
+}
+
+/** 打开接管窗口，`done` 和 `host` 见 {@link TakeoverRoute}。 */
+export function openTakeover(done: string, host: BlockHost): void {
+    push({ page: 'takeover', done, host });
 }
 
 /** 放大看图片，先看第 `index` 张。 */

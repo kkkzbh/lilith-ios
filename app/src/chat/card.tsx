@@ -19,7 +19,7 @@ import { type BlockHost, type Desk, deskOf } from '../blocks/desk';
 import { Failure } from '../blocks/failure';
 import { act } from '../bot/chat';
 import { botNow } from '../bot/clock';
-import { openInline, openPage, openScreen } from '../routes';
+import { openHtml, openInline, openScreen } from '../routes';
 import { Bubble, FRAME } from '../ui/bubble';
 import { IconButton } from '../ui/button';
 import { Cap } from '../ui/cap';
@@ -306,24 +306,25 @@ function Options(props: { id: string; item: () => AppItem }) {
 
 /** 她做的一张网页，点了放大。 */
 function Page(props: { card: () => AppCard }) {
-    const wider = () => props.card().blocks.find((block) => block.kind === 'web');
     return (
         <Press
-            disabled={!wider()}
-            onPress={() => openPage(wider()!.path)}
+            disabled={!props.card().html}
+            onPress={() => openHtml(props.card().title, props.card().html!)}
             class="group items-start overflow-hidden border-line bg-card active:bg-muted"
             style={FRAME}
         >
             <Cap>{props.card().title}</Cap>
-            <If when={props.card().html}>{(path) => <HtmlCard path={path()} />}</If>
-            <If when={wider()}>
-                {(web) => (
-                    <View class="flex-row items-center gap-1 px-[14px] py-[10px]">
-                        <Text class="text-[13px] leading-[20px] font-medium text-secondary-foreground group-hover:text-foreground">
-                            {web().label}
-                        </Text>
-                        <Icon name="chevron" size={14} class="tint-secondary-foreground" />
-                    </View>
+            <If when={props.card().html}>
+                {(path) => (
+                    <>
+                        <HtmlCard path={path()} />
+                        <View class="flex-row items-center gap-1 px-[14px] py-[10px]">
+                            <Text class="text-[13px] leading-[20px] font-medium text-secondary-foreground group-hover:text-foreground">
+                                放大看
+                            </Text>
+                            <Icon name="chevron" size={14} class="tint-secondary-foreground" />
+                        </View>
+                    </>
                 )}
             </If>
         </Press>

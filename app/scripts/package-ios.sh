@@ -6,8 +6,8 @@
 #   --full  整体优化，编得慢一些，平时用的那份才需要
 #   --host  打的是调试用的外壳 Host.ipa：界面从这台电脑上的 `nsh dev App.tsx --server-only` 来，改了就生效
 #
-# iPhone 的程序只能在苹果的机器上编译，用的是一个私有仓库里的 GitHub Actions（怎么编见 app/ios）。莉莉丝的素材和图标
-# 不传上去，编好取回来再在这里放进去。NSH_SOURCE 指明我们改过的那份 nsh 在哪里。
+# iPhone 的程序只能在苹果的机器上编译，用的是一个公开仓库里的 GitHub Actions（怎么编见 app/ios）：传上去的代码、编译日志
+# 和编好的 App 谁都看得到。莉莉丝的素材和图标不传上去，编好取回来再在这里放进去。NSH_SOURCE 指明我们改过的那份 nsh 在哪里。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -39,6 +39,7 @@ mkdir -p "$clone/.github/workflows"
 mv "$clone/app/ios" "$clone/ios"
 mv "$clone/ios/build.yml" "$clone/.github/workflows/build.yml"
 git -C "$nsh" diff --binary "$base" HEAD >"$clone/nsh.patch"
+cp "$nsh/LICENSE-APACHE" "$clone/nsh.LICENSE"
 git -C "$clone" add -A
 git -C "$clone" diff --cached --quiet || git -C "$clone" commit --quiet -m "$version"
 git -C "$clone" push --quiet origin HEAD:main

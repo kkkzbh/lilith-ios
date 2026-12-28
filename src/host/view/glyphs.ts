@@ -1,5 +1,5 @@
 /**
- * 成列的小号图标的名字，图标取自 Phosphor，来源见网页的 `assets/glyphs/NOTICE.md`。双色的是一圈线加一块浅影，和 `ink-icons.ts`
+ * 成列的小号图标的名字，形状和来源见 App 的 `ui/glyph-drawings.ts`。双色的是一圈线加一块浅影，和 App 的 `ui/ink-icons.ts`
  * 里自己画的是同一种画法；名字带 `-bold` 的是粗线版，跟在小字前面用。
  */
 export type GlyphName =

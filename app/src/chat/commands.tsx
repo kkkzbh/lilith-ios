@@ -11,11 +11,7 @@ import {
     type ViewRef,
 } from 'nsh';
 import type { AppCommands, AppFeature } from '../../../src/host/app/contract';
-import {
-    commandChoices,
-    type CommandChoice,
-    isTyped,
-} from '../../../src/host/web/client/src/command-list';
+import { commandChoices, type CommandChoice, isTyped } from './command-list';
 import { boot, connected } from '../bot/chat';
 import { draft } from '../bot/draft';
 import { POINTED } from '../ui/hover';

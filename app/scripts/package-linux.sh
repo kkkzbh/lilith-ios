@@ -14,4 +14,4 @@ scripts/build-senses.sh
 
 # 版本号的末一段是提交数：每次都比上次大，dnf 才认得出是新的
 version=$(node -p "require('./nsh.json').version.split('.', 2).join('.')").$(git rev-list --count HEAD)
-nsh package App.tsx --target linux --format rpm --app-version "$version" "$@"
+scripts/nsh.sh package App.tsx --target linux --format rpm --app-version "$version" "$@"

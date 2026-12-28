@@ -4,7 +4,7 @@
 
 #[cfg(target_os = "ios")]
 mod ios;
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
 mod multicast;
 
 use std::net::Ipv4Addr;
@@ -43,15 +43,17 @@ impl Nearby {
         DENIED.follow()
     }
 
-    /// 开始听，或者停下；停下时听到的都忘掉。iPhone 第一次听的时候系统会问对方。
+    /// 开始听，或者停下；停下时听到的都忘掉。iPhone 第一次听的时候系统会问对方。浏览器收不到广播，一直听不到。
     pub fn listen(on: bool) {
         if FAKED.now() {
             return;
         }
         #[cfg(target_os = "ios")]
         ios::listen(on);
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(not(any(target_os = "ios", target_arch = "wasm32")))]
         multicast::listen(on);
+        #[cfg(target_arch = "wasm32")]
+        let _ = on;
     }
 }
 

@@ -2,6 +2,8 @@
 import {
     type Accessor,
     Clipboard,
+    host,
+    openUrl,
     platform,
     type Signal,
     signal,
@@ -48,7 +50,7 @@ export function keepLocal(file: AppFile, src: string): void {
 }
 
 /** 还没送到的一个：内容就在这台设备上，地址也是本机的。 */
-export const isHere = ({ url }: AppFile): boolean => url.startsWith('file:');
+export const isHere = ({ url }: AppFile): boolean => /^(file|data|blob):/.test(url);
 
 /** 下载一个文件，返回在本机的地址。`size` 是它有多大，知道就给。 */
 export function download(bot: Bot, path: string, size?: number): Promise<string> {
@@ -66,17 +68,26 @@ const original = async (bot: Bot, file: AppFile) =>
 
 /** 存进电脑的“下载”文件夹，像浏览器那样不用问；返回存成了哪个文件。 */
 export async function saveFile(bot: Bot, file: AppFile): Promise<string> {
+    if (platform.os === 'web') return byBrowser(bot, file);
     return Files.take(await original(bot, file), file.name);
+}
+
+/** 网页上交给浏览器下载。 */
+async function byBrowser(bot: Bot, file: AppFile): Promise<string> {
+    await host.call('file.save', { url: await original(bot, file), name: file.name });
+    return file.name;
 }
 
 /** 存到对方挑的地方；不挑就算了。 */
 export async function saveAs(bot: Bot, file: AppFile): Promise<void> {
+    if (platform.os === 'web') return void byBrowser(bot, file);
     const place = await FileDialog.saveFile({ title: '另存为', fileName: file.name });
     if (place !== null) await Files.save(await original(bot, file), place);
 }
 
 /** 用电脑上默认的程序打开。 */
 export async function openOutside(bot: Bot, file: AppFile): Promise<void> {
+    if (platform.os === 'web') return void (await openUrl(await original(bot, file)));
     await openPath(await named(bot, file));
 }
 

@@ -3,7 +3,8 @@
  * 就是她，不用等下载。皮肤的图标放在 .nsh/icon.png 和 icon-full.png，App 在每个平台上的图标都是它，仓库里没有别的
  * 可以顶替，所以打包都要先过这一步。素材归原作者所有，只放在本机，不进仓库。
  *
- * 用法：pnpm app:skin；要先构建过 Bot。
+ * 用法：pnpm app:skin；要先构建过服务端。`--icons` 只放图标，给网页用：网页程序谁打开都拿得到，她的样子要等连上以后
+ * 才从服务端读。
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -18,15 +19,19 @@ const found = findPortrait(join(data, 'companion/skins'));
 if (!found) throw new Error('这台电脑上没有装带头像的皮肤');
 const { dir, version } = found;
 // 地址和 Bot 给 App 的一样，名字才对得上
-const skin = { dir, url: `/api/agent/v1/portrait/${version}/` };
+const skin = { dir, url: `/api/app/v1/portrait/${version}/` };
 const portrait = portraitOf(skin);
 if (!portrait) throw new Error('皮肤里没有给 App 用的那一份，重新装一次皮肤');
 const ICONS = ['icon.png', 'icon-full.png'];
 if (!ICONS.every((icon) => existsSync(join(dir, icon))))
     throw new Error('皮肤里没有图标，重新装一次皮肤');
-const peek = peekOf(skin);
+const icons = join(import.meta.dirname, '.nsh');
+mkdirSync(icons, { recursive: true });
+for (const icon of ICONS) copyFileSync(join(dir, icon), join(icons, icon));
 
 rmSync(out, { recursive: true, force: true });
+if (process.argv.includes('--icons')) process.exit();
+const peek = peekOf(skin);
 mkdirSync(out, { recursive: true });
 const files = [];
 /** 放进一个文件，返回它的名字。 */
@@ -46,9 +51,6 @@ for (const voice of new Set(voices)) {
 }
 writeFileSync(join(out, 'index.json'), JSON.stringify({ still, files }));
 
-const icons = join(import.meta.dirname, '.nsh');
-mkdirSync(icons, { recursive: true });
-for (const icon of ICONS) copyFileSync(join(dir, icon), join(icons, icon));
 // 灵动岛上的样子从探头的她里挑，见 ios/dress.py
 if (peek) {
     const described = { ...peek, sheet: fileName(peek.sheet) };

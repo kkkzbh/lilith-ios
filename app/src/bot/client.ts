@@ -1,10 +1,12 @@
 /** 和 Bot 说话：配对、发请求、收推送。接口的约定见 Bot 的 `src/host/app/contract.ts`。 */
 import { createHash, createHmac, randomBytes } from 'crypto';
+import { platform } from 'nsh';
 import { isExposed, isPrivateHost, isTailnet, readUrl } from '../../../src/host/app/address';
 import type {
     AppAbout,
     AppActed,
     AppApplied,
+    AppEntry,
     AppPaired,
     AppServer,
     AppUpdate,
@@ -12,6 +14,7 @@ import type {
 } from '../../../src/host/app/contract';
 
 const API = '/api/app/v1';
+const BROWSER = platform.os === 'web';
 /** 心跳每 25 秒一次，这么久（毫秒）什么都没收到就是断了。 */
 const SILENCE_MS = 40_000;
 /**
@@ -72,6 +75,7 @@ export interface Deed {
 export interface Account {
     /** 服务的地址，例如 `https://bot.example.com`，末尾没有 `/`。 */
     readonly base: string;
+    /** 网页上是空的：密钥在脚本读不到的 Cookie 里，请求由浏览器带上。 */
     readonly key: string;
 }
 
@@ -121,7 +125,8 @@ export const hostOf = (base: string): string => base.replace(/^https?:\/\//, '')
  * - `outside`：别的，要绕到外面，在哪里都通。
  */
 export const ROUTES = ['tailnet', 'local', 'outside'] as const;
-export function routeOf(base: string): (typeof ROUTES)[number] {
+export type Route = (typeof ROUTES)[number];
+export function routeOf(base: string): Route {
     const host = new URL(base).hostname.replace(/^\[|\]$/g, '');
     if (isTailnet(host) || host.endsWith('.ts.net')) return 'tailnet';
     return isPrivateHost(host) ? 'local' : 'outside';
@@ -144,13 +149,37 @@ const posting = (body: unknown, signal: AbortSignal): RequestInit => ({
  * @throws {@link BotError} 码不能用了，或者那里不是 Bot。
  */
 export async function pair(base: string, code: string, name: string): Promise<Account> {
-    const { key } = await ask<AppPaired>(
-        base,
-        '/pair',
-        posting({ code, name }, within(READ_TIMEOUT_MS)),
-    );
+    const asked = posting({ code, name, browser: BROWSER }, within(READ_TIMEOUT_MS));
+    return received(base, await ask<AppPaired>(base, '/pair', asked));
+}
+
+function received(base: string, { key }: AppPaired): Account {
+    if (BROWSER) return { base, key: '' };
     if (typeof key !== 'string') throw notBot(base);
     return { base, key };
+}
+
+/** 网页还没连上时能怎么进去。 */
+export const entryOf = (base: string): Promise<AppEntry> =>
+    ask<AppEntry>(base, '/entry', { signal: within(READ_TIMEOUT_MS), cache: 'no-store' });
+
+/** 网页上输的密码。 */
+export interface Password {
+    readonly password: string;
+    /** 还没有人设置过，这就是定下的密码：设置链接里的码，不用它时为 null；是登录时不写。 */
+    readonly setup?: string | null;
+}
+
+/** 网页上定下密码，或者用密码登录。 */
+export async function logIn(
+    base: string,
+    name: string,
+    { password, setup }: Password,
+): Promise<Account> {
+    const [route, more] =
+        setup === undefined ? ['/login', {}] : ['/claim', setup && { code: setup }];
+    const asked = posting({ name, password, ...more }, within(READ_TIMEOUT_MS));
+    return received(base, await ask<AppPaired>(base, route, asked));
 }
 
 /** 申请连接，等对方在已经连着的设备上批准。 */
@@ -170,10 +199,9 @@ export async function answered(
     ticket: string,
     stop: AbortSignal,
 ): Promise<Account | null> {
-    const asked = posting({ ticket }, within(ANSWER_TIMEOUT_MS, stop));
+    const asked = posting({ ticket, browser: BROWSER }, within(ANSWER_TIMEOUT_MS, stop));
     const response = await call(base, '/apply/wait', asked);
-    if (response.status === 202) return null;
-    return { base, key: (await read<AppPaired>(response)).key };
+    return response.status === 202 ? null : received(base, await read<AppPaired>(response));
 }
 
 /** 不等批准了。那里没收到的话，过一会儿自己也会过期。 */
@@ -190,9 +218,15 @@ const signed = (key: string, use: 'device' | 'server' | 'pass', content: string)
 
 /** 请求里带的：加密的地址上是密钥；`http` 地址上是一小时内用密钥签的通行证，密钥本身不在线路上出现。 */
 function secretOf({ base, key }: Account): string {
+    if (key === '') return '';
     if (base.startsWith('https:')) return key;
     const at = String(Math.floor(Date.now() / PASS_MS) * PASS_MS);
     return `pass.${at}.${signed(key, 'pass', at)}`;
+}
+
+function authorization(account: Account): Record<string, string> {
+    const secret = secretOf(account);
+    return secret ? { Authorization: `Bearer ${secret}` } : {};
 }
 
 /**
@@ -218,7 +252,7 @@ const stranger = (base: string) =>
 export async function unpair(account: Account): Promise<void> {
     await call(account.base, '/device', {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${secretOf(account)}` },
+        headers: authorization(account),
         signal: within(READ_TIMEOUT_MS),
     }).catch((error: unknown) => console.warn(`没能从 Bot 那里去掉这台设备：${String(error)}`));
 }
@@ -307,7 +341,7 @@ export class Bot {
     /** 约定里给的一个文件拿不拿得到，只要它的第一个字节。拿不到时抛出原因。 */
     async reach(path: string, stop: AbortSignal): Promise<void> {
         const response = await fetch(this.url(path), {
-            headers: { Range: 'bytes=0-0', ...this.authorization() },
+            headers: { Range: 'bytes=0-0', ...authorization(this.account) },
             signal: within(READ_TIMEOUT_MS, stop),
         });
         if (!response.ok) throw await failureOf(response);
@@ -348,7 +382,7 @@ export class Bot {
         signal.addEventListener('abort', stop);
         let timer = setTimeout(stop, OPEN_TIMEOUT_MS);
         try {
-            const known = new Set([this.account.base, ...(this.server()?.addresses ?? [])]);
+            const known = new Set([this.account.base, ...this.addresses()]);
             const turns = ROUTES.map((route) =>
                 [...known]
                     .filter((one) => routeOf(one) === route)
@@ -356,17 +390,11 @@ export class Bot {
             ).filter((turn) => turn.length > 0);
             const { from, response } = await race(turns, HEAD_START_MS, quiet.signal);
             if (from !== this.account.base) this.onMove(from);
-            const decoder = new TextDecoder();
-            let rest = '';
-            for await (const chunk of response.body!) {
+            const heard = () => {
                 clearTimeout(timer);
                 timer = setTimeout(stop, SILENCE_MS);
-                const blocks = (rest + decoder.decode(chunk, { stream: true })).split('\n\n');
-                rest = blocks.pop()!;
-                for (const block of blocks) {
-                    if (block.startsWith('data: ')) yield JSON.parse(block.slice(6)) as AppUpdate;
-                }
-            }
+            };
+            for await (const { data } of eventsIn(response, heard)) yield data as AppUpdate;
         } finally {
             clearTimeout(timer);
             signal.removeEventListener('abort', stop);
@@ -374,20 +402,37 @@ export class Bot {
         }
     }
 
+    /** 知道的能连到它的地址；网页只能用自己的，Cookie 不跟着去别的。 */
+    private addresses(): readonly string[] {
+        return this.account.key ? (this.server()?.addresses ?? []) : [];
+    }
+
+    /** 现在用的地址走哪条路。 */
+    get route(): Route {
+        return routeOf(this.account.base);
+    }
+
+    /** 知道的地址里，有没有走更好的路、又连得上的。 */
+    async better(stop: AbortSignal): Promise<boolean> {
+        const now = ROUTES.indexOf(this.route);
+        const nicer = this.addresses().filter((one) => ROUTES.indexOf(routeOf(one)) < now);
+        return Promise.any(nicer.map((one) => vouch(one, this.account.key, stop))).then(
+            () => true,
+            () => false,
+        );
+    }
+
     /** 从一个地址打开推送。别的地址、没有加密的地址上也许是别人，先确认是原来的 Bot 才拿得出通行证或者密钥。 */
     private dial(from: string, cursor: string | null) {
         return async (signal: AbortSignal) => {
             const account = { ...this.account, base: from };
             try {
-                if (from !== this.account.base || !from.startsWith('https:')) {
+                if (account.key && (from !== this.account.base || !from.startsWith('https:'))) {
                     await vouch(from, account.key, signal);
                 }
                 const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
                 const response = await fetch(`${from}${API}/stream${query}`, {
-                    headers: {
-                        Accept: 'text/event-stream',
-                        Authorization: `Bearer ${secretOf(account)}`,
-                    },
+                    headers: { Accept: 'text/event-stream', ...authorization(account) },
                     signal,
                     cache: 'no-store',
                 });
@@ -405,9 +450,8 @@ export class Bot {
      */
     private async judged(error: unknown, { base, key }: Account = this.account): Promise<unknown> {
         const { id } = this.server() ?? {};
-        if (id === undefined || !(error instanceof BotError) || error.code !== 'unpaired') {
-            return error;
-        }
+        if (!key || id === undefined) return error;
+        if (!(error instanceof BotError) || error.code !== 'unpaired') return error;
         const from =
             error.server ??
             (await vouch(base, key).then(
@@ -415,6 +459,20 @@ export class Bot {
                 (why: unknown) => (why instanceof BotError ? why.server : null),
             ));
         return from === id ? error : stranger(base);
+    }
+
+    /** 收约定里的另一路推送，一直到那一头断开，或者 `stop` 中断。 */
+    async *events(route: string, stop: AbortSignal): AsyncGenerator<ServerEvent> {
+        const opening = new AbortController();
+        const timer = setTimeout(() => opening.abort(), OPEN_TIMEOUT_MS);
+        try {
+            const signal = AbortSignal.any([stop, opening.signal]);
+            const response = await this.request(route, { signal, cache: 'no-store' });
+            clearTimeout(timer);
+            yield* eventsIn(response);
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     private send(route: string, body: unknown, signal: AbortSignal): Promise<Response> {
@@ -428,7 +486,10 @@ export class Bot {
 
     private async request(route: string, init: RequestInit): Promise<Response> {
         const { account } = this;
-        const headers = { ...(init.headers as Record<string, string>), ...this.authorization() };
+        const headers = {
+            ...(init.headers as Record<string, string>),
+            ...authorization(this.account),
+        };
         try {
             const response = await call(account.base, route, { ...init, headers });
             this.onAnswer?.();
@@ -436,10 +497,6 @@ export class Bot {
         } catch (error) {
             throw await this.judged(error, account);
         }
-    }
-
-    private authorization(): Record<string, string> {
-        return { Authorization: `Bearer ${this.secret}` };
     }
 }
 
@@ -496,6 +553,34 @@ async function race<T>(
         clearTimeout(next);
         clearTimeout(again);
         for (const one of tries.keys()) one.abort();
+    }
+}
+
+/** 推送里的一件，没写名字的是 `message`。 */
+export interface ServerEvent {
+    readonly event: string;
+    readonly data: unknown;
+}
+
+/** 从回答里一件一件读出推送；每收到一段叫一声 `heard`，只有心跳的也算。 */
+async function* eventsIn(response: Response, heard = () => {}): AsyncGenerator<ServerEvent> {
+    const decoder = new TextDecoder();
+    let rest = '';
+    let atEnd = false;
+    for await (const chunk of response.body!) {
+        heard();
+        const text = decoder.decode(chunk, { stream: true });
+        rest += text;
+        const whole = text.includes('\n\n') || (atEnd && text.startsWith('\n'));
+        atEnd = text.endsWith('\n');
+        // 一帧画面分很多段来，没收完时不必每段都从头找一遍
+        if (!whole) continue;
+        const blocks = rest.split('\n\n');
+        rest = blocks.pop()!;
+        for (const block of blocks) {
+            const [, event = 'message', data] = /^(?:event: (.+)\n)?data: (.*)$/.exec(block) ?? [];
+            if (data !== undefined) yield { event, data: JSON.parse(data) };
+        }
     }
 }
 

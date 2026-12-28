@@ -1,7 +1,43 @@
 /**
  * 头像怎么回应对方：该不该开口、挑哪句话说、看向哪里、认出摸头。只有判断，不碰页面。
  */
-import type { Line, Occasion } from './manifest';
+import type { AppLine } from '../../../src/host/app/contract';
+
+/** 她的样子跟着什么变：闲着、有事在做、在等对方回应、连接断了。 */
+export type MoodName = 'idle' | 'busy' | 'asking' | 'offline';
+
+/**
+ * 她开口的场合，每一种都由一件刚发生的事引出。
+ *
+ * - `touch`、`rub`：被点了一下、被摸头；
+ * - `greet`：对方好一阵没来，又来了；
+ * - `listen`：安静了一阵，对方开始打字；
+ * - `thinking`：对方的话还没回，想得有点久；
+ * - `take`：接下一件事，派出了任务或定了时；
+ * - `asking`：有事等对方回应；
+ * - `agreed`、`declined`：对方回应了，或者没答应；
+ * - `stopped`：任务被停下了；
+ * - `done`、`failed`：任务做成了、没做成；
+ * - `due`：对方让它到点提醒的事到点了；
+ * - `fresh`：清除了上下文，重新开始；
+ * - `reconnected`：断开一阵之后又连上了。
+ */
+export type Occasion =
+    | 'touch'
+    | 'rub'
+    | 'greet'
+    | 'listen'
+    | 'thinking'
+    | 'take'
+    | 'asking'
+    | 'agreed'
+    | 'declined'
+    | 'stopped'
+    | 'done'
+    | 'failed'
+    | 'due'
+    | 'fresh'
+    | 'reconnected';
 
 const MINUTE = 60_000;
 /** 说完一句，至少隔这么久才说下一句（毫秒）；有要紧事时不等。 */
@@ -62,7 +98,7 @@ export class Manners {
     }
 }
 
-type Timed = Partial<Pick<Line, 'hours' | 'text'>>;
+type Timed = Partial<Pick<AppLine, 'hours' | 'text'>>;
 
 /** 挑台词：同一个场合的话说完一轮才会重复。 */
 export class LineBag {

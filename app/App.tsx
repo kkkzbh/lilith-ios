@@ -1,5 +1,5 @@
 /** 入口：没连过 Bot 时填地址或者扫码，连上以后就是对话。 */
-import { cleanup, effect, mount, signal, View } from 'nsh';
+import { cleanup, effect, mount, platform, signal, View } from 'nsh';
 import { Application, Window } from 'nsh/desktop';
 import { account, joined, locked, reading } from './src/bot/account';
 import { link, startChat } from './src/bot/chat';
@@ -15,7 +15,9 @@ import { startPortrait } from './src/portrait/live';
 import { dockDrawn } from './src/chat/dock';
 import { Upright } from './src/pages/frame';
 import { startInvitations } from './src/pages/invited';
+import { followAddress } from './src/pages/where';
 import { LockedPage, WaitingPage } from './src/pages/locked-page';
+import { PairBrowserPage } from './src/pages/pair-browser';
 import { PairPage } from './src/pages/pair-page';
 import { Shell } from './src/pages/shell';
 import { openAt, place } from './src/place';
@@ -53,7 +55,10 @@ function App() {
                 <View class="absolute inset-0 z-50">
                     <Upright>
                         <If when={!reading()} else={<WaitingPage />}>
-                            <If when={locked()} else={<PairPage />}>
+                            <If
+                                when={locked()}
+                                else={platform.os === 'web' ? <PairBrowserPage /> : <PairPage />}
+                            >
                                 {(problem) => <LockedPage problem={problem()} />}
                             </If>
                         </If>
@@ -75,6 +80,7 @@ mount(() => {
     startHer();
     startNotices();
     startInvitations(show);
+    followAddress();
     followZoom();
     Application.on('reopen', show);
     return (

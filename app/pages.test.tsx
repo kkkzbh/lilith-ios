@@ -546,7 +546,7 @@ test('就地打开的内容做成了就关掉，还要决定的接着打开', as
     ]);
 });
 
-test('做的工夫里打开了网页，做成后网页留着，填过的那一层关掉', async () => {
+test('做的工夫里打开了接管窗口，做成后窗口留着，填过的那一层关掉', async () => {
     const app = await paired(
         {
             [`GET ${API}/screens/home`]: {
@@ -557,26 +557,50 @@ test('做的工夫里打开了网页，做成后网页留着，填过的那一�
                             label: '添加连接',
                             open: [
                                 { kind: 'buttons', buttons: [{ label: '添加', act: 'add' }] },
-                                { kind: 'web', label: '去登录', path: '/agent/?app#settings' },
+                                { kind: 'takeover', label: '打开接管窗口', act: 'done' },
                             ],
                         },
                     ],
                 } satisfies AppScreen,
             },
             [`POST ${API}/act`]: { body: { screen: DONE } satisfies AppActed, delay: 5_000 },
+            [`GET ${API}/takeover/pages`]: { body: { pages: [] } },
         },
         { clock: {} },
     );
     await enter(app);
     await app.press('text:添加连接');
     await app.press('text:添加');
-    await app.press('text:去登录');
-    await app.waitFor('label:返回对话');
+    await app.press('text:打开接管窗口');
+    await app.waitFor('text:我操作完了');
     await app.wait(6_000);
-    expect(app.shows('label:返回对话')).toBe(true);
-    await app.press('label:返回对话');
+    expect(app.shows('text:我操作完了')).toBe(true);
+    await app.back();
     await app.waitFor('text:移除');
-    expect(app.shows('text:去登录')).toBe(false);
+    expect(app.shows('text:打开接管窗口')).toBe(false);
+});
+
+test('做完一件事带来的网页交给浏览器，页面停在能看到进展的那一页', async () => {
+    const app = await paired({
+        [`GET ${API}/screens/home`]: {
+            body: { ...HOME, steps: [{ label: '登录', act: 'sign-in' }] } satisfies AppScreen,
+        },
+        [`GET ${API}/screens/account`]: { body: { title: '账号', blocks: [] } },
+        [`POST ${API}/act`]: {
+            body: {
+                next: {
+                    title: '账号',
+                    page: 'account',
+                    outside: 'https://auth.example.com/authorize',
+                    blocks: [{ kind: 'text', text: '在浏览器里完成登录' }],
+                },
+            } satisfies AppActed,
+        },
+    });
+    await enter(app);
+    await app.press('text:登录');
+    await app.waitFor('text:账号');
+    expect(app.openedUrls()).toEqual(['https://auth.example.com/authorize']);
 });
 
 test('读到一半换了网络，马上重新读', async () => {
@@ -774,7 +798,7 @@ test('打开一页和换标题时，标题旁边的按钮只建一次', async ()
 
 /** 有会动的她的 Bot。`version`：下载过的会留给后面的用例，台词不同时换一版。 */
 function lively(lines: Record<string, unknown> = {}, version = 'p1'): Network {
-    const skin = `/api/agent/v1/portrait/${version}/app/`;
+    const skin = `/api/app/v1/portrait/${version}/app/`;
     const portrait = {
         figure: `${skin}figure.bin`,
         desktop: null,
@@ -822,12 +846,12 @@ test('首页上她那一格不够高时靠左，话在右边，声音开关不�
     expect(words.y + words.height).toBeGreaterThan(her.y);
 });
 
-test('在看网页时办完的事，回来她再说', async () => {
+test('开着接管窗口时办完的事，回来她再说', async () => {
     const network = lively({ done: [{ text: '办好啦' }] }, 'p2');
     const { body } = network[`GET ${API}/stream*`] as { body: string };
     const page: AppScreen = {
         ...HOME,
-        blocks: [{ kind: 'web', label: '看文件', path: '/agent/?app#item/1' }],
+        blocks: [{ kind: 'takeover', label: '打开接管窗口', act: 'done' }],
     };
     const app = await paired({
         ...network,
@@ -837,13 +861,14 @@ test('在看网页时办完的事，回来她再说', async () => {
             open: true,
         },
         [`GET ${API}/screens/home`]: { body: page },
+        [`GET ${API}/takeover/pages`]: { body: { pages: [] } },
     });
     await enter(app);
-    await app.press('text:看文件');
-    await app.waitFor('label:返回对话');
+    await app.press('text:打开接管窗口');
+    await app.waitFor('text:我操作完了');
     await app.wait(2_500);
     expect(app.shows('text:办好啦')).toBe(false);
-    await app.press('label:返回对话');
+    await app.back();
     await app.waitFor('text:办好啦');
 });
 

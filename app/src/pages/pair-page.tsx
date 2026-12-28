@@ -85,7 +85,7 @@ async function connect(text: string): Promise<boolean> {
 }
 
 /** 几页共用的样子：内容居中，字调大、窗口又矮时放不下，能翻；键盘开着时按钮照样一按就算。 */
-function Page(props: { title: string; children: JSX.Element }) {
+export function Page(props: { title: string; children: JSX.Element }) {
     return (
         <View
             class="flex-1 bg-background"
@@ -99,8 +99,13 @@ function Page(props: { title: string; children: JSX.Element }) {
                     class="mx-auto my-auto w-full max-w-[468px] items-center px-6 pt-4"
                     style={{ paddingBottom: Math.max(16, safeArea().bottom) }}
                 >
-                    <Face size={96} />
-                    <Text role="header" class="mt-5 mb-6 text-[24px] font-bold text-foreground">
+                    {/* 网页里没有她的样子，连上以后才从服务端读 */}
+                    <If when={platform.os !== 'web'}>
+                        <View class="mb-5">
+                            <Face size={96} />
+                        </View>
+                    </If>
+                    <Text role="header" class="mb-6 text-[24px] font-bold text-foreground">
                         {props.title}
                     </Text>
                     {props.children}
@@ -164,7 +169,7 @@ function Writing(props: { words: Signal<string>; onScan: (() => void) | null }) 
     );
 }
 
-const Label = (props: { children: string }) => (
+export const Label = (props: { children: string }) => (
     <Text class="mb-2 w-full text-[13px] leading-[20px] text-secondary-foreground">
         {props.children}
     </Text>
@@ -294,7 +299,7 @@ function Scanning(props: { onType: () => void }) {
 }
 
 /** 等着在已经连着的设备上批准：填配对码，或者扫这张二维码。 */
-function Approving(props: { asked: Waiting }) {
+export function Approving(props: { asked: Waiting }) {
     const digits = () => props.asked.code.replace(/^(\d{3})(\d{3})$/, '$1 $2');
     return (
         <Page title="等待批准">
@@ -328,7 +333,7 @@ function parted(): Trouble | null {
 }
 
 /** 正在连哪里，或者没连上的原因；一直占着这么高，出来时别的不动。 */
-function Progress(): JSX.Element {
+export function Progress(): JSX.Element {
     return (
         <View class="min-h-[60px] items-center justify-center py-2">
             <If

@@ -1,7 +1,7 @@
 /** 桌面上的她的窗口：透明，盖在别的窗口上面，只有她身上接收鼠标，其余的地方点下去落到下面的程序。 */
 import { cleanup, effect, gpuView, type Point, signal, untracked, View } from 'nsh';
 import { currentWindow, Window } from 'nsh/desktop';
-import { RubGesture } from '../../../src/host/web/client/src/portrait/behavior';
+import { RubGesture } from '../portrait/behavior';
 import { agent } from '../bot/chat';
 import { NOTCH, turned } from '../ui/wheel';
 import { bringLocal, trouble } from '../chat/bring';

@@ -12,7 +12,7 @@ import type {
     AppTold,
     AppTopic,
 } from '../../../src/host/app/contract';
-import { LineBag } from '../../../src/host/web/client/src/portrait/behavior';
+import { LineBag } from '../portrait/behavior';
 import type { Mouth } from './mouth';
 
 const MINUTE = 60_000;

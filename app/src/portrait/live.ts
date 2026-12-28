@@ -17,8 +17,7 @@ import {
 } from 'nsh';
 import { Ears, Files, Presence } from 'lilith-native';
 import type { AppLine, AppLook, AppScript } from '../../../src/host/app/contract';
-import { gazeAt, LineBag, Manners } from '../../../src/host/web/client/src/portrait/behavior';
-import type { MoodName, Occasion } from '../../../src/host/web/client/src/portrait/manifest';
+import { gazeAt, LineBag, Manners, type MoodName, type Occasion } from './behavior';
 import { agent, asking, connected, link, now, onMoment, rows } from '../bot/chat';
 import { cached, download, picture } from '../bot/downloads';
 import { VoiceTurn } from '../bot/floor';

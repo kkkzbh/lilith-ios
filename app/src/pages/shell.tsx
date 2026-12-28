@@ -1,6 +1,6 @@
 /**
  * 对话和它以外的页面怎么摆。窗口窄时一页盖着一页推进去，返回手势和动作都是系统的；宽时照网页摆成两栏：对话一直在左边，
- * 其余的在右边一栏里推入和返回，平时收着。放大的图片和 Bot 的网页总是盖住整个窗口。
+ * 其余的在右边一栏里推入和返回，平时收着。放大的图片和网页、文件、接管窗口总是盖住整个窗口。
  *
  * 开着哪些页只有 `routes.ts` 那一份，两种摆法都照它画。每一页的内容在这里建好，换摆法时挪过去，不重来。
  */
@@ -37,8 +37,10 @@ import { mood } from '../portrait/live';
 import { Face } from '../ui/portrait';
 import { addressSheet } from './address-page';
 import { ChatPage } from './chat-page';
+import { FilePage } from './file-page';
 import { Frame, UPRIGHT } from './frame';
 import { homeSheet } from './home-page';
+import { HtmlPage } from './html-page';
 import { PhotoPage } from './photo-page';
 import { ScanPage } from './scan-page';
 import { inlineSheet, screenSheet } from './screen-page';
@@ -55,7 +57,7 @@ import {
     sideWidth,
 } from './side';
 import { Ring, SIZE } from './splash';
-import { WebPage } from './web-page';
+import { TakeoverPage } from './takeover-page';
 
 /** 窗口这么宽就摆得下两栏，和网页一样。手机横过来也有这么宽，但是没有这么高，仍按一栏。 */
 const [WIDE, TALL] = [768, 480];
@@ -137,9 +139,12 @@ export function Shell() {
                 onChange={follow((route) => !isSide(route) || !split())}
             >
                 {(route) => {
-                    if (route.page === 'web') {
-                        const { path, file, outside } = route;
-                        return <WebPage path={path} file={file} outside={outside} />;
+                    if (route.page === 'file') return <FilePage file={route.file} />;
+                    if (route.page === 'html') {
+                        return <HtmlPage title={route.title} html={route.html} />;
+                    }
+                    if (route.page === 'takeover') {
+                        return <TakeoverPage done={route.done} host={route.host} />;
                     }
                     if (route.page === 'photo') {
                         return <PhotoPage files={route.files} index={route.index} />;

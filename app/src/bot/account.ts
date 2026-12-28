@@ -1,8 +1,9 @@
 /** 连着哪个 Bot。密钥放在系统的钥匙串里，不进普通存储；电脑上它是另一个程序，也许要等对方解锁，都不等着它才画界面。 */
-import { batch, computed, signal } from 'nsh';
+import { batch, computed, platform, signal } from 'nsh';
 import { createHash } from 'crypto';
 import { Vault } from 'lilith-native';
 import type { Account } from './client';
+import { visit } from './visit';
 
 const NAME = 'account';
 
@@ -52,8 +53,13 @@ export function readAgain(): Promise<void> {
         let saved: Account | null = null;
         let problem: string | null = null;
         try {
-            const text = await Vault.read(NAME);
-            saved = text ? readable(text) : null;
+            if (platform.os === 'web') {
+                const { origin, paired } = await visit();
+                saved = paired ? { base: origin, key: '' } : null;
+            } else {
+                const text = await Vault.read(NAME);
+                saved = text ? readable(text) : null;
+            }
         } catch (error) {
             problem = error instanceof Error ? error.message : String(error);
             console.warn(`钥匙串读不出来：${problem}`);

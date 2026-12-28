@@ -22,13 +22,14 @@ export interface Coming {
 }
 
 /** 从哪里选，照系统的习惯；电脑上直接打开文件窗口，不用先选。 */
-export const SOURCES: readonly MenuButtonItem[] = platform.desktop
-    ? []
-    : [
-          { id: 'album', label: '照片图库', ...MENU_ICONS.album },
-          { id: 'camera', label: '拍照', ...MENU_ICONS.camera },
-          { id: 'files', label: '选取文件', ...MENU_ICONS.folder },
-      ];
+export const SOURCES: readonly MenuButtonItem[] =
+    platform.desktop || platform.os === 'web'
+        ? []
+        : [
+              { id: 'album', label: '照片图库', ...MENU_ICONS.album },
+              { id: 'camera', label: '拍照', ...MENU_ICONS.camera },
+              { id: 'files', label: '选取文件', ...MENU_ICONS.folder },
+          ];
 
 /**
  * 让对方选。
@@ -39,6 +40,9 @@ export const SOURCES: readonly MenuButtonItem[] = platform.desktop
  * @throws 不让用相机（`code` 是 `EACCES`）。
  */
 export async function pick(source: string, room: number): Promise<Coming[]> {
+    if (platform.os === 'web') {
+        return (await Picker.pickFiles({ multiple: true, limit: room })).map(given);
+    }
     if (platform.desktop) {
         const paths = room > 1 ? await FileDialog.openFiles() : [await FileDialog.openFile()];
         return paths.flatMap((path) => (path ? [onDisk(path)] : []));

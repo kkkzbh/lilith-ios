@@ -9,47 +9,54 @@ import {
     WebView,
     type WebViewRef,
 } from 'nsh';
-import { CARD_HEIGHT, cardDocument, cardHeight } from '../../../src/host/web/client/src/html-card';
+import { CARD_HEIGHT, cardDocument, cardHeight } from './card-document';
 import { connected, link } from '../bot/chat';
 import { reasonOf } from '../bot/client';
 import { downloadText } from '../bot/downloads';
 import { Missed } from '../pages/missed';
-import { ENDED } from '../pages/web-page';
+import { ENDED } from '../pages/file-page';
 
 const REPORT = '(height)=>window.nsh.postMessage(String(height))';
 /** 量过的高度：翻走再翻回来时先按它占位，对话不会跳。 */
 const heights = new Map<string, number>();
 
-/** `path`：内容的地址，每张卡片不一样，也不会变。 */
-export function HtmlCard(props: { path: string }) {
+/**
+ * 下载一张卡片，装好了再给，断线时没下载下来的连上了自己再来。
+ *
+ * @param path - 内容的地址，每张卡片不一样，也不会变。
+ */
+export function usePage(path: () => string) {
     const page = linkedSignal<string | null>(() => {
         // 换了一张就重新下载
-        void props.path;
+        void path();
         return null;
     });
-    const height = linkedSignal<number>(() => heights.get(props.path) ?? CARD_HEIGHT.unknown);
     /** 点了几次再试。 */
     const round = signal(0);
-    const again = () => round.update((count) => count + 1);
     const live = computed(() => link() === 'online');
     /** 没下载下来的原因。 */
     const problem = linkedSignal<string | null>(() => {
-        void [props.path, round(), live()];
+        void [path(), round(), live()];
         return null;
     });
-    // 断线时没下载下来的，连上了自己再来
     effect(() => {
-        const { path } = props;
+        const wanted = path();
         round();
         if (untracked(page) !== null) return;
         live();
         let current = true;
-        downloadText(connected(), path).then(
+        downloadText(connected(), wanted).then(
             (html) => current && page.set(cardDocument(html, REPORT)),
             (error) => current && problem.set(reasonOf(error)),
         );
         return () => void (current = false);
     });
+    return { page, problem, again: () => round.update((count) => count + 1) };
+}
+
+export function HtmlCard(props: { path: string }) {
+    const { page, problem, again } = usePage(() => props.path);
+    const height = linkedSignal<number>(() => heights.get(props.path) ?? CARD_HEIGHT.unknown);
     let web: WebViewRef | undefined;
     const drawn = () => (
         <WebView

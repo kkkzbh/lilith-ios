@@ -6,7 +6,7 @@ import { API, BASE, FIRST, frame, item, type Network, paired } from './testing';
 /** 总是下午三点：夜里她换睡衣，做的事不一样。 */
 const clock = { time: new Date().setHours(15, 0, 0, 0) };
 const DESKTOP = { platform: 'linux', width: 900, height: 700, clock } as const;
-const skin = '/api/agent/v1/portrait/v1/app/';
+const skin = '/api/app/v1/portrait/v1/app/';
 const portrait = {
     figure: `${skin}figure.bin`,
     desktop: `${skin}desktop.bin`,

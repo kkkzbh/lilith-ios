@@ -22,7 +22,7 @@ import {
 } from 'nsh';
 import { Input } from 'nsh/base';
 import { place, room as roomSize } from '../place';
-import type { CommandChoice } from '../../../src/host/web/client/src/command-list';
+import type { CommandChoice } from './command-list';
 import { agent, boot, link, now, send, stop } from '../bot/chat';
 import { reasonOf } from '../bot/client';
 import { attached, draft } from '../bot/draft';

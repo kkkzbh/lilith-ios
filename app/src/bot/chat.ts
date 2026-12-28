@@ -31,7 +31,7 @@ import type {
 } from '../../../src/host/app/contract';
 import { startOver } from '../routes';
 import { account, keep, keyNow, moveTo, pairingOf, settled, signIn, signOut } from './account';
-import { type Account, Bot, BotError, reasonOf, UNREACHABLE } from './client';
+import { type Account, Bot, BotError, reasonOf, type Route, UNREACHABLE } from './client';
 import { botNow, followDays, setBotClock } from './clock';
 import { EMPTY, extended, placed, received, recent, type Conversation } from './conversation';
 import { downloadAgain, forgetDownloads, unpack } from './downloads';
@@ -61,6 +61,8 @@ const STORED_ITEMS = 80;
 const SAVE_AFTER_MS = 800;
 /** 断开后隔多久重连（毫秒），连不上就越隔越久。 */
 const [RETRY_MS, RETRY_MAX_MS] = [1_000, 15_000];
+/** 走的不是最好的路时，隔多久再看一次更好的通了没有（毫秒）：也许刚回到家，也许刚打开 Tailscale。 */
+const BETTER_AGAIN_MS = 60_000;
 /** App 和 Bot 有一边太旧时，隔多久再看一次更新了没有（毫秒）。 */
 const OUTDATED_AGAIN_MS = 30_000;
 /** 连不上时，没送到的隔多久再送（毫秒）。 */
@@ -363,14 +365,15 @@ async function take(key: string, stored: Stored | Left | null): Promise<void> {
     const usable = stored?.pairing === pairingOf(key) ? stored : null;
     const left = stored?.pairing === null ? stored.draft : null;
     const kept = recent(usable?.conversation ?? EMPTY, STORED_ITEMS);
-    const queue = (usable?.outgoing ?? []).map((one) => {
+    const waited = usable?.outgoing ?? [];
+    // 都没存着的，是刚连上：输入框里现在的就是要留的
+    const { text: words, files } = usable?.draft ?? left ?? { text: draft(), files: attached() };
+    await tidy([...waited.flatMap(({ attachments }) => attachments), ...files]);
+    const queue = waited.map((one) => {
         const attachments = one.attachments.map(relocated);
         return { ...one, attachments, item: { ...one.item, files: attachments.map(asFile) } };
     });
-    // 都没存着的，是刚连上：输入框里现在的就是要留的
-    const { text: words, files } = usable?.draft ?? left ?? { text: draft(), files: attached() };
     const written = { text: words, files: files.map(relocated) };
-    await tidy([...queue.flatMap(({ attachments }) => attachments), ...written.files]);
     unsettled.clear();
     batch(() => {
         write(written);
@@ -425,21 +428,43 @@ async function save(): Promise<void> {
 /** 又多知道一个能连到 Bot 的地址时叫：等着重连的不用再等。 */
 let heard = () => {};
 
-/** 一直连着，断了就重连，直到不再需要。等着重连时别的请求通了，就不再等。 */
+/** 等到有更好的路通了；不用等了时为 false。 */
+async function better(current: Bot, stop: AbortSignal): Promise<boolean> {
+    while (!stop.aborted) {
+        if (await current.better(stop)) return !stop.aborted;
+        await sleep(BETTER_AGAIN_MS, stop);
+    }
+    return false;
+}
+
+/**
+ * 一直连着，断了就重连，直到不再需要。等着重连时别的请求通了，就不再等。连着的时候有更好的路通了，马上重连换过去，不算
+ * 断了；没换成的话，这个网络里不再换。
+ */
 async function follow(current: Bot, signal: AbortSignal): Promise<void> {
     let pause = 0;
+    /** 为了换掉它才重连的那条路。 */
+    let leaving: Route | null = null;
+    let content = false;
     let deaf = () => {};
     signal.addEventListener('abort', () => deaf());
     while (!signal.aborted) {
         let outdated = false;
+        const swap = new AbortController();
+        const over = AbortSignal.any([signal, swap.signal]);
         try {
             let first = true;
-            for await (const update of current.updates(conversation().cursor, signal)) {
+            for await (const update of current.updates(conversation().cursor, over)) {
                 if (signal.aborted) return;
                 pause = 0;
                 deaf();
                 receive(update, first);
-                if (first) deliverNow();
+                if (first) {
+                    deliverNow();
+                    content ||= leaving === current.route;
+                    leaving = null;
+                    if (!content) void better(current, over).then((yes) => yes && swap.abort());
+                }
                 first = false;
             }
         } catch (error) {
@@ -450,6 +475,11 @@ async function follow(current: Bot, signal: AbortSignal): Promise<void> {
             if (outdated) problemNow.set(message!);
         }
         if (signal.aborted) return;
+        if (swap.signal.aborted) {
+            leaving = current.route;
+            continue;
+        }
+        swap.abort();
         linkNow.set('lost');
         // 也许是那台电脑换了 IP，听它现在在哪里
         if (untracked(isLocal)) {

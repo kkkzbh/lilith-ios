@@ -385,6 +385,47 @@ test('图片先选好，提交时才上传', async () => {
     expect(acted(app)).toEqual([{ act: 'sticker', values: ['f7'] }]);
 });
 
+test('她做的网页点了放大看，占满窗口', async () => {
+    const page = item(CARD, {
+        ...NOTHING,
+        kind: 'card',
+        card: { kind: 'page', title: '倒计时', blocks: [], html: '/api/app/v1/cards/3' },
+    });
+    const app = await paired({
+        [`GET ${API}/stream*`]: showing(page),
+        [`GET ${API}/cards/3`]: { body: '<p>3 天</p>' },
+    });
+    await app.press('text:放大看');
+    await app.waitFor('text:在呢', { state: 'gone' });
+    await app.back();
+    await app.waitFor('text:放大看');
+});
+
+test('品牌规定样子的按钮画着它的标志，点了照样做', async () => {
+    const act = 'settings/chatgpt/start';
+    const app = await paired({
+        [`GET ${API}/stream*`]: showing(
+            panel([
+                {
+                    kind: 'buttons',
+                    buttons: [
+                        {
+                            label: 'Continue with ChatGPT',
+                            act,
+                            tone: 'brand',
+                            mark: { light: '<svg/>' },
+                        },
+                    ],
+                },
+            ]),
+        ),
+        [`POST ${API}/act`]: { body: {} },
+    });
+    await app.press('text:Continue with ChatGPT');
+    await app.waitUntil(() => acted(app).length === 1);
+    expect(acted(app)).toEqual([{ act, values: [] }]);
+});
+
 test('她做的网页下载失败时说明原因，能再试', async () => {
     let asked = 0;
     const page = item(CARD, {
@@ -455,7 +496,7 @@ test('每一种块都画得出来，不认识的不画、提醒更新', async ()
             ],
         },
         { kind: 'link', label: '公告原文', url: 'https://example.com/news' },
-        { kind: 'web', label: '在网页里管理', path: '/agent/?app#settings' },
+        { kind: 'takeover', label: '打开接管窗口', act: 'done' },
         {
             kind: 'pick',
             label: '挑过的',
@@ -491,7 +532,7 @@ test('每一种块都画得出来，不认识的不画、提醒更新', async ()
         '到周日',
         '成绩.pdf',
         '公告原文',
-        '在网页里管理',
+        '打开接管窗口',
         '选项一',
         '更新 App 才能看到全部内容',
     ]) {

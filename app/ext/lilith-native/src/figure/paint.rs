@@ -539,7 +539,7 @@ impl Painter {
     }
 }
 
-/// 头像怎么摆：画面是正方形，边长是圆框直径的 1.5 倍，圆框贴着底边居中，和网页的 `figure.ts` 一样。
+/// 头像怎么摆：画面是正方形，边长是圆框直径的 1.5 倍，圆框贴着底边居中，和装皮肤的脚本画静态图时一样。
 pub fn framed([x, y, radius]: [f32; 3], [width, height]: [u32; 2]) -> Camera {
     let side = width.min(height).max(1) as f32;
     let unit = side / (radius * 3.0);

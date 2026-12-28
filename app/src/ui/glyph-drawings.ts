@@ -1,6 +1,6 @@
 /**
- * 成列的小号图标的形状，取自 Phosphor 2.1.1（MIT，许可全文见网页的 `assets/glyphs/LICENSE`），和网页的
- * `assets/glyphs/*.svg` 是同一套。打包只收 App 目录里的文件，浅影又要另外上色，所以抄成路径放在这里。
+ * 成列的小号图标的形状，取自 Phosphor 2.1.1（<https://github.com/phosphor-icons/core>，MIT，许可全文见
+ * `licenses/phosphor-icons.txt`）。浅影要另外上色，所以抄成路径放在这里。
  */
 import type { GlyphName } from '../../../src/host/view/glyphs';
 

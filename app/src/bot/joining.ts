@@ -1,6 +1,6 @@
 /**
  * 连到一个 Bot：扫到的二维码、网页上点开的链接里带着一次性的码，拿它就连上；填的、局域网里挑的只有服务器地址，就申请，
- * 显示配对码，等对方在已经连着的设备上批准。
+ * 显示配对码，等对方在已经连着的设备上批准。网页上还能用密码。
  */
 import { signal } from 'nsh';
 import { account } from './account';
@@ -12,7 +12,9 @@ import {
     apply,
     BotError,
     hostOf,
+    logIn,
     pair,
+    type Password,
     reachable,
     unpair,
     UNREACHABLE,
@@ -69,13 +71,28 @@ export function isJoining({ base, code }: Address): boolean {
  *
  * @returns 没连上的原因，也在 {@link trouble} 里；连上了，或者不用等这一次的结果了时为 null。
  */
-export async function join(address: Address): Promise<Trouble | null> {
+export async function join(address: Address, name = deviceName()): Promise<Trouble | null> {
+    const { code } = address;
     if (isJoining(address)) return null;
+    return attempt(address, (mine, base) =>
+        code === null ? allowed(mine, base, name) : pair(base, code, name),
+    );
+}
+
+/** 网页上定下密码，或者用密码登录，其余同 {@link join}。 */
+export const joinWith = (base: string, name: string, how: Password): Promise<Trouble | null> =>
+    attempt({ base, code: null, others: [] }, () => logIn(base, name, how));
+
+/** `get` 从连得上的那个地址拿到密钥。 */
+async function attempt(
+    address: Address,
+    get: (mine: Attempt, base: string) => Promise<Account>,
+): Promise<Trouble | null> {
     giveUp();
     const mine: Attempt = { address, stop: new AbortController() };
     goingNow.set(mine);
     troubleNow.set(null);
-    const problem = await enterWith(mine);
+    const problem = await enterWith(mine, get);
     if (goingNow() !== mine) return null;
     goingNow.set(null);
     waitingNow.set(null);
@@ -93,13 +110,16 @@ export function giveUp(): void {
 const NOT_WANTED: Trouble = { text: '不连了' };
 
 /** 不等了、密钥存不下来的，让那边把刚加上的这台设备去掉。 */
-async function enterWith(mine: Attempt): Promise<Trouble | null> {
-    const { base: first, code, others } = mine.address;
+async function enterWith(
+    mine: Attempt,
+    get: (mine: Attempt, base: string) => Promise<Account>,
+): Promise<Trouble | null> {
+    const { base: first, others } = mine.address;
     let base = first;
     let next: Account;
     try {
         base = await reachable([first, ...others], mine.stop.signal);
-        next = code === null ? await allowed(mine, base) : await pair(base, code, deviceName());
+        next = await get(mine, base);
     } catch (error) {
         return { text: whyNot(error, base), again: !(error instanceof BotError) };
     }
@@ -109,9 +129,9 @@ async function enterWith(mine: Attempt): Promise<Trouble | null> {
 }
 
 /** 申请，等到批准为止；等的时候断了网就接着问，到期由 Bot 说。 */
-async function allowed(mine: Attempt, base: string): Promise<Account> {
+async function allowed(mine: Attempt, base: string, name: string): Promise<Account> {
     const stop = mine.stop.signal;
-    const { ticket, code, qr } = await apply(base, deviceName(), stop);
+    const { ticket, code, qr } = await apply(base, name, stop);
     stop.addEventListener('abort', () => withdraw(base, ticket));
     // 申请的工夫里已经不要了
     if (stop.aborted) withdraw(base, ticket);

@@ -137,7 +137,7 @@ test('拖出屏幕的拉回来一点，下次打开还在那里、还是那么�
     expect(at(again, 'foot')).toBe('30,612 1080');
 });
 
-const skin = '/api/agent/v1/portrait/v1/app/';
+const skin = '/api/app/v1/portrait/v1/app/';
 const LIFE = { looks: {}, lines: {}, topics: [], trinkets: {} };
 const portrait = {
     figure: `${skin}figure.bin`,
