@@ -8,5 +8,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo build --quiet --manifest-path hear/Cargo.toml
       - run: |
-          (sleep 3; dns-sd -R 莉莉丝 _lilith._tcp local 5145 id=s-1 host=书房 >/dev/null & echo $! > pid; sleep 7; kill $(cat pid)) &
+          sw_vers; ifconfig | grep "inet "
+          dns-sd -B _lilith._tcp local > b.txt 2>&1 & B=$!
+          (sleep 3; dns-sd -R 莉莉丝 _lilith._tcp local 5145 id=s-1 host=书房 > r.txt 2>&1 & echo $! > pid; sleep 8; kill $(cat pid)) &
           hear/target/debug/hear
+          kill $B; echo "== 对照 -B"; cat b.txt; echo "== -R"; cat r.txt
