@@ -9475,7 +9475,7 @@ index eb4eda4bf..e5f5c48ed 100644
      component::{ComponentContext, ComponentFactory, Components, NativeComponent},
      image::AssetBase,
 diff --git a/crates/nsh-platform-ios/src/mount.rs b/crates/nsh-platform-ios/src/mount.rs
-index 78bbee34d..a94c8bc0c 100644
+index 78bbee34d..3680e3b85 100644
 --- a/crates/nsh-platform-ios/src/mount.rs
 +++ b/crates/nsh-platform-ios/src/mount.rs
 @@ -521,6 +521,40 @@ fn set_pan(view: &UIView, shift: CGFloat, motion: KeyboardMotion, mtm: MainThrea
@@ -9531,7 +9531,18 @@ index 78bbee34d..a94c8bc0c 100644
      /// Height of the software keyboard over the surface.
      keyboard: f32,
      /// How the keyboard last moved (`LayoutCurve::Keyboard`).
-@@ -1052,6 +1091,8 @@ impl Mounter {
+@@ -923,6 +962,10 @@ pub(crate) struct Mounter {
+     /// the pans of the scroll views and the swipe back of the stacks around
+     /// it.
+     blocked_gestures: Vec<Retained<UIGestureRecognizer>>,
++    /// Scroll views this batch gave a frame without an animation, to put in
++    /// range once their content's size is in too ([`Mounter::land_in_range`]),
++    /// and whether UIKit began to slide them there.
++    resized_scrolls: Vec<(NodeId, bool)>,
+     /// Vertical scroll views whose content size arrived in this batch. Judge
+     /// the final size once per view. A batch applies a scroll view's content
+     /// size before the frames of the children it measures (`ScrollContent` is
+@@ -1052,6 +1095,8 @@ impl Mounter {
              mac_idiom: UIDevice::currentDevice(mtm).userInterfaceIdiom()
                  == UIUserInterfaceIdiom::Mac,
              focused: None,
@@ -9540,29 +9551,63 @@ index 78bbee34d..a94c8bc0c 100644
              keyboard: 0.0,
              keyboard_motion: KeyboardMotion {
                  start: f64::NEG_INFINITY,
-@@ -1312,6 +1353,29 @@ impl Mounter {
+@@ -1101,6 +1146,7 @@ impl Mounter {
+             touch_trackers: Vec::new(),
+             touch_listeners: 0,
+             blocked_gestures: Vec::new(),
++            resized_scrolls: Vec::new(),
+             content_sizes: Default::default(),
+             narrowed: Vec::new(),
+             frames_applied: false,
+@@ -1157,8 +1203,18 @@ impl Mounter {
+         let mut backdrop_changed = false;
+         for item in batch.items {
+             backdrop_changed = backdrop_changed || self.affects_backdrop(&item);
++            // A scroll the app asked for starts from where the view lands.
++            if let MountItem::Command { id, .. } = &item
++                && let Some(at) = self.resized_scrolls.iter().position(|(one, _)| one == id)
++            {
++                let (id, sliding) = self.resized_scrolls.swap_remove(at);
++                self.land_in_range(id, sliding);
++            }
+             animation_changed |= self.apply_item(item, &initial_inputs);
+         }
++        for (id, sliding) in std::mem::take(&mut self.resized_scrolls) {
++            self.land_in_range(id, sliding);
++        }
+         if !self.dirty_sticky.is_empty() {
+             let mut dirty = std::mem::take(&mut self.dirty_sticky);
+             for id in dirty.drain() {
+@@ -1312,6 +1368,36 @@ impl Mounter {
          self.follow_background();
      }
  
-+    /// Puts `scroll`, whose viewport grew past the end of its content at
-+    /// once, on that end. UIKit would slide there by itself over a third of
-+    /// a second, and to the end as it was when it began: a row arriving
-+    /// meanwhile moves the end on, and the view rests short of it. A
-+    /// viewport that grows in a layout animation or along the keyboard is
-+    /// left to UIKit, which clamps along that animation, and so is a scroll
-+    /// the user's finger owns.
-+    fn land_in_range(&self, scroll: &UIScrollView) {
++    /// Puts scroll view `id`, whose viewport grew past the end of its
++    /// content at once, on that end. UIKit would slide there by itself over a
++    /// third of a second, and to the end as it was when it began: a row
++    /// arriving meanwhile moves the end on, and the view rests short of it.
++    /// A row arriving in the same batch moves it on too, so this waits for the
++    /// content's size, which comes after the frame. A viewport that grows in
++    /// a layout animation or along the keyboard is left to UIKit, which clamps
++    /// along that animation, and so is a scroll the user's finger owns.
++    ///
++    /// `sliding`: the frame alone put the view past the end of the content it
++    /// had, so UIKit slides it to that end, which may not be the end any more.
++    fn land_in_range(&self, id: NodeId, sliding: bool) {
++        let Some(Slot {
++            native: Native::Scroll(scroll),
++            ..
++        }) = self.slot(id)
++        else {
++            return;
++        };
 +        if scroll.isTracking() || scroll.isDragging() || scroll.isDecelerating() {
 +            return;
 +        }
-+        let offset = scroll.contentOffset();
-+        let end = scroll_end(
-+            scroll.contentSize(),
-+            scroll.adjustedContentInset(),
-+            scroll.bounds().size,
-+        );
-+        let landed = CGPoint::new(offset.x.min(end.x), offset.y.min(end.y));
-+        if landed != offset {
++        let end = past_end(scroll);
++        if sliding || end.is_some() {
++            // Setting the offset the view has ends the slide too.
++            let landed = end.unwrap_or_else(|| scroll.contentOffset());
 +            self.target.set_offset(scroll, landed, false);
 +        }
 +    }
@@ -9570,7 +9615,7 @@ index 78bbee34d..a94c8bc0c 100644
      /// Narrows the content size of a vertical scroll view to its width when
      /// nothing inside reaches past it — a stale extent left by an earlier
      /// layout makes the page pan sideways over nothing. Judged here, after
-@@ -1383,8 +1447,11 @@ impl Mounter {
+@@ -1383,8 +1469,11 @@ impl Mounter {
          }
      }
  
@@ -9584,7 +9629,7 @@ index 78bbee34d..a94c8bc0c 100644
      fn focused_caret_moved(&self) {
          let Some(id) = self.focused else { return };
          let Some(Slot {
-@@ -1395,16 +1462,57 @@ impl Mounter {
+@@ -1395,16 +1484,57 @@ impl Mounter {
          else {
              return;
          };
@@ -9647,17 +9692,35 @@ index 78bbee34d..a94c8bc0c 100644
          }
      }
  
-@@ -1936,6 +2044,9 @@ impl Mounter {
-                         }
-                         _ => {
-                             set_frame(view, frame);
-+                            if let Native::Scroll(scroll) = &s.native {
-+                                self.land_in_range(scroll);
-+                            }
-                             false
-                         }
-                     };
-@@ -2702,13 +2813,10 @@ impl Mounter {
+@@ -1906,6 +2036,7 @@ impl Mounter {
+                     self.placed.push(id);
+                 }
+                 let followed = self.follow_content(id, content, update.is_some());
++                let mut resized = None;
+                 if let Some(s) = self.slot(id) {
+                     let view = s.native.view();
+                     let from = view.bounds().size;
+@@ -1950,6 +2081,11 @@ impl Mounter {
+                         video.layout();
+                     }
+                     let image = matches!(s.native, Native::Image(_));
++                    // How far the content reaches is not known yet: its size
++                    // comes after the frame.
++                    if !moves && let Native::Scroll(scroll) = &s.native {
++                        resized = Some((id, past_end(scroll).is_some()));
++                    }
+                     let view = view.retain();
+                     if s.decor.sized() || followed.is_some() {
+                         if moves {
+@@ -1977,6 +2113,7 @@ impl Mounter {
+                         self.queue_sharper_image(id);
+                     }
+                 }
++                self.resized_scrolls.extend(resized);
+                 // A non-center `transformOrigin` depends on the view's bounds size.
+                 if let Some(s) = self.slot_mut(id)
+                     && s.style.transform_origin != nsh_core::TransformOrigin::CENTER
+@@ -2702,13 +2839,10 @@ impl Mounter {
              }
              (Command::ScrollTo { x, y, animated }, Native::Scroll(scroll)) => {
                  let inset = scroll.adjustedContentInset();
@@ -9674,7 +9737,7 @@ index 78bbee34d..a94c8bc0c 100644
                  );
                  self.target.scroll_applied(id);
                  self.target.set_offset(scroll, offset, animated);
-@@ -3368,11 +3476,16 @@ impl Mounter {
+@@ -3368,11 +3502,16 @@ impl Mounter {
              }) => {
                  let editor = input.editor_view();
                  let rect = editor.convertRect_toView(editor.bounds(), Some(&scroll));
@@ -9696,7 +9759,7 @@ index 78bbee34d..a94c8bc0c 100644
              }
              _ => None,
          };
-@@ -8159,6 +8272,15 @@ fn end_frame_animations(view: &UIView) {
+@@ -8159,6 +8298,28 @@ fn end_frame_animations(view: &UIView) {
      }
  }
  
@@ -9707,6 +9770,19 @@ index 78bbee34d..a94c8bc0c 100644
 +        (content.width + inset.right - viewport.width).max(-inset.left),
 +        (content.height + inset.bottom - viewport.height).max(-inset.top),
 +    )
++}
++
++/// Where `scroll` rests when its offset is past the end of its content; none
++/// when it is not.
++fn past_end(scroll: &UIScrollView) -> Option<CGPoint> {
++    let offset = scroll.contentOffset();
++    let end = scroll_end(
++        scroll.contentSize(),
++        scroll.adjustedContentInset(),
++        scroll.bounds().size,
++    );
++    let landed = CGPoint::new(offset.x.min(end.x), offset.y.min(end.y));
++    (landed != offset).then_some(landed)
 +}
 +
  /// Sets a frame through `bounds` + `center`: `frame` is undefined for
@@ -28823,20 +28899,21 @@ index b991ebe9e..68b0c60ff 100644
  | Window state (`nsh/desktop`'s `WindowRef.state()`, `displays`, `setPlacement`) | `window_state.rs` | The window's move, resize, (de)miniaturize, full screen and screen notifications read its state again into the environment, which the engine holds back until a move stops; the displays are `NSScreen.screens`, in NSH's screen coordinates (the primary screen's top left, `y` down), sent before the app starts and again when the screens change, each with an id that stays from one launch to the next and its notch as a cutout (`NSScreen`'s auxiliary top areas and safe area); `setPlacement` restores the frame, then zooms or enters full screen; `hide()` (and a main window kept alive on close) takes a full screen window out of full screen first and orders it out once it is back on its desktop, so its space goes with it; AppKit ignores `toggleFullScreen:` while full screen animates, so a hide, `setMode` or `setPlacement` asked for then waits for the animation's end, and the last mode or placement asked for applies then (`FullScreenHide`) |
  | Windows (`nsh/desktop`'s `<Window>`, `Window.open`, `WindowRef`) | `window.rs` | Every window renders from the surface's one engine. A window of the app's own is a dialog root the core sends `OpenWindow` for: it leaves the main window's modals and becomes the content of a window of its own, its size the root's, its input routed to the surface with that root as the one events are picked in, shown once its first frame is in (focused, when the app called `focus()` meanwhile: `Window.open(..).focus()`). Kinds pick the class: `normal` and `dialog` are `NshWindow`s (a dialog is a child window of its parent; a modal one holds its parent's input), `panel` an `NSPanel` with the small title bar, `popup` and `overlay` borderless panels (an overlay ignores the mouse; a `pointerEvents: "box-none"` window takes it only over its views, as the input's picking finds them with the root aside: `box_none.rs`; a host's window the app is embedded in is left as it is); a panel whose `activate` attribute is false (the default of `panel` and `overlay`, not of `popup`) is non-activating (`NonactivatingPanel`) and never activates the app. `SetAttributes` maps each attribute onto the window (style mask, content size limits and aspect ratio, level, collection behavior, `NSVisualEffectView` backdrops, sharing type, document edited, represented URL, tabbing), the same code for the main window; requests are intents (`setMode` zooms or enters full screen, `requestAttention` asks the app's Dock icon); one whose AppKit call resizes the window within it (a mode, a placement, an animated `setBounds`) applies on the main queue's next turn, after the batch that asked for it, and the requests asked for after it wait behind it, so they keep their order. Each window reports its state (moves and resizes once they settle) and its hidden title bar's area on its root; `SetContentSize` (`sizeToContent`) sizes the content area (clamped to `minSize`/`maxSize` and the window's level-appropriate screen area), keeping the top left corner unless a window that started inside its screen area would grow past the bottom edge, in which case it shifts upward within that area. Popups the core places in a window's root, and dialogs presented in a window (`ModalConfig.window`), show in that window (those of its first render, presented in the batch that opens it before it is a window, move to it when it opens): their sizing, focus, Escape and back follow the window the key is in, and so do the app's shortcuts, sheets (alerts, open and save panels) and context menus. The close, Escape and blur policies are held natively and answered on the main thread; the app hears of them afterwards (the main window's close press waits briefly for the app's turn). `windowControl` views act as the window's buttons (and read as them to VoiceOver), `windowResize` views resize the window by their edge. AppKit's Dock lists apps, not windows: `taskbar` is the Window menu and Cmd+`, `progress` the app's Dock tile (the last window that set one), and `requestAttention` bounces the app's icon |
 diff --git a/docs/dev/pitfalls.md b/docs/dev/pitfalls.md
-index c2ce93b58..46a4d750a 100644
+index c2ce93b58..ea231846b 100644
 --- a/docs/dev/pitfalls.md
 +++ b/docs/dev/pitfalls.md
-@@ -164,6 +164,9 @@ Things that were found the hard way. Read the section of the area you change bef
+@@ -164,6 +164,10 @@ Things that were found the hard way. Read the section of the area you change bef
    follows its end, a bottom-aligned one too, takes itself for no further than the end it last anchored to
    (`ListState::clamp_to_anchored_end`).
    It sends no scroll for the growth itself: that would jump ahead of the frame's animation.
 +  A viewport that grows at once, without an animation, the iOS backend puts on the content's end itself, in the same
 +  mount (`Mounter::land_in_range`): UIKit would slide there over a third of a second, to the end as it was when it began,
-+  and a row that arrives meanwhile leaves the list short of its end.
++  and a row that arrives meanwhile leaves the list short of its end. It does so after the content's size: a row that
++  arrives in the same mount moves the end on, and the core counts the offset from there.
  - **Scroll reports can predate the core's own scrolls**: each report carries how many `ScrollBy` / list `ScrollTo` the view
    has applied (`EngineControl::scroll(.., applied)`), and the core adds the ones still pending; otherwise a stale offset
    moves the window (and fires `onLoadMore`) backwards.
-@@ -1199,8 +1202,14 @@ Things that were found the hard way. Read the section of the area you change bef
+@@ -1199,8 +1203,14 @@ Things that were found the hard way. Read the section of the area you change bef
    GLSL 4.20 on, and wgpu-hal sets the slots itself only where it finds no compute shaders, the extension included. So
    every uniform block and texture of a program reads slot 0: a shader's own uniforms come from the built-ins' buffer,
    and each of its pictures is the content's, which a transition has none of, so it draws nothing. No error says so. The
@@ -28852,7 +28929,7 @@ index c2ce93b58..46a4d750a 100644
  - **inotify reports reads** (`Access` events), FSEvents does not: file watchers (`nsh dev`, `cargo run`'s xtask) ignore
    `Access` events, or the build's own reads of the sources start the next build, forever. inotify also reports paths
    under the watched one as given: watch a canonical path (a `..` in it makes every path look like a dot entry).
-@@ -1253,6 +1262,11 @@ Things that were found the hard way. Read the section of the area you change bef
+@@ -1253,6 +1263,11 @@ Things that were found the hard way. Read the section of the area you change bef
    the web view.
  - **WebKitGTK's `decide-policy` does not say which frame a navigation is for** (`WebKitNavigationAction` has no main
    frame flag, and subframe navigations come through it too): a policy decided there applies to frames as well.
@@ -28864,7 +28941,7 @@ index c2ce93b58..46a4d750a 100644
  - **GTK delivers pointer events by allocation**, ignoring NSH's clipping (`overflow: hidden` in `snapshot`), `hidden`
    and `pointerEvents`: a hosted widget (a web view's page) gets clicks and wheels outside what is drawn of it unless
    the root's capture controller stops them (`input.rs`'s `shields_page`).
-@@ -1261,6 +1275,10 @@ Things that were found the hard way. Read the section of the area you change bef
+@@ -1261,6 +1276,10 @@ Things that were found the hard way. Read the section of the area you change bef
    root again when its size is the one it had. The main window's state reads it shown once it is sized
    (`window::report_once_sized`, from its `map`), and an app whose window starts hidden is laid out at the window's
    default size (`window::launch_hidden`).

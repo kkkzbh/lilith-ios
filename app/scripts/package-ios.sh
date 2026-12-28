@@ -7,12 +7,12 @@
 #   --host  打的是调试用的外壳 Host.ipa：界面从这台电脑上的 `nsh dev App.tsx --server-only` 来，改了就生效
 #
 # iPhone 的程序只能在苹果的机器上编译，用的是一个公开仓库里的 GitHub Actions（怎么编见 app/ios）：传上去的代码、编译日志
-# 和编好的 App 谁都看得到。莉莉丝的素材和图标不传上去，编好取回来再在这里放进去。NSH_SOURCE 指明我们改过的那份 nsh 在哪里。
+# 和编好的 App 谁都看得到。莉莉丝的素材和图标不传上去，编好取回来再在这里放进去。我们改过的那份 nsh 和 nsh.sh 用的是同一份。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 repository=${LILITH_IOS_REPOSITORY:-kkkzbh/lilith-ios}
-nsh=${NSH_SOURCE:?用 NSH_SOURCE 指明改过的 nsh 源码}
+nsh=${NSH_SOURCE:-${XDG_CACHE_HOME:-$HOME/.cache}/bot/nsh-fork}
 full=false what=app server=()
 while (($#)); do
     case $1 in

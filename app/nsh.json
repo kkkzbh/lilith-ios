@@ -62,31 +62,7 @@
             "NSLocalNetworkUsageDescription": "连接同一局域网里的 Lilith",
             "NSBonjourServices": ["_lilith._tcp"],
             "NSPhotoLibraryAddUsageDescription": "把对话里的图片和视频存进相册",
-            "NSAppTransportSecurity": {
-                "NSAllowsLocalNetworking": true,
-                "NSExceptionDomains": {
-                    "ts.net": {
-                        "NSIncludesSubdomains": true,
-                        "NSExceptionAllowsInsecureHTTPLoads": true
-                    },
-                    "lan": {
-                        "NSIncludesSubdomains": true,
-                        "NSExceptionAllowsInsecureHTTPLoads": true
-                    },
-                    "internal": {
-                        "NSIncludesSubdomains": true,
-                        "NSExceptionAllowsInsecureHTTPLoads": true
-                    },
-                    "home.arpa": {
-                        "NSIncludesSubdomains": true,
-                        "NSExceptionAllowsInsecureHTTPLoads": true
-                    },
-                    "10.0.0.0/8": { "NSExceptionAllowsInsecureHTTPLoads": true },
-                    "100.64.0.0/10": { "NSExceptionAllowsInsecureHTTPLoads": true },
-                    "172.16.0.0/12": { "NSExceptionAllowsInsecureHTTPLoads": true },
-                    "192.168.0.0/16": { "NSExceptionAllowsInsecureHTTPLoads": true }
-                }
-            },
+            "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true },
             "UIBackgroundModes": ["fetch"],
             "NSSupportsLiveActivities": true,
             "BGTaskSchedulerPermittedIdentifiers": ["cn.kkkzbh.lilith.refresh"],
