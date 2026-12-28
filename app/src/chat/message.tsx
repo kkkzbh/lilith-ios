@@ -313,7 +313,7 @@ function MessageActions(props: Of & { children: () => JSX.Element }) {
     return <Actions actions={actions()}>{props.children}</Actions>;
 }
 
-/** 文字和附件。 */
+/** 文字和附件。按住文字弹的是对这句话能做的，附件各有各的，所以只包着文字，按住时浮起来的也只有它。 */
 function Words(props: Of) {
     const mine = () => props.item().side === 'mine';
     const marked = computed(() => isMarked(props.item()));
@@ -324,12 +324,12 @@ function Words(props: Of) {
               ? 'text-[15px] leading-[22px] text-mine-foreground'
               : 'text-[15px] leading-[23px] text-theirs-foreground';
     return (
-        <MessageActions item={props.item}>
-            {() => (
-                <View class={`max-w-full gap-[6px] ${mine() ? 'items-end' : 'items-start'}`}>
-                    <Attachments files={props.item().files} end={mine()} />
-                    <If when={props.item().text}>
-                        {(text) => (
+        <View class={`max-w-full gap-[6px] ${mine() ? 'items-end' : 'items-start'}`}>
+            <Attachments files={props.item().files} end={mine()} />
+            <If when={props.item().text}>
+                {(text) => (
+                    <MessageActions item={props.item}>
+                        {() => (
                             <Bubble
                                 tone={mine() ? 'mine' : 'theirs'}
                                 hidden={isFlying(props.item().id)}
@@ -354,10 +354,10 @@ function Words(props: Of) {
                                 </If>
                             </Bubble>
                         )}
-                    </If>
-                </View>
-            )}
-        </MessageActions>
+                    </MessageActions>
+                )}
+            </If>
+        </View>
     );
 }
 
@@ -369,7 +369,7 @@ function Voice(props: Of) {
             {() => (
                 <Bubble tone="theirs">
                     <Press
-                        accessibilityLabel={on() ? '停下' : '播放语音'}
+                        accessibilityLabel={`${on() ? '停下' : '播放'}语音：${props.item().text}`}
                         onPress={() => void toggleVoice(props.item())}
                         class="flex-row items-center gap-[10px] rounded-[15px] active:opacity-70"
                     >

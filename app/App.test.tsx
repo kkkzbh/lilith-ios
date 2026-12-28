@@ -246,14 +246,14 @@ test('放着语音时她只写出来不出声；她正说着时放语音，马�
             .audio()
             .filter(({ command }) => command === 'resume' || command === 'close')
             .map(({ command, src }) => `${command} ${src.match(/(语音|due)\.\w+$/)?.[0]}`);
-    await app.press('label:播放语音');
+    await app.press('label:/^播放语音/');
     await app.waitFor('text:时间到啦');
     await app.wait(100);
     expect(heard()).toEqual(['resume 语音.wav']);
 
-    await app.press('label:停下');
+    await app.press('label:/^停下语音/');
     await app.waitUntil(() => heard().includes('resume due.mp3'));
-    await app.press('label:播放语音');
+    await app.press('label:/^播放语音/');
     await app.waitUntil(() => heard().length === 5);
     expect(heard().slice(1)).toEqual([
         'close 语音.wav',

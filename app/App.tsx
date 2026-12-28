@@ -12,6 +12,7 @@ import { BesideWindow } from './src/figure/paper';
 import { FigureWindow } from './src/figure/window';
 import { startPortrait } from './src/portrait/live';
 import { dockDrawn } from './src/chat/dock';
+import { Upright } from './src/pages/frame';
 import { startInvitations } from './src/pages/invited';
 import { LockedPage, WaitingPage } from './src/pages/locked-page';
 import { PairPage } from './src/pages/pair-page';
@@ -49,11 +50,13 @@ function App() {
             </If>
             <If when={!account() || (joined() && !drawn())}>
                 <View class="absolute inset-0 z-50">
-                    <If when={!reading()} else={<WaitingPage />}>
-                        <If when={locked()} else={<PairPage />}>
-                            {(problem) => <LockedPage problem={problem()} />}
+                    <Upright>
+                        <If when={!reading()} else={<WaitingPage />}>
+                            <If when={locked()} else={<PairPage />}>
+                                {(problem) => <LockedPage problem={problem()} />}
+                            </If>
                         </If>
-                    </If>
+                    </Upright>
                 </View>
             </If>
         </View>

@@ -70,6 +70,14 @@ impl Away {
         let _ = doing;
     }
 
+    /// 离开以后，编号是 `ids` 的几条停下不送了，系统也没在替它们送：不再等它们，发一条通知。`name` 是 Bot 的名字。
+    pub fn stranded(name: String, ids: Vec<String>) {
+        #[cfg(target_os = "ios")]
+        ios::stranded(name, ids);
+        #[cfg(not(target_os = "ios"))]
+        let _ = (name, ids);
+    }
+
     /// 向 Bot 重新要一遍接下来的提醒，交给系统的闹钟。
     pub fn remind() {
         #[cfg(target_os = "ios")]

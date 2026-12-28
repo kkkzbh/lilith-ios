@@ -214,6 +214,12 @@ export const origin = computed(() => conversation().origin);
 export const unsent = computed<readonly string[]>(() =>
     outgoing().flatMap(({ item, failure }) => (failure === null ? [item.id] : [])),
 );
+/** 停下不送了的消息的编号。 */
+export const halted = computed<readonly string[]>(() =>
+    outgoing().flatMap(({ item, failure }) => (failure === null ? [] : [item.id])),
+);
+/** 有一条正在送，或者交给系统送着。 */
+export const delivering = () => sending() !== null;
 /** 有没有等着对方回应的事。 */
 export const asking = computed(() =>
     conversation().items.some(({ card }) => card?.until !== undefined && card.until > botNow()),
@@ -270,17 +276,20 @@ export function connected(): Bot {
     return untracked(bot)!;
 }
 
+const overNow = signal<Accessor<boolean>>(() => true);
+/** 看不见以后，系统也不再给工夫了，见 `Away.over`。 */
+export const stopping = () => overNow()();
+
 /** 从打开 App 起一直跟着连上的 Bot 走。在界面的入口里叫一次。 */
 export function startChat(): void {
     const unpacked = unpack();
-    const over = signal<Accessor<boolean>>(() => true);
-    void Away.over().then((read) => over.set(read));
+    void Away.over().then((read) => overNow.set(read));
     /**
      * 手机上看不见、系统也不再给工夫时不连：连接会被掐断，回到前台再接着补。电脑上最小化了也连着，好提醒新到的话。换了
      * 网络、电脑睡醒了都重新连。
      */
     const reach = computed(() =>
-        lifecycle() === 'background' && over()() && !platform.desktop
+        lifecycle() === 'background' && stopping() && !platform.desktop
             ? null
             : `${network().kind} ${wakeCount()}`,
     );
@@ -482,6 +491,7 @@ function forget(mine: Draft): void {
     write(mine);
     unfinished.set([]);
     void tidy(mine.files);
+    agentNow.set(null);
     startOver();
     void Storage.setItem(STORED, JSON.stringify({ base: null, draft: mine } satisfies Left));
     forgetDownloads();

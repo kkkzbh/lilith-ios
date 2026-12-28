@@ -315,3 +315,82 @@ test('被断开时写了没发出去的留着，说清原因，再连上接着�
     await again.waitFor('text:在呢');
     expect(again.value('label:消息')).toBe('明天提醒我交作业');
 });
+
+/** 手机的扫码页上，相机认出了一个码。 */
+async function scan(app: App, text: string): Promise<void> {
+    for (let id = 1; id < 400; id += 1) {
+        let name;
+        try {
+            name = app.nativeProps(`view:${id}`)?.name;
+        } catch {
+            continue; // 是 App 自己画的
+        }
+        if (name === 'lilith.scanner') return app.nativeEvent(`view:${id}`, 'code', { text });
+    }
+    throw new Error('没有在扫码');
+}
+/** iPhone 18 Pro Max 竖着拿。 */
+const PHONE = {
+    platform: 'ios',
+    width: 440,
+    height: 956,
+    safeArea: { top: 62, bottom: 34 },
+} as const;
+
+test('手机上扫了码、Bot 一直不回答时能取消；码移开再对准才又连', async () => {
+    const asked: string[] = [];
+    const app = await start(
+        {
+            [`POST ${API}/pair`]: (request) => {
+                asked.push(request.url);
+                return { status: 201, body: {}, delay: 60_000 };
+            },
+        },
+        { ...PHONE, clock: {} },
+    );
+    const code = `${BASE}/agent/pair#${CODE}`;
+    await scan(app, code);
+    await app.clock!.runFor(1_000);
+    await app.press('text:取消');
+    expect(app.shows('text:/正在连接/')).toBe(false);
+    // 还对着它：相机每次认出都说一声
+    for (let spent = 0; spent < 3_000; spent += 500) {
+        await scan(app, code);
+        await app.clock!.runFor(500);
+    }
+    expect(asked).toHaveLength(1);
+    await app.clock!.runFor(1_500);
+    await scan(app, code);
+    await app.clock!.runFor(100);
+    expect(asked).toHaveLength(2);
+    expect(app.shows('text:取消')).toBe(true);
+});
+
+test('手机上打字填地址，键盘升起来时整页都在，按钮一按就算', async () => {
+    const app = await start({}, { ...PHONE, keyboardHeight: 336, clipboard: '' });
+    await app.press('text:输入地址');
+    const top = app.layout('role:header[连接 Bot]')!.y;
+    await app.wheel('role:header[连接 Bot]', { y: 300 });
+    expect(app.layout('role:header[连接 Bot]')!.y).toBe(top);
+    expect(top).toBeGreaterThan(PHONE.safeArea.top);
+    await app.press('text:粘贴连接地址');
+    await app.waitFor('text:剪贴板里没有地址');
+});
+
+test('iPhone 上没有允许粘贴时说一声', async () => {
+    const app = await start(
+        {},
+        {
+            ...PHONE,
+            modules: {
+                nsh: {
+                    'Clipboard.readText': () => {
+                        throw new Error('the person did not allow the paste');
+                    },
+                },
+            },
+        },
+    );
+    await app.press('text:粘贴连接地址');
+    await app.waitFor('text:没有允许粘贴');
+});

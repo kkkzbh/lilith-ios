@@ -59,11 +59,19 @@ export async function toggleVoice({ id, text, files }: AppItem): Promise<void> {
         next.on('error', ({ message }) => {
             if (player !== next || !playing()?.going) return;
             silence();
-            void attempt('没放出来', () => Promise.reject(new Error(message)));
+            void attempt('没放出来', () => Promise.reject(unplayable(message)));
         });
-        await next.play();
+        await next.play().catch((error: unknown) => {
+            throw unplayable(String(error));
+        });
         if (player === next) playing.set({ id, going: true });
     }
+}
+
+/** 系统说的原因是给程序看的，留在日志里。 */
+function unplayable(why: string): Error {
+    console.warn(`语音放不了：${why}`);
+    return new Error('这段录音坏了，或者这台设备放不了这种声音');
 }
 
 function finished(which: AudioPlayer): void {

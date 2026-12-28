@@ -6,7 +6,16 @@
  *
  * 手机上看不见以后 App 就停下了，由系统帮忙，见原生部分的 `away.rs`；这里只告诉它现在到哪一条了、有没有事在做。
  */
-import { announce, computed, effect, lifecycle, Notifications, platform, untracked } from 'nsh';
+import {
+    announce,
+    cleanup,
+    computed,
+    effect,
+    lifecycle,
+    Notifications,
+    platform,
+    untracked,
+} from 'nsh';
 import { Away } from 'lilith-native';
 import { noticeOf, Unseen } from '../../../src/host/app/notices';
 import { out } from '../figure/desktop';
@@ -15,6 +24,8 @@ import { seeLatest } from '../routes';
 import { account } from './account';
 import {
     agent,
+    delivering,
+    halted,
     lastSent,
     latest,
     loaded,
@@ -23,10 +34,13 @@ import {
     onNews,
     origin,
     owed,
+    stopping,
     unsent,
 } from './chat';
 
 const NOTICE = 'chat';
+/** 这么久没有接着送下一条，就是没在送了；App 停下之前还有一秒。 */
+const BETWEEN_MS = 300;
 /** 通知里最多写这么多句。 */
 const LINES = 4;
 
@@ -83,6 +97,22 @@ function fromSystem(): void {
         effect(() => {
             const [doing, { thinking }, name] = [line(), now(), agent()?.name ?? 'Bot'];
             if (doing !== null) Away.doing({ name, thinking, line: doing, since });
+        });
+    });
+    // 离开以后停下不送的，和 App 要停下时没在送的，不会自己送到
+    effect(() => {
+        if (lifecycle() !== 'background') return;
+        const told = new Set(untracked(halted));
+        effect(() => {
+            const left = stopping() && !delivering() ? unsent() : [];
+            const ids = [...halted(), ...left].filter((id) => !told.has(id));
+            if (ids.length === 0) return;
+            // 前一条送完、下一条开始之间有一瞬间什么也没在送
+            const wait = setTimeout(() => {
+                for (const id of ids) told.add(id);
+                Away.stranded(agent()?.name ?? 'Bot', ids);
+            }, BETWEEN_MS);
+            cleanup(() => clearTimeout(wait));
         });
     });
     // 看不见屏幕的人听得到新来的话；没开旁白时什么也不做

@@ -101,6 +101,7 @@ impl Files {
         };
         let packed: Packed =
             serde_json::from_slice(&index.body).map_err(|error| error.to_string())?;
+        ours().clone_from(&packed.files);
         for name in &packed.files {
             let path = place(name)?;
             if !path.is_file() {
@@ -161,13 +162,34 @@ impl Files {
         Ok(data_uri("", &content))
     }
 
-    /// 删掉所有下载过的。
+    /// 删掉所有下载过的，随包带上的她留着。
     pub fn clear() -> Result<(), String> {
-        match fs::remove_dir_all(folder()) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.to_string()),
-            _ => Ok(()),
+        empty(&folder(), &ours()).map_err(|error| error.to_string())
+    }
+}
+
+/// 随包带上的那些文件的名字，放进缓存以后才有。
+static OURS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn ours() -> MutexGuard<'static, Vec<String>> {
+    OURS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// 清空 `folder`，只留下名字在 `kept` 里的文件。
+fn empty(folder: &Path, kept: &[String]) -> io::Result<()> {
+    let all = match fs::read_dir(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        all => all?,
+    };
+    for one in all {
+        let one = one?;
+        if one.file_type()?.is_dir() {
+            fs::remove_dir_all(one.path())?;
+        } else if !kept.iter().any(|name| one.file_name() == name.as_str()) {
+            fs::remove_file(one.path())?;
         }
     }
+    Ok(())
 }
 
 /// 正在下载的各收到了多少字节。
@@ -394,6 +416,23 @@ mod tests {
                 "README (1)"
             ]
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// 换一个 Bot 时，随包带上的她不用再放一遍。
+    #[test]
+    fn clearing_keeps_what_came_with_the_app() {
+        let root = std::env::temp_dir().join(format!("lilith-clear-{}", std::process::id()));
+        let kept = ["still.png".to_owned()];
+        empty(&root, &kept).unwrap();
+        for name in ["still.png", "f_1", "named/f_1/plan.pdf"] {
+            save(&root.join(name), b"plan").unwrap();
+        }
+        empty(&root, &kept).unwrap();
+        let left: Vec<_> = (fs::read_dir(&root).unwrap())
+            .map(|one| one.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["still.png"]);
         fs::remove_dir_all(root).unwrap();
     }
 

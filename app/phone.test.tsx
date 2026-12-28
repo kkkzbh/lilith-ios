@@ -29,6 +29,9 @@ const stream = (
     },
 });
 
+/** 一张图，内容不重要。 */
+const PIXEL = new Uint8Array([137, 80, 78, 71]);
+
 const native = (modules: Record<string, unknown>) =>
     ({ modules: { 'lilith-native': modules } }) as Partial<OpenOptions>;
 
@@ -316,3 +319,75 @@ for (const [scale, height] of [
         expect(app.layout('label:消息')!.height).toBe(height);
     });
 }
+
+test('隔了一夜回到 App，昨天的话马上写成昨天的', async () => {
+    const night = new Date(2026, 5, 1, 23, 10).getTime();
+    const app = await opened(
+        {
+            [`GET ${API}/stream*`]: {
+                body: frame({ ...FIRST, items: [item(1, { text: '在呢', at: night })] }),
+                open: true,
+            },
+        },
+        { clock: { time: night } },
+    );
+    expect(app.shows('text:23:10')).toBe(true);
+    await app.setLifecycle('background');
+    // 手机睡着时计时器停着不走
+    app.clock!.setSystemTime(new Date(2026, 5, 2, 8, 0));
+    await app.setLifecycle('active');
+    expect(app.shows('text:昨天 23:10')).toBe(true);
+});
+
+test('翻到没下载下来的那张图，说清楚，能再试', async () => {
+    const pictures = [1, 2].map((n): AppFile => {
+        const url = `/api/app/v1/files/g${n}`;
+        const preview = { url: `${url}/preview`, width: 300, height: 200 };
+        return { id: `g${n}`, name: `图${n}.png`, mime: 'image/png', size: 9, url, preview };
+    });
+    let broken = true;
+    const app = await opened({
+        ...stream([{ text: '', files: pictures }]),
+        [`GET ${API}/files/g1*`]: { body: PIXEL },
+        [`GET ${API}/files/g2*`]: () => (broken ? { status: 502 } : { body: PIXEL }),
+    });
+    await app.press('label:图1.png');
+    await app.waitFor('text:1 / 2');
+    await app.scroll('text:没下载下来', 440);
+    await app.waitFor('text:2 / 2');
+    broken = false;
+    await app.press('text:再试一次');
+    await app.waitFor('text:再试一次', { state: 'gone' });
+});
+
+test('离开以后有一条停下不送了，发一条通知，离开前就停下的不提', async () => {
+    const said: unknown[] = [];
+    const app = await opened(
+        {
+            [`POST ${API}/messages`]: {
+                status: 400,
+                body: { error: { code: 'invalid', message: '这条收不下' } },
+                delay: 1_000,
+            },
+        },
+        {
+            clock: {},
+            ...native({
+                'Away.stranded': (name: string, ids: string[]) =>
+                    void said.push([name, ids.length]),
+            }),
+        },
+    );
+    const say = async (words: string) => {
+        await app.type('label:消息', words);
+        await app.press('label:发送');
+    };
+    await say('先说的');
+    await app.clock!.runFor(2_000);
+    await app.waitFor('text:/这条收不下/');
+    await say('后说的');
+    await app.setLifecycle('background');
+    expect(said).toEqual([]);
+    await app.clock!.runFor(3_000);
+    expect(said).toEqual([['小助手', 1]]);
+});

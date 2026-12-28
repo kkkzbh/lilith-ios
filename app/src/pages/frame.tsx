@@ -15,7 +15,7 @@ import {
     View,
     type ViewRef,
 } from 'nsh';
-import { NavPage } from 'nsh/base';
+import { createNavStack, NavPage, NavStack } from 'nsh/base';
 import type { AppButton } from '../../../src/host/app/contract';
 import type { BlockHost } from '../blocks/blocks';
 import { fold, goBack, split } from '../routes';
@@ -26,9 +26,27 @@ import { Press } from '../ui/press';
 /** 有没有系统的标题栏。 */
 export const SYSTEM_HEADER = platform.os === 'ios' || platform.os === 'android';
 
-/** 手机横过来只剩一条，对话和这些页都竖着看；要横着看的是图片和网页，它们自己不写这一项。平板怎么拿都行。 */
-export const UPRIGHT: { readonly supportedOrientations?: 'portrait'[] } =
-    platform.idiom === 'phone' ? { supportedOrientations: ['portrait'] } : {};
+type Held = { readonly supportedOrientations?: ('portrait' | 'landscape')[] };
+const held = (...ways: ('portrait' | 'landscape')[]): Held =>
+    platform.idiom === 'phone' ? { supportedOrientations: ways } : {};
+/** 手机横过来只剩一条，对话和这些页都竖着看。平板怎么拿都行。 */
+export const UPRIGHT = held('portrait');
+/** 图片和网页能横着看。系统照最上面写了这一项的那一页来，不写就跟着下面的对话只能竖着。 */
+export const EITHER_WAY = held('portrait', 'landscape');
+
+/** 对话还没有时的那几页，手机上也竖着看；只有放在一摞页面里的才能这样说。 */
+export function Upright(props: { children: JSX.Element }) {
+    if (platform.idiom !== 'phone') return props.children;
+    return (
+        <NavStack state={createNavStack(['only'])} style={{ flex: 1 }}>
+            {() => (
+                <NavPage headerVisible={false} ios={UPRIGHT}>
+                    {props.children}
+                </NavPage>
+            )}
+        </NavStack>
+    );
+}
 
 export function Frame(props: {
     title: string;

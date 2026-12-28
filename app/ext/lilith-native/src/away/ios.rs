@@ -48,7 +48,7 @@ use serde::Deserialize;
 use tokio::sync::Notify;
 
 use self::island::{Look, Pose};
-use super::{AtWork, Kept, Known, News, Notice, OVER, PRESSED, Ring};
+use super::{AtWork, Kept, Known, News, OVER, PRESSED, Ring};
 use crate::{net, vault};
 
 /// 系统替 App 等着的几个请求，第几个就等到第几句。每个单独一份：一份里的都答了，系统才叫醒 App。
@@ -306,6 +306,33 @@ pub fn doing(doing: Option<AtWork>) {
     });
 }
 
+pub fn stranded(name: String, ids: Vec<String>) {
+    DispatchQueue::main().exec_async(move || {
+        if active() {
+            return;
+        }
+        let (waiting, unseen) = with(|kept| {
+            kept.known.sending.retain(|id| !ids.contains(id));
+            save(kept);
+            let waiting = kept.known.busy || !kept.known.sending.is_empty();
+            (waiting, kept.unseen)
+        });
+        // 交出去的几个还在等这几条送到
+        let before = now_ms() as u64 - 1;
+        line().exec_async(move || cancel(before));
+        if waiting {
+            watch();
+        } else {
+            island::leave();
+        }
+        let text = match ids.len() {
+            1 => "有一条还没送到，打开 App 看看".into(),
+            many => format!("有 {many} 条还没送到，打开 App 看看"),
+        };
+        tell(&name, "stranded", &text, unseen, false);
+    });
+}
+
 fn show(doing: &AtWork) {
     island::show(&Look {
         name: &doing.name,
@@ -428,7 +455,7 @@ fn hear(news: &News) {
     DispatchQueue::main().exec_async(move || {
         let there = speak(&name, last.as_deref(), busy);
         for notice in &fresh {
-            tell(&name, notice, unseen, there);
+            tell(&name, &notice.seq.to_string(), &notice.text, unseen, there);
         }
         again(next);
     });
@@ -673,11 +700,11 @@ fn refresh(task: NonNull<BGTask>) {
 
 // ---- 通知 ----
 
-/// 发一条通知；`quiet` 是只放进通知中心，不响也不弹出来。
-fn tell(name: &str, notice: &Notice, unseen: u32, quiet: bool) {
+/// 发一条通知，`id` 一样的换掉原来的；`quiet` 是只放进通知中心，不响也不弹出来。
+fn tell(name: &str, id: &str, text: &str, unseen: u32, quiet: bool) {
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(name));
-    content.setBody(&NSString::from_str(&notice.text));
+    content.setBody(&NSString::from_str(text));
     content.setThreadIdentifier(&NSString::from_str("chat"));
     if quiet {
         content.setInterruptionLevel(UNNotificationInterruptionLevel::Passive);
@@ -685,7 +712,7 @@ fn tell(name: &str, notice: &Notice, unseen: u32, quiet: bool) {
         content.setSound(Some(&UNNotificationSound::defaultSound()));
     }
     content.setBadge(Some(&NSNumber::new_u32(unseen)));
-    add(&format!("{NEWS}{}", notice.seq), &content, None);
+    add(&format!("{NEWS}{id}"), &content, None);
 }
 
 /// 换成这些闹钟，已经在里面、名字也一样的不动。

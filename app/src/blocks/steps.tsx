@@ -218,11 +218,17 @@ function Field(props: {
         return Math.min(half, room() - keyboardFrame().height - CLEAR);
     };
     const height = () => (long() ? Math.max(LONG_LEAST, Math.min(tall() + 22, most())) : roomy(40));
+    /**
+     * 密码框里有字时消失，iPhone 就问要不要存成这个 App 的密码；填的是别处的，不该存。交上去的一刻框里先空着，没交成再
+     * 写回来。
+     */
+    const shown = () =>
+        kind() === 'password' && platform.os === 'ios' && desk.busy() ? '' : props.value;
     return (
         <Input
             accessibilityLabel={props.field.label}
             onTouchStart={write}
-            value={props.value}
+            value={shown()}
             onChange={({ value }) =>
                 props.onFill(kind() === 'number' ? value.replaceAll(/\D/g, '') : value)
             }

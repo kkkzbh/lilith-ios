@@ -279,6 +279,15 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
                             paddingVertical: spread() ? SPREAD_PAD : (oneRow() - leading()) / 2,
                         }}
                     />
+                    {/* 两个按钮之间的空白也是写字的地方；读屏幕时不用念它 */}
+                    <If when={spread()}>
+                        <View
+                            accessibilityElementsHidden
+                            class="absolute bottom-0"
+                            style={{ left: BUTTON, right: BUTTON, height: BUTTON + SPREAD_GAP }}
+                            onPress={() => field?.focus()}
+                        />
+                    </If>
                     <View
                         class="absolute"
                         style={{ left: spread() ? -11 : -OUTDENT, bottom: level() }}

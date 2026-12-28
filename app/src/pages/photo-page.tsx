@@ -18,11 +18,12 @@ import { Carousel, CarouselContent, CarouselItem, NavPage } from 'nsh/base';
 import { room } from '../place';
 import type { AppFile } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
-import { isHere, picture, previewOf } from '../bot/downloads';
+import { isHere, missOf, picture, previewOf } from '../bot/downloads';
 import { goBack } from '../routes';
 import { IconButton } from '../ui/button';
 import { TakeOut } from '../ui/take-out';
-import { PhotoViewer } from './photo-viewer';
+import { EITHER_WAY } from './frame';
+import { Missed, PhotoViewer } from './photo-viewer';
 
 const LARGEST = 4;
 /** 点两下放到多大。 */
@@ -40,7 +41,7 @@ export function PhotoPage(props: { files: readonly AppFile[]; index: number }) {
         <NavPage
             headerVisible={false}
             animation={ZOOMS ? undefined : 'shared'}
-            ios={{ zoomTransition: `photo-${props.files[index()]!.id}` }}
+            ios={{ zoomTransition: `photo-${props.files[index()]!.id}`, ...EITHER_WAY }}
             statusBar={{ foreground: 'light', hidden: plain() }}
         >
             {platform.desktop ? (
@@ -145,26 +146,31 @@ function Photo(props: { file: AppFile; shown: boolean; near: boolean; onTap: () 
         return { width: shown.width * scale, height: shown.height * scale };
     };
     return (
-        // 翻走以后缩回原来的大小
-        <Scroll
-            ref={scroll}
-            onScroll={({ zoomScale }) => (scale = zoomScale)}
-            maximumZoomScale={LARGEST}
-            zoomScale={props.shown ? undefined : 1}
-            style={{ flex: 1 }}
-        >
-            <View
-                class="items-center justify-center"
-                style={room()}
-                onPress={({ position: { x, y } }) => press(x, y)}
+        <View class="flex-1">
+            {/* 翻走以后缩回原来的大小 */}
+            <Scroll
+                ref={scroll}
+                onScroll={({ zoomScale }) => (scale = zoomScale)}
+                maximumZoomScale={LARGEST}
+                zoomScale={props.shown ? undefined : 1}
+                style={{ flex: 1 }}
             >
-                <Image
-                    src={src() ?? undefined}
+                <View
+                    class="items-center justify-center"
                     accessibilityLabel={props.file.name}
-                    sharedElement={props.shown && !ZOOMS ? `photo-${props.file.id}` : undefined}
-                    style={{ ...size(), objectFit: 'contain' }}
-                />
-            </View>
-        </Scroll>
+                    style={room()}
+                    onPress={({ position: { x, y } }) => press(x, y)}
+                >
+                    <Image
+                        src={src() ?? undefined}
+                        sharedElement={props.shown && !ZOOMS ? `photo-${props.file.id}` : undefined}
+                        style={{ ...size(), objectFit: 'contain' }}
+                    />
+                </View>
+            </Scroll>
+            <If when={original() === null ? missOf(props.file) : null}>
+                {(how) => <Missed file={props.file} how={how()} />}
+            </If>
+        </View>
     );
 }

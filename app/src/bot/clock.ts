@@ -1,5 +1,5 @@
 /** 现在是几点：Bot 的钟和这台设备的不一定一样；开着的时候日子会变。 */
-import { effect, signal, untracked, wakeCount } from 'nsh';
+import { effect, lifecycle, signal, untracked, wakeCount } from 'nsh';
 
 /** 最近一次听到 Bot 那里是几点，和那时开着多久了：改了这台设备的时间也不影响。 */
 const heard = signal<{ readonly at: number; readonly since: number } | null>(null);
@@ -23,8 +23,9 @@ export const today = day;
 /** 从打开 App 起一直跟着走。 */
 export function followDays(): void {
     effect(() => {
-        // 睡醒了马上看
+        // 睡着时计时器停着不走：电脑睡醒了、手机上回到 App 时马上看
         wakeCount();
+        lifecycle();
         let timer: ReturnType<typeof setTimeout>;
         const look = () => {
             const now = new Date();

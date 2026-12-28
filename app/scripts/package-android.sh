@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 打出安卓安装包 app/.nsh/out/Lilith.apk，只含 arm64。先跑过 `pnpm app:skin` 才带着她。
+# 打出安卓安装包 app/.nsh/out/Lilith.apk，只含 arm64。这台电脑上装着她的皮肤、构建过 Bot 时带着她。
 #
 # 用法：app/scripts/package-android.sh [给 nsh package 的其他参数]
 #   例如 --build 12 --keystore ~/keys/lilith.jks --key-alias lilith（口令放在 NSH_KEYSTORE_PASSWORD）
@@ -8,6 +8,9 @@
 # 要用的 SDK、NDK、JDK 不在常见的地方时，用 ANDROID_HOME、ANDROID_NDK_HOME、JAVA_HOME 指明。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# 她的皮肤换过的话，带上新的
+node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON pack-skin.mjs || echo '没有带上这台电脑上现在的她' >&2
 
 # 从候选里挑第一个里面有 $1 的目录
 first_with() {

@@ -25,7 +25,7 @@ import { browse } from '../ui/browse';
 import { IconButton } from '../ui/button';
 import { InkIcon } from '../ui/ink-icon';
 import { OpenOutside, Save, TakeOut } from '../ui/take-out';
-import { Bar, SYSTEM_HEADER } from './frame';
+import { Bar, EITHER_WAY, SYSTEM_HEADER } from './frame';
 import { Unready } from './unready';
 import { wishOf } from './wish';
 
@@ -86,6 +86,7 @@ export function WebPage(props: Omit<WebRoute, 'page'>) {
     return (
         <NavPage
             headerVisible={props.file !== null}
+            ios={EITHER_WAY}
             title={props.file?.name}
             headerRight={
                 SYSTEM_HEADER ? (
