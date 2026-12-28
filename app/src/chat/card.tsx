@@ -252,7 +252,7 @@ function Ask(props: { id: string; card: () => AppCard; row: RowOf }) {
                     </Text>
                     <If when={pending()}>
                         <Text class="text-[12px] leading-[18px] text-primary-strong">
-                            {`等你回应 · 还剩 ${minutes()} 分钟`}
+                            {`等待回应 · 还剩 ${minutes()} 分钟`}
                         </Text>
                     </If>
                 </View>

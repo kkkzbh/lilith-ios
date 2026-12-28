@@ -1,7 +1,7 @@
 /** 对话以外的页面：从头像进去，看、翻、做事，内容变了自己换新。 */
 import { type App, expect, open, test } from 'nsh/test';
 import type { AppActed, AppItem, AppRow, AppScreen, AppUpdate } from '../src/host/app/contract';
-import { API, BASE, FIRST, frame, item, type Network, paired } from './testing';
+import { API, BASE, CODE, dial, FIRST, frame, item, type Network, paired } from './testing';
 
 type Reply = Network[string];
 
@@ -250,7 +250,7 @@ test('一直问不到才报错，原样再点沿用编号，做成以后再点�
     await enter(app);
     await app.press('text:导入');
     await app.wait(60_000);
-    expect(app.dialogs().map(({ title }) => title)).toEqual(['现在连不上 Lilith']);
+    expect(app.dialogs().map(({ title }) => title)).toEqual(['无法连接 Lilith']);
     const lost = deeds(app);
 
     up = true;
@@ -316,7 +316,7 @@ test('关掉那一页以后，正在做的事照样做完，没做成就说一�
     await app.wait(60_000);
     expect(deeds(app)).toHaveLength(6);
     expect(before).toBeLessThan(6);
-    expect(app.dialogs()).toMatchObject([{ title: '“喝水”里刚才的没做成', message: '没导入成' }]);
+    expect(app.dialogs()).toMatchObject([{ title: '“喝水”操作失败', message: '没导入成' }]);
     expect(app.shows('text:任务')).toBe(true);
 });
 
@@ -398,9 +398,7 @@ for (const { saved, name } of [
         await app.back();
         await app.waitFor('label:内容', { state: 'gone' });
         await app.wait(1_000);
-        expect(app.dialogs().map(({ title }) => title)).toEqual(
-            saved ? [] : ['“记忆”里刚才的没做成'],
-        );
+        expect(app.dialogs().map(({ title }) => title)).toEqual(saved ? [] : ['“记忆”操作失败']);
         await enter(app);
         await app.waitFor('label:内容');
         expect(app.value('label:内容')).toBe(saved ? '爱喝茶' : '爱喝茶，不加糖');
@@ -598,13 +596,13 @@ test('首页也说明没读到的原因，能再试；太久没有回应也算�
         { clock: {} },
     );
     await enter(app);
-    await app.waitFor('text:现在连不上 Lilith（502）');
-    await app.press('text:再试一次');
+    await app.waitFor('text:无法连接 Lilith（502）');
+    await app.press('text:重试');
     await app.wait(16_000);
-    expect(app.shows('text:现在连不上 Lilith')).toBe(true);
-    await app.press('text:再试一次');
+    expect(app.shows('text:无法连接 Lilith')).toBe(true);
+    await app.press('text:重试');
     await app.waitFor('text:定时');
-    expect(app.shows('text:再试一次')).toBe(false);
+    expect(app.shows('text:重试')).toBe(false);
 });
 
 test('读不到时说明原因，能再试；页面已经不在了就回去', async () => {
@@ -623,7 +621,7 @@ test('读不到时说明原因，能再试；页面已经不在了就回去', as
     await enter(app);
     await app.press('role:button[/^定时/]');
     await app.waitFor('text:出错了');
-    await app.press('text:再试一次');
+    await app.press('text:重试');
     await app.waitFor('text:每天 9:00');
     await app.back();
     await app.press('role:button[/^任务/]');
@@ -667,10 +665,10 @@ test('更早的没读到，停在底部也会自己再读', async () => {
     await app.scroll('id:screen', 5_000);
     await app.wait(5_000);
     expect(asked(app)).toEqual(['home', 'activities/2', 'activities/2']);
-    expect(app.shows('text:再试一次')).toBe(false);
+    expect(app.shows('text:重试')).toBe(false);
 });
 
-test('更早的连着没读到就说明原因，再试一次接着读', async () => {
+test('更早的连着没读到就说明原因，重试接着读', async () => {
     const app = await paired(
         {
             [`GET ${API}/screens/home`]: { body: list('活动记录', forty(1), 'activities/2') },
@@ -684,11 +682,11 @@ test('更早的连着没读到就说明原因，再试一次接着读', async ()
     await app.waitFor('text:第 1 件');
     await app.scroll('id:screen', 5_000);
     await app.wait(30_000);
-    expect(app.shows('text:现在连不上 Lilith')).toBe(true);
+    expect(app.shows('text:无法连接 Lilith')).toBe(true);
     expect(asked(app)).toHaveLength(3);
-    await app.press('text:再试一次');
+    await app.press('text:重试');
     await app.wait(1_000);
-    expect(app.shows('text:再试一次')).toBe(false);
+    expect(app.shows('text:重试')).toBe(false);
     await app.scroll('id:screen', 5_000);
     expect(app.shows('text:第 80 件')).toBe(true);
 });
@@ -1073,8 +1071,8 @@ test('电脑上文件点右键能另存到挑好的地方', async () => {
         return app.dialogs().map(({ title }) => title);
     };
     expect(await saveAs(1, 0)).toEqual([]);
-    expect(await saveAs(2, 1)).toEqual(['没存下来']);
-    expect(await saveAs(3, 1)).toEqual(['没存下来']);
+    expect(await saveAs(2, 1)).toEqual(['保存失败']);
+    expect(await saveAs(3, 1)).toEqual(['保存失败']);
     expect(names).toEqual([ZIP.name, ZIP.name, ZIP.name]);
 });
 
@@ -1083,15 +1081,6 @@ test('安卓上文件页还是用系统的标题栏和分享菜单', async () =>
     await app.press('text:周末 计划.zip');
     await app.waitFor('label:存储或分享');
     expect(app.shows('label:返回')).toBe(false);
-});
-
-test('电脑上配对时说地址从哪来，不提扫码', async () => {
-    const app = await open('./App.tsx', { platform: 'linux' });
-    const words = app.texts().join('');
-    expect(words).toContain('“在这台设备的客户端里打开”');
-    expect(words).not.toContain('扫');
-    await app.press('text:粘贴连接地址');
-    expect(app.shows('text:剪贴板里没有地址')).toBe(true);
 });
 
 test('开着别的页时被断开了，重新连上后从对话开始', async () => {
@@ -1110,8 +1099,8 @@ test('开着别的页时被断开了，重新连上后从对话开始', async ()
     });
     await enter(app);
     await app.waitFor('text:定时');
-    await app.waitFor('text:粘贴连接地址');
-    await app.press('text:粘贴连接地址');
+    await app.waitFor('text:连接 Lilith');
+    await dial(app, `${BASE}/agent/pair#${CODE}`);
     await app.waitFor('text:在呢');
     expect(app.shows('text:定时')).toBe(false);
 });

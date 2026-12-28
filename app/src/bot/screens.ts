@@ -143,7 +143,7 @@ export class Page {
             }
         } catch (error) {
             this.extending = false;
-            console.warn(`更早的没读到：${String(error)}`);
+            console.warn(`更早的消息读取失败：${String(error)}`);
             this.missed += 1;
             if (this.missed >= TRIES) this.stuckNow.set(reasonOf(error));
             this.cooling = setTimeout(() => {

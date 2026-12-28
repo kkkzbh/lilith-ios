@@ -75,7 +75,7 @@ function Picture(props: { file: AppFile; group: readonly AppFile[] }) {
                                 </Text>
                                 <If when={how() === 'lost'}>
                                     <Text class="text-center text-[13px] leading-[18px] font-semibold text-foreground group-hover:underline">
-                                        再试一次
+                                        重试
                                     </Text>
                                 </If>
                             </View>
@@ -101,7 +101,7 @@ function useViewing(file: () => AppFile) {
         got.set(0);
         const current = () => mine === round;
         await receiving(
-            '没打开',
+            '打开失败',
             file(),
             (part) => current() && got.set(part),
             () => view(connected(), file(), from, current),

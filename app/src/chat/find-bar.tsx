@@ -62,7 +62,7 @@ export function FindBar(props: { onClose: () => void }) {
         if (sought().trim() === '') return '';
         if (total() > 0) return `${place()} / ${total()}${unasked() ? '+' : ''}`;
         if (searching()) return '在找…';
-        return unasked() ? '更早的没问到' : '没找到';
+        return unasked() ? '更早的消息读取失败' : '无结果';
     };
     // 断线时没问成的，连上了自己再问
     effect(() => {

@@ -10,7 +10,7 @@ export function Missed(props: { problem: string | null; onRetry: () => void }) {
                     <Text class="min-w-0 flex-1 text-[13px] text-muted-foreground">
                         {problem()}
                     </Text>
-                    <Button quiet label="再试一次" onPress={props.onRetry} />
+                    <Button quiet label="重试" onPress={props.onRetry} />
                 </View>
             )}
         </If>

@@ -11,7 +11,7 @@ test('关掉窗口 App 就结束，没连过 Bot 时也一样', async () => {
     }
 });
 
-test('密钥环没解锁时说清楚，解了锁再试一次就接着用，不用重新配对', async () => {
+test('密钥环没解锁时说清楚，解了锁重试就接着用，不用重新配对', async () => {
     const before = await paired({}, DESKTOP);
     await before.fake('vault', 'lock', [true]);
 
@@ -21,11 +21,11 @@ test('密钥环没解锁时说清楚，解了锁再试一次就接着用，不�
     });
     await app.waitFor('text:密钥环锁着，没有解锁');
     expect(app.shows('text:连接 Lilith')).toBe(false);
-    await app.press('text:再试一次');
+    await app.press('text:重试');
     await app.waitFor('text:密钥环锁着，没有解锁');
 
     await app.fake('vault', 'lock', [false]);
-    await app.press('text:再试一次');
+    await app.press('text:重试');
     await app.waitFor('text:在呢');
     expect(app.requests().some(({ url }) => url.endsWith('/pair'))).toBe(false);
 });
@@ -37,7 +37,7 @@ test('密钥环迟迟不回答时窗口照样开着，说在等什么；回答�
         ...DESKTOP,
         network: { [`GET ${API}/stream*`]: { body: frame(FIRST), open: true } },
     });
-    await app.waitFor('text:正在等密钥环解锁…');
+    await app.waitFor('text:等待密钥环解锁…');
     expect(app.shows('text:连接 Lilith')).toBe(false);
     await app.fake('vault', 'silence', [false]);
     await app.waitFor('text:在呢');
@@ -59,14 +59,14 @@ test('密钥再也读不出来时，问过对方就能重新连接，点开的�
     expect(app.shows('text:密钥环锁着，没有解锁')).toBe(true);
     answer = '重新连接';
     await app.press('text:重新连接');
-    await app.waitFor('label:连接地址');
+    await app.waitFor('label:服务器地址');
 
     const other = await open('./App.tsx', { ...DESKTOP, network });
     other.onDialog(() => '改连');
     await other.openWithUrl(`lilith://pair?to=${encodeURIComponent(`${BASE}/agent/pair#${CODE}`)}`);
     expect(other.dialogs().at(-1)).toMatchObject({ title: '改连 bot.example.com？' });
     // 密钥环还锁着，存不下来：照实说
-    await other.waitFor('text:/密钥没存下来/');
+    await other.waitFor('text:/密钥保存失败/');
     // 用不上的那台不留在 Bot 的列表里
     const gone = () => other.requests().filter(({ method }) => method === 'DELETE');
     await other.waitUntil(() => gone().length === 1);
@@ -84,14 +84,14 @@ test('App 太旧时照实说，过一会儿自己再试，更新好了就接着�
             [`GET ${API}/stream*`]: () => {
                 asked += 1;
                 if (!outdated) return { body: frame(FIRST) };
-                const message = '这个 App 太旧了，请更新 App';
+                const message = 'App 版本过旧，请更新';
                 return { status: 404, body: { error: { code: 'unsupported_version', message } } };
             },
         },
         { ...DESKTOP, clock: {} },
     );
     outdated = true;
-    await app.waitFor('text:这个 App 太旧了，请更新 App');
+    await app.waitFor('text:App 版本过旧，请更新');
     const before = asked;
     await app.clock!.runFor(10_000);
     expect(asked).toBe(before);
@@ -99,7 +99,7 @@ test('App 太旧时照实说，过一会儿自己再试，更新好了就接着�
     outdated = false;
     await app.clock!.runFor(25_000);
     expect(asked).toBeGreaterThan(before);
-    expect(app.shows('text:这个 App 太旧了，请更新 App')).toBe(false);
+    expect(app.shows('text:App 版本过旧，请更新')).toBe(false);
     expect(app.shows('label:消息')).toBe(true);
 });
 

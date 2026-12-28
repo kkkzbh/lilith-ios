@@ -140,7 +140,7 @@ function Her(props: { src: string; onWindow: () => void }) {
     };
     effect(() => {
         if (sized()) return;
-        const waiting = setTimeout(() => fail('一直没有动静'), GIVE_UP_MS);
+        const waiting = setTimeout(() => fail('加载超时'), GIVE_UP_MS);
         return () => clearTimeout(waiting);
     });
     const placed = () => (place() ? ([feet().x, feet().y - HEADROOM] as const) : null);

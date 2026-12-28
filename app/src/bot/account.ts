@@ -69,7 +69,7 @@ function readable(text: string): Account {
     } catch {
         // 不是 JSON，和形状不对一样
     }
-    throw new Error('存着的内容坏了，要重新连接');
+    throw new Error('密钥已损坏，请重新连接');
 }
 
 /** 存下连着的是哪一个：刚连上，或者 Bot 换了地址。没存下来时抛出，原来的不变。 */

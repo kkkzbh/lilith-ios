@@ -152,7 +152,7 @@ export function Splash() {
 /** 右下角写着名字，旁边是她现在的样子；连不上时写着连的是哪里，点了能改。 */
 function Name() {
     const state = () => {
-        if (mood() === 'asking') return '在等你回应';
+        if (mood() === 'asking') return '在等待回应';
         // 在做的任务下面的格子里写着
         if (now().tasks.length > 0) return '';
         // 还没连上时不说在线，一般一眨眼就好

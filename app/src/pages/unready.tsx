@@ -13,7 +13,7 @@ export function Unready(props: { problem: string | null; onRetry: () => void }) 
                         <Text class="text-center text-[15px] text-secondary-foreground">
                             {problem()}
                         </Text>
-                        <Button label="再试一次" onPress={props.onRetry} />
+                        <Button label="重试" onPress={props.onRetry} />
                     </>
                 )}
             </If>

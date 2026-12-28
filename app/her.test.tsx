@@ -32,7 +32,7 @@ test('也发到了 QQ 的不再说一遍；放不下的只说发来了什么', a
     ]);
     await app.window('main').pressClose();
     await app.clock!.runFor(7_000);
-    expect(told(app)).toBe('发来一张图片，点一下展开看');
+    expect(told(app)).toBe('发来一张图片，点击查看');
     expect(asked(app, '/speech')).toEqual([]);
 });
 
@@ -189,7 +189,7 @@ test('断开期间错过的，连上以后只出字，也不从头一句句说',
     }
     // 对话没开着，才请对方去看
     expect([...said].filter((text) => /句(，|$)/.test(text))).toEqual([
-        '前面还有 2 句，点一下展开看',
+        '前面还有 2 句，点击查看',
         ...missed.slice(2).map(({ text }) => text),
     ]);
     expect(asked(app, '/speech')).toEqual([]);

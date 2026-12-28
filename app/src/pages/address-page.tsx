@@ -12,15 +12,13 @@ export function addressSheet(route: AddressRoute): Sheet {
     const blocks: readonly AppBlock[] = [
         {
             kind: 'cell',
-            title: '连接地址',
+            title: '服务器地址',
             blocks: [
                 {
                     kind: 'form',
                     label: '连接',
                     act: 'move',
-                    fields: [
-                        { label: 'Lilith 的地址', kind: 'text', value: untracked(account)!.base },
-                    ],
+                    fields: [{ label: '地址', kind: 'text', value: untracked(account)!.base }],
                 },
             ],
         },
@@ -28,7 +26,7 @@ export function addressSheet(route: AddressRoute): Sheet {
     const host: BlockHost = {
         async act(_, [text]) {
             const address = readAddress(text!);
-            // 带着配对码的是新的授权，原来的密钥不用给它
+            // 二维码里的是新的授权，不用原来的密钥
             const why = await (address.code === null ? move(address.base) : join(address));
             if (why) throw new Error(why.text);
             closePages(...openPages().filter((one) => one === route));
@@ -38,7 +36,7 @@ export function addressSheet(route: AddressRoute): Sheet {
         go() {},
     };
     return {
-        title: () => '换个地址连接',
+        title: () => '更改服务器地址',
         steps: () => [],
         host,
         body: (

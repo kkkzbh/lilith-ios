@@ -32,7 +32,7 @@ export interface Spoken extends Speech {
 /** 说不下的，请对方去对话里看，`what` 是什么。 */
 export const toPage = (what: string): Speech => ({
     from: 'notice',
-    text: `${what}，点一下展开看`,
+    text: `${what}，点击查看`,
     toPage: true,
 });
 

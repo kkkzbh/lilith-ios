@@ -40,8 +40,8 @@ const SKEW = 1.82;
 /** 她现在怎么样，一句话，和网页的头像上说的一样。 */
 const note = (): string => {
     const state = mood();
-    if (state === 'offline') return '连接断开了，正在重连';
-    if (state === 'asking') return '在等你回应';
+    if (state === 'offline') return '连接断开，正在重连';
+    if (state === 'asking') return '在等待回应';
     if (link() === 'connecting') return '正在连接';
     const [task, ...others] = now().tasks;
     if (others.length > 0) return `正在做 ${others.length + 1} 件事`;

@@ -37,6 +37,7 @@ import { EMPTY, extended, placed, received, recent, type Conversation } from './
 import { downloadAgain, forgetDownloads, unpack } from './downloads';
 import { attached, BLANK, draft, type Draft, write } from './draft';
 import { recall } from './kept';
+import { listen } from './nearby';
 import {
     type Attachment,
     drop,
@@ -49,6 +50,7 @@ import {
     tidy,
     uploadAll,
 } from './outbox';
+import { isLocal, recallServer, remember, server } from './places';
 import { type Row, rowsOf } from './rows';
 import { unfinished } from './unfinished';
 
@@ -269,7 +271,13 @@ export function isSending(id: string): boolean {
 }
 
 const keyNow = computed(() => account()?.key);
-const bot = computed(() => (keyNow() === undefined ? null : new Bot(untracked(account)!)));
+const bot = computed(() => {
+    if (keyNow() === undefined) return null;
+    const next = new Bot(untracked(account)!);
+    next.server = () => untracked(server);
+    next.onMove = (base) => shift({ ...next.account, base });
+    return next;
+});
 
 /** 连着的 Bot；只在连着时才看得到的界面里用。断开和换成别的 Bot 时界面整个换掉，所以不跟着它变。 */
 export function connected(): Bot {
@@ -283,6 +291,7 @@ export const stopping = () => overNow()();
 /** 从打开 App 起一直跟着连上的 Bot 走。在界面的入口里叫一次。 */
 export function startChat(): void {
     const unpacked = unpack();
+    const known = recallServer();
     void Away.over().then((read) => overNow.set(read));
     /**
      * 手机上看不见、系统也不再给工夫时不连：连接会被掐断，回到前台再接着补。电脑上最小化了也连着，好提醒新到的话。换了
@@ -296,7 +305,7 @@ export function startChat(): void {
     effect(() => {
         const current = account();
         if (!current || untracked(loadedFor) === current) return;
-        void unpacked
+        void Promise.all([unpacked, known])
             .then(() => recall<Stored | Left>(STORED, (stored) => take(current, stored)))
             .then(() => {
                 loadedFor.set(current);
@@ -319,6 +328,12 @@ export function startChat(): void {
         };
     });
     followDays();
+    let places = 0;
+    effect(() => {
+        const now = server()?.addresses.length ?? 0;
+        if (now > places) untracked(() => heard());
+        places = now;
+    });
     let road = untracked(reach);
     effect(() => {
         const now = reach();
@@ -403,9 +418,14 @@ async function save(): Promise<void> {
     await Storage.setItem(STORED, JSON.stringify(stored));
 }
 
+/** 又多知道一个能连到 Bot 的地址时叫：等着重连的不用再等。 */
+let heard = () => {};
+
 /** 一直连着，断了就重连，直到不再需要。等着重连时别的请求通了，就不再等。 */
 async function follow(current: Bot, signal: AbortSignal): Promise<void> {
     let pause = 0;
+    let deaf = () => {};
+    signal.addEventListener('abort', () => deaf());
     while (!signal.aborted) {
         let outdated = false;
         try {
@@ -413,6 +433,7 @@ async function follow(current: Bot, signal: AbortSignal): Promise<void> {
             for await (const update of current.updates(conversation().cursor, signal)) {
                 if (signal.aborted) return;
                 pause = 0;
+                deaf();
                 receive(update, first);
                 if (first) deliverNow();
                 first = false;
@@ -421,11 +442,16 @@ async function follow(current: Bot, signal: AbortSignal): Promise<void> {
             if (signal.aborted) return;
             const { code, message } = error instanceof BotError ? error : {};
             if (code === 'unpaired') return dismiss();
-            outdated = code === 'unsupported_version';
+            outdated = code === 'unsupported_version' || code === 'clock';
             if (outdated) problemNow.set(message!);
         }
         if (signal.aborted) return;
         linkNow.set('lost');
+        // 也许是那台电脑换了 IP，听它现在在哪里
+        if (untracked(isLocal)) {
+            deaf();
+            deaf = listen();
+        }
         const one = untracked(sending);
         caught ??= { one, passed: one && passedOf(one.files) };
         pause = outdated
@@ -433,7 +459,9 @@ async function follow(current: Bot, signal: AbortSignal): Promise<void> {
             : Math.min(Math.max(pause * 2, RETRY_MS), RETRY_MAX_MS);
         const reachable = new AbortController();
         current.onAnswer = () => reachable.abort();
+        heard = () => reachable.abort();
         await sleep(pause, AbortSignal.any([signal, reachable.signal]));
+        heard = () => {};
         current.onAnswer = null;
     }
 }
@@ -473,6 +501,16 @@ export async function enter(next: Account): Promise<void> {
 /** 换成同一个 Bot 的新地址，对话接着聊。没存下来时抛出，原来的照旧。 */
 export async function relocate(next: Account): Promise<void> {
     await keep(next);
+    use(next);
+}
+
+/** 原来的地址不通，另一个通了：马上换过去。没存下来也不要紧，下次打开再找一次。 */
+function shift(next: Account): void {
+    use(next);
+    keep(next).catch((error: unknown) => console.warn(`换了的地址没存下来：${String(error)}`));
+}
+
+function use(next: Account): void {
     batch(() => {
         signIn(next);
         connected().account = next;
@@ -494,6 +532,7 @@ function forget(mine: Draft): void {
     agentNow.set(null);
     startOver();
     void Storage.setItem(STORED, JSON.stringify({ base: null, draft: mine } satisfies Left));
+    remember(null);
     forgetDownloads();
     Away.forget();
 }
@@ -531,6 +570,7 @@ function receive(update: AppUpdate, first: boolean): void {
         }
         if (update.agent) agentNow.set(update.agent);
         if (update.boot) bootNow.set(update.boot);
+        if (update.server) remember(update.server);
         if (update.clock) setBotClock(update.clock);
         linkNow.set('online');
         problemNow.set(null);
@@ -618,7 +658,7 @@ async function extend(count?: number): Promise<void> {
         }
         misses = 0;
     } catch (error) {
-        console.warn(`更早的没读到：${String(error)}`);
+        console.warn(`更早的消息读取失败：${String(error)}`);
         misses += 1;
         if (linkNow() === 'online' && misses < EARLIER_TRIES) {
             earlierSoon = setTimeout(() => void loadEarlier(), EARLIER_AGAIN_MS);
@@ -739,7 +779,7 @@ export async function act(
             const deed = { id, act: what, values, page, boot };
             // 不知道 Bot 是哪一次启动的就不能发：没有回答时没法再问
             boot ??= bootNow() ?? undefined;
-            if (boot === undefined) throw new Error('还没连上过');
+            if (boot === undefined) throw new Error('尚未连接');
             acted = await current.act(deed);
             lost = 0;
         } catch (error) {
@@ -894,7 +934,7 @@ function stumble({ item: { id }, attachments }: Outgoing, error: unknown): void 
         error instanceof BotError
             ? error.message
             : attachments.length > 0
-              ? '文件没传上去'
+              ? '文件上传失败'
               : 'Lilith 没有回应';
     const tries = setbacks().get(id)?.tries ?? 0;
     const pause = SETBACK_MS[tries];

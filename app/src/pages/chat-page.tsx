@@ -204,7 +204,7 @@ export function ChatPage() {
                                     {(why) => (
                                         <View class={COLUMN}>
                                             <Missed
-                                                problem={`更早的没读到：${why()}`}
+                                                problem={`更早的消息读取失败：${why()}`}
                                                 onRetry={() => void loadEarlier()}
                                             />
                                         </View>
@@ -269,7 +269,7 @@ function Latest(props: { unseen: number; onPress: () => void }) {
                 <View>
                     <Press
                         accessibilityLabel={
-                            props.unseen > 0 ? `回到最新，${props.unseen} 条没看` : '回到最新'
+                            props.unseen > 0 ? `回到最新，${props.unseen} 条未读` : '回到最新'
                         }
                         onPress={props.onPress}
                         hitSlop={4}

@@ -87,7 +87,7 @@ test('翻上去看时，来了几条写在按钮上，按一下回到最新', as
     expect(app.shows('label:回到最新')).toBe(true);
     await app.clock!.runFor(9_000);
     expect(app.shows('text:饭好了')).toBe(false);
-    await app.press('label:回到最新，1 条没看');
+    await app.press('label:回到最新，1 条未读');
     await app.clock!.runFor(1_000);
     expect(app.shows('text:饭好了')).toBe(true);
     expect(app.shows('label:/回到最新/')).toBe(false);
@@ -114,10 +114,10 @@ test('只差一点没到底时来了新的，也写在按钮上；跟着到底�
     await app.clock!.runFor(1_000);
     expect(app.shows('label:/回到最新/')).toBe(false);
     await app.clock!.runFor(4_000);
-    expect(app.shows('label:回到最新，1 条没看')).toBe(true);
+    expect(app.shows('label:回到最新，1 条未读')).toBe(true);
 });
 
-test('更早的没读到，自己再读几次；都没有就在最上面说明，再试一次接着读', async () => {
+test('更早的没读到，自己再读几次；都没有就在最上面说明，重试接着读', async () => {
     let asked = 0;
     const app = await opened(
         {
@@ -144,9 +144,9 @@ test('更早的没读到，自己再读几次；都没有就在最上面说明�
     expect(asked).toBe(3);
     await app.wheel('id:messages', { y: -20_000 });
     await app.clock!.runFor(500);
-    await app.press('text:再试一次');
+    await app.press('text:重试');
     await app.clock!.runFor(1_000);
-    expect(app.shows('text:再试一次')).toBe(false);
+    expect(app.shows('text:重试')).toBe(false);
     await app.wheel('id:messages', { y: -20_000 });
     await app.clock!.runFor(500);
     expect(app.shows('text:很早的一句')).toBe(true);
@@ -173,12 +173,12 @@ test('更早的没读到，之后对话整个换过、没有更早的了，那�
     await app.clock!.runFor(20_000);
     await app.wheel('id:messages', { y: -20_000 });
     await app.clock!.runFor(500);
-    expect(app.shows('text:再试一次')).toBe(true);
+    expect(app.shows('text:重试')).toBe(true);
     await app.setNetworkState({ kind: 'wifi' });
     await app.clock!.runFor(1_000);
     expect(connected).toBe(2);
     expect(app.shows('text:早')).toBe(true);
-    expect(app.shows('text:再试一次')).toBe(false);
+    expect(app.shows('text:重试')).toBe(false);
 });
 
 test('点开一个文件，下载好了交给系统看；等不及又点了一下就不打开', async () => {
@@ -236,7 +236,7 @@ test('从图库里挑的一个取不到时说清楚，别的照样带上', async
         }),
     );
     await choose(app, 'album');
-    await app.waitFor('text:没选成：要连上网才能从 iCloud 取');
+    await app.waitFor('text:选择失败：要连上网才能从 iCloud 取');
     expect(taken).toEqual(['/picked/1']);
     expect(app.shows('text:海边.jpeg')).toBe(true);
 });
@@ -293,7 +293,7 @@ test('话到了、她还没开始回，也算还有事：这时离开，灵动�
         await app.type('label:消息', words);
         await app.press('label:发送');
         await app.waitFor(`text:${words}`);
-        await app.waitUntil(() => !app.shows('label:/还没送到|正在送/'));
+        await app.waitUntil(() => !app.shows('label:/尚未送达|正在送/'));
         await app.wait(300);
     }
     expect(said).toEqual([null, '正在收你的话', null, '正在收你的话']);
@@ -339,7 +339,7 @@ test('隔了一夜回到 App，昨天的话马上写成昨天的', async () => {
     expect(app.shows('text:昨天 23:10')).toBe(true);
 });
 
-test('翻到没下载下来的那张图，说清楚，能再试', async () => {
+test('翻到下载失败的那张图，说清楚，能再试', async () => {
     const pictures = [1, 2].map((n): AppFile => {
         const url = `/api/app/v1/files/g${n}`;
         const preview = { url: `${url}/preview`, width: 300, height: 200 };
@@ -353,11 +353,11 @@ test('翻到没下载下来的那张图，说清楚，能再试', async () => {
     });
     await app.press('label:图1.png');
     await app.waitFor('text:1 / 2');
-    await app.scroll('text:没下载下来', 440);
+    await app.scroll('text:下载失败', 440);
     await app.waitFor('text:2 / 2');
     broken = false;
-    await app.press('text:再试一次');
-    await app.waitFor('text:再试一次', { state: 'gone' });
+    await app.press('text:重试');
+    await app.waitFor('text:重试', { state: 'gone' });
 });
 
 test('离开以后有一条停下不送了，发一条通知，离开前就停下的不提', async () => {

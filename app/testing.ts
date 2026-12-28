@@ -55,16 +55,22 @@ const COMPUTER = {
 export const fileOf = (app: App, name: string, content: string | number) =>
     app.fake('disk', 'make', [name, content]) as Promise<string>;
 
-/** 打开 App，粘贴地址连上。 */
+/** 在连接页上填好地址，回车；手机上先从扫码改成填地址。 */
+export async function dial(app: App, address: string): Promise<void> {
+    if (app.shows('text:输入服务器地址')) await app.press('text:输入服务器地址');
+    await app.type('label:服务器地址', address);
+    await app.submit('label:服务器地址');
+}
+
+/** 打开 App，填配对链接连上。 */
 export async function paired(
     network: Network,
-    options: Omit<OpenOptions, 'network' | 'clipboard'> = {},
+    options: Omit<OpenOptions, 'network'> = {},
     entry = './App.tsx',
 ): Promise<App> {
     const app = await open(entry, {
         modules: COMPUTER,
         ...options,
-        clipboard: `${BASE}/agent/pair#${CODE}`,
         network: {
             [`POST ${API}/pair`]: {
                 status: 201,
@@ -75,10 +81,10 @@ export async function paired(
             ...network,
         },
     });
-    await app.press('text:粘贴连接地址');
+    await dial(app, `${BASE}/agent/pair#${CODE}`);
     await app.waitFor('text:在呢');
     // 连接页盖到对话画好才撤，撤掉之前点不到下面
-    await app.waitFor('text:粘贴连接地址', { state: 'gone' });
+    await app.waitFor('text:连接 Lilith', { state: 'gone' });
     return app;
 }
 

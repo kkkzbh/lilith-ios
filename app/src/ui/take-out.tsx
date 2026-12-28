@@ -50,7 +50,7 @@ export function useSaving(file: () => AppFile) {
             got.set(0);
         });
         const one = file();
-        const saved = await receiving('没存下来', one, got.set, () => saveFile(connected(), one));
+        const saved = await receiving('保存失败', one, got.set, () => saveFile(connected(), one));
         step.set(saved ? 'saved' : 'idle');
         if (saved) setTimeout(() => step() === 'saved' && step.set('idle'), SAVED_MS);
     };
@@ -64,7 +64,7 @@ export function TakeOut(props: { file: AppFile; tint?: string }) {
     const sharing = signal(false);
     const hand = async () => {
         sharing.set(true);
-        await attempt('没拿出去', () => share(connected(), props.file, anchor));
+        await attempt('分享失败', () => share(connected(), props.file, anchor));
         sharing.set(false);
     };
     const busy = () => sharing() || step() === 'busy';
@@ -108,7 +108,7 @@ export function OpenOutside(props: { file: AppFile }) {
     const busy = signal(false);
     const press = async () => {
         busy.set(true);
-        await attempt('没打开', () => openOutside(connected(), props.file));
+        await attempt('打开失败', () => openOutside(connected(), props.file));
         busy.set(false);
     };
     return (

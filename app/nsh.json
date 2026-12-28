@@ -67,6 +67,18 @@
                         "NSIncludesSubdomains": true,
                         "NSExceptionAllowsInsecureHTTPLoads": true
                     },
+                    "lan": {
+                        "NSIncludesSubdomains": true,
+                        "NSExceptionAllowsInsecureHTTPLoads": true
+                    },
+                    "internal": {
+                        "NSIncludesSubdomains": true,
+                        "NSExceptionAllowsInsecureHTTPLoads": true
+                    },
+                    "home.arpa": {
+                        "NSIncludesSubdomains": true,
+                        "NSExceptionAllowsInsecureHTTPLoads": true
+                    },
                     "10.0.0.0/8": { "NSExceptionAllowsInsecureHTTPLoads": true },
                     "100.64.0.0/10": { "NSExceptionAllowsInsecureHTTPLoads": true },
                     "172.16.0.0/12": { "NSExceptionAllowsInsecureHTTPLoads": true },

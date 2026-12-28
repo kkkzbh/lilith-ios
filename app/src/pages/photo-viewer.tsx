@@ -299,7 +299,7 @@ export function PhotoViewer(props: { files: readonly AppFile[]; index: number })
                         icon="outward"
                         label="用默认程序打开"
                         onPress={() =>
-                            void attempt('没打开', () => openOutside(connected(), file()))
+                            void attempt('打开失败', () => openOutside(connected(), file()))
                         }
                     />
                     <Tool
@@ -330,9 +330,7 @@ export function Missed(props: { file: AppFile; how: Miss }) {
                     onPress={() => fetchAgain(props.file)}
                     class="rounded-full bg-white/10 px-4 py-[7px] hover:bg-white/20"
                 >
-                    <Text class="text-[14px] leading-[20px] font-medium text-[#f3f4f6]">
-                        再试一次
-                    </Text>
+                    <Text class="text-[14px] leading-[20px] font-medium text-[#f3f4f6]">重试</Text>
                 </Press>
             </If>
         </View>

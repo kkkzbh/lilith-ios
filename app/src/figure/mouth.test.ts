@@ -65,7 +65,7 @@ describe('开口的唯一关口', () => {
         expect(mouth.hold(false)).toBe(true);
         for (let left = 5; left > 0; left -= 1) done();
 
-        expect(texts()).toEqual(['前面还有 2 句，点一下展开看', ...'三四五六七']);
+        expect(texts()).toEqual(['前面还有 2 句，点击查看', ...'三四五六七']);
     });
 
     test('一直没说完也不会卡住', () => {

@@ -69,7 +69,7 @@ const chosen = ({ id, name, video }: Picked): Coming => ({
 /** 没选成的原因，写给人看。 */
 export function whyNot(error: unknown): string {
     const { code, message } = error as Error & { code?: string };
-    return code === 'EACCES' ? '在系统设置里允许使用相机' : `没选成：${message}`;
+    return code === 'EACCES' ? '没有允许使用相机' : `选择失败：${message}`;
 }
 
 /** 系统给了内容的一个文件；太大的它不给。 */

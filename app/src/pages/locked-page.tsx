@@ -7,9 +7,9 @@ import { Face } from '../ui/portrait';
 
 async function startAgain(): Promise<void> {
     const agreed = await ask(
-        '不用原来的密钥，重新连接？',
+        '放弃原来的密钥，重新连接？',
         { label: '重新连接' },
-        'Lilith 的设备列表里会多出一台，原来的可以在那里断开。',
+        '设备列表会多出一台设备',
     );
     if (agreed) setAside();
 }
@@ -30,7 +30,7 @@ export function WaitingPage() {
                     accessibilityLiveRegion="polite"
                     class="mt-5 text-center text-[15px] leading-6 text-secondary-foreground"
                 >
-                    正在等密钥环解锁…
+                    等待密钥环解锁…
                 </Text>
             </If>
         </View>
@@ -42,7 +42,7 @@ export function LockedPage(props: { problem: string }) {
         <View class="flex-1 items-center justify-center bg-background px-6">
             <Face size={96} />
             <Text role="header" class="mt-5 text-[24px] font-bold text-foreground">
-                读不到连接用的密钥
+                无法读取密钥
             </Text>
             <Text
                 accessibilityLiveRegion="polite"
@@ -52,7 +52,7 @@ export function LockedPage(props: { problem: string }) {
             </Text>
             <View class="flex-row gap-3">
                 <Button quiet label="重新连接" onPress={() => void startAgain()} />
-                <Button label="再试一次" onPress={() => void readAgain()} />
+                <Button label="重试" onPress={() => void readAgain()} />
             </View>
         </View>
     );

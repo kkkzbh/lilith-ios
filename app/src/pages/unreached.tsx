@@ -10,13 +10,13 @@ import { Press } from '../ui/press';
 export function Unreached(props: { class: string }) {
     return (
         <Press
-            accessibilityLabel="换个地址连接"
+            accessibilityLabel="更改服务器地址"
             onPress={openAddress}
             hitSlop={8}
             class={`${props.class} flex-row items-center gap-1 ${HOVER}`}
         >
             <Text class="line-clamp-1 min-w-0 shrink text-[12px] text-secondary-foreground">
-                {`连不上 ${hostOf(account()!.base)}，正在重连`}
+                {`${hostOf(account()!.base)} 连接断开，正在重连`}
             </Text>
             <Icon name="chevron" size={12} class="tint-secondary-foreground" />
         </Press>

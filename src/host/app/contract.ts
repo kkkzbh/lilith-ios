@@ -8,8 +8,19 @@
  * 对话以外的页面和要对方操作的卡片，App 都不认识具体是什么：Bot 把内容和能做的事写成一串 {@link AppBlock}，
  * App 只有一套画法。以后加功能、加设置只改 Bot，手机上的 App 不用更新就有。
  *
- * - `POST /pair` `{ code, name }`：拿二维码里的配对码换这台设备的密钥，返回 {@link AppPaired}。不用
- *   密钥就能调的只有这一个。
+ * 不用密钥就能调的：
+ *
+ * - `POST /pair` `{ code, name }`：拿二维码里的码换这台设备的密钥，返回 {@link AppPaired}。
+ * - `POST /apply` `{ name }`：申请连接，返回 {@link AppApplied}。配对码显示给对方看，由他在已经连着的设备上批准；太多
+ *   设备在等时返回 `busy`（429）。
+ * - `POST /apply/wait` `{ ticket }`：问批准了没有。批准了返回 201 {@link AppPaired}，只给这一次；十几秒还没有人决定返回
+ *   202，再问；拒绝了是 `refused`、过期了是 `expired`（403）。
+ * - `POST /apply/cancel` `{ ticket }`：不等了。
+ * - `POST /hello` `{ nonce, proof }`：把密钥发给一个新地址之前，先确认那里是配对过的服务端，见 {@link AppVouched}；不
+ *   认得这台设备时返回 `unpaired`（401），带着 `server`，是那个服务端的编号，见 {@link AppServer.id}。
+ *
+ * 要密钥的：
+ *
  * - `DELETE /device`：去掉自己这台设备，密钥从此作废。App 配好对又用不上时调，例如密钥没能存下来。
  * - `GET /stream?cursor=`：SSE，每帧是一个 {@link AppUpdate}。第一帧补上 `cursor` 之后错过的一切，之后
  *   有变化就推。每 25 秒有一行注释，久等不到就是断了。
@@ -54,7 +65,9 @@
  *   `Range`，一次要一段。
  * - `GET /groups/<群号>/avatar`：设置里列着的一个群的头像，由 Bot 向 QQ 要来转一手。
  *
- * 请求带 `Authorization: Bearer <密钥>`。地址都从服务的根开始写。出错时返回
+ * 请求带 `Authorization: Bearer <密钥>`。没有加密的 `http` 地址上不带密钥，带通行证 `pass.<毫秒>.<签名>`：算法和
+ * {@link AppVouched} 一样，内容是 `pass <毫秒>`，签的时刻起两小时内有效；时刻不对返回 `clock`（401）。地址都从服务的根
+ * 开始写。出错时返回
  * `{ error: { code, message } }`，`message` 可以直接给人看：`unpaired`（401）是设备被断开了，要重新扫码；
  * `unsupported_version`（404）带着 `supported`，是服务认得的版本。
  */
@@ -72,6 +85,34 @@ export interface AppPaired {
     readonly key: string;
 }
 
+/** 申请连接以后等着。 */
+export interface AppApplied {
+    /** 凭它问结果、领密钥，不给人看。 */
+    readonly ticket: string;
+    /** 六位的配对码。 */
+    readonly code: string;
+    /** 写着配对码的二维码，SVG；已经连着的手机扫了就能批准。 */
+    readonly qr: string;
+    /** 什么时候过期（Unix 毫秒，服务端的钟）。 */
+    readonly expiresAt: number;
+}
+
+/**
+ * 服务端的证明：HMAC-SHA256，密钥是设备密钥的 SHA-256（十六进制小写的那串字），内容是 `server <nonce>`，写成十六进制。
+ * 请求里 App 自己的证明算法一样，内容是 `device <nonce>`。
+ */
+export interface AppVouched {
+    readonly proof: string;
+}
+
+/** 连着的是哪个服务端，现在从哪些地址能连到它。 */
+export interface AppServer {
+    /** 编号，和局域网广播里写着的一样，换了地址也不变。 */
+    readonly id: string;
+    /** 先试前面的。 */
+    readonly addresses: readonly string[];
+}
+
 /**
  * 推送的一帧，也是第一次连上时的全部内容。没有的字段就是没有变化。
  *
@@ -87,6 +128,8 @@ export interface AppUpdate {
     readonly clock?: number;
     /** 消息的 `seq` 是从哪里编起的，只在第一帧里有：Bot 换了数据库就换一个，以前记着的 `seq` 不能再用。 */
     readonly origin?: string;
+    /** 第一帧里有，之后变了再给；App 存着，下次原来的地址连不上时试别的。 */
+    readonly server?: AppServer;
     /** 本地存的对话接不上了，全部换成 `items`；`more` 是更早的还有没有。 */
     readonly reset?: { readonly more: boolean };
     /** 新的和有变化的消息，按 `seq` 从小到大。 */
@@ -753,6 +796,8 @@ export interface AppInput {
      * 只用在 `picture` 上，而且表单里只有这一项：一次能选好几张，选好就开始，每张各做一次 `act`，没做成的各说各的原因。
      */
     readonly several?: true;
+    /** 填的东西也写在一张二维码里：手机上旁边多一个扫码的按钮，扫到的整段文字就是填的，扫完直接交。 */
+    readonly scan?: true;
 }
 
 /**

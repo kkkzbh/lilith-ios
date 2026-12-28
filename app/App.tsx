@@ -3,6 +3,7 @@ import { cleanup, effect, mount, signal, View } from 'nsh';
 import { Application, Window } from 'nsh/desktop';
 import { account, joined, locked, reading } from './src/bot/account';
 import { link, startChat } from './src/bot/chat';
+import { startNearby } from './src/bot/nearby';
 import { startNotices } from './src/bot/notices';
 import { followSkin } from './src/bot/skin';
 import { startBeside } from './src/figure/beside';
@@ -65,6 +66,7 @@ function App() {
 
 // 跟着整个 App 走，不跟着窗口走：窗口关掉以后，还要把没存完的对话存下来
 mount(() => {
+    startNearby();
     startChat();
     followSkin();
     startFigure();

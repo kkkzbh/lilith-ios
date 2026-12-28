@@ -362,7 +362,7 @@ function addressed(aside: boolean): void {
     if (!life) return;
     life.talk();
     warmUp();
-    if (link() === 'lost') tell({ from: 'notice', text: '现在连不上，连上了就发过去' });
+    if (link() === 'lost') tell({ from: 'notice', text: '连接断开，恢复后自动发送' });
 }
 
 /** 在她身上的小输入框里说一句，`send` 发出去，返回是哪一条。 */

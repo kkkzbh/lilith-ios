@@ -18,13 +18,13 @@ export function FileActions(props: {
         const copy: Action = {
             label: '复制图片',
             icon: 'copy',
-            run: () => void attempt('没复制成', () => copyPicture(bot, file)),
+            run: () => void attempt('复制失败', () => copyPicture(bot, file)),
         };
         const keep: Action = {
             label: '存到相册',
             icon: 'save',
             run: () =>
-                void attempt('没存进相册', () => saveToAlbum(bot, file)).then(
+                void attempt('保存到相册失败', () => saveToAlbum(bot, file)).then(
                     (saved) => saved && feel.done(),
                 ),
         };
@@ -32,12 +32,12 @@ export function FileActions(props: {
             ? {
                   label: '另存为…',
                   icon: 'save',
-                  run: () => void attempt('没存下来', () => saveAs(bot, file)),
+                  run: () => void attempt('保存失败', () => saveAs(bot, file)),
               }
             : {
                   label: '分享…',
                   icon: 'share',
-                  run: () => void attempt('没拿出去', () => share(bot, file)),
+                  run: () => void attempt('分享失败', () => share(bot, file)),
               };
         return [
             ...(file.mime.startsWith('image/') ? [copy] : []),

@@ -84,7 +84,7 @@ async function halt(): Promise<void> {
     try {
         await stop();
     } catch (error) {
-        trouble.set(`没停下来：${reasonOf(error)}`);
+        trouble.set(`停止失败：${reasonOf(error)}`);
     }
 }
 

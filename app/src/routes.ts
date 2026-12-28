@@ -40,9 +40,16 @@ export interface WebRoute {
     readonly outside: boolean;
 }
 
+/** 手机上扫一张二维码，扫到的字交给 `found`。 */
+export interface ScanRoute {
+    readonly page: 'scan';
+    readonly found: (text: string) => void;
+}
+
 /** 总是盖住整个窗口的。 */
 export type FullRoute =
     | WebRoute
+    | ScanRoute
     /** 放大看一条里的图片，先看第几张。 */
     | { readonly page: 'photo'; readonly files: readonly AppFile[]; readonly index: number };
 
@@ -180,4 +187,9 @@ export function openFile(file: AppFile): void {
 /** 放大看图片，先看第 `index` 张。 */
 export function openPhotos(files: readonly AppFile[], index: number): void {
     push({ page: 'photo', files, index });
+}
+
+/** 扫一张二维码，扫到以后那一页自己关掉。只有手机上有相机可用。 */
+export function openScanner(found: (text: string) => void): void {
+    push({ page: 'scan', found });
 }

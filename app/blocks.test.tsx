@@ -290,7 +290,7 @@ test('提问写着还剩多久，交了马上换成结果，填的地方收起�
     };
     const cancel: AppBlock = {
         kind: 'buttons',
-        buttons: [{ label: '先不做了', act: 'cancel', tone: 'quiet' }],
+        buttons: [{ label: '取消任务', act: 'cancel', tone: 'quiet' }],
     };
     const app = await paired({
         [`GET ${API}/stream*`]: showing(
@@ -302,14 +302,14 @@ test('提问写着还剩多久，交了马上换成结果，填的地方收起�
             },
         },
     });
-    await app.waitFor('text:等你回应 · 还剩 10 分钟');
+    await app.waitFor('text:等待回应 · 还剩 10 分钟');
     expect(app.value('label:学号')).toBe('2024');
     await app.type('label:密码', ' 空格也算 ');
     // 写了字也看得到交给谁
     expect(app.shows('text:只交给任务')).toBe(true);
     await app.press('text:提交');
     await app.waitFor('text:学号：2024；密码：••••');
-    expect(app.shows('text:先不做了')).toBe(false);
+    expect(app.shows('text:取消任务')).toBe(false);
     expect(app.shows('text:/还剩/')).toBe(false);
     expect(app.shows('text:要登录才能查成绩')).toBe(true);
     expect(acted(app)).toEqual([{ act: 'login', values: ['2024', ' 空格也算 ', ''] }]);
@@ -328,14 +328,14 @@ for (const [how, ahead] of [
                 open: true,
             },
         });
-        await app.waitFor('text:等你回应 · 还剩 10 分钟');
+        await app.waitFor('text:等待回应 · 还剩 10 分钟');
     });
 }
 
 test('不想做的，点一下那行小字就退出去', async () => {
     const cancel: AppBlock = {
         kind: 'buttons',
-        buttons: [{ label: '先不做了', act: 'cancel', tone: 'quiet' }],
+        buttons: [{ label: '取消任务', act: 'cancel', tone: 'quiet' }],
     };
     const app = await paired({
         [`GET ${API}/stream*`]: showing(
@@ -345,7 +345,7 @@ test('不想做的，点一下那行小字就退出去', async () => {
             body: { items: [ask([text('要不要做？')], { result: '不做了' })] },
         },
     });
-    await app.press('role:button[先不做了]');
+    await app.press('role:button[取消任务]');
     await app.waitFor('text:不做了');
     expect(acted(app)).toEqual([{ act: 'cancel', values: [] }]);
 });
@@ -385,7 +385,7 @@ test('图片先选好，提交时才上传', async () => {
     expect(acted(app)).toEqual([{ act: 'sticker', values: ['f7'] }]);
 });
 
-test('她做的网页没下载下来时说明原因，能再试', async () => {
+test('她做的网页下载失败时说明原因，能再试', async () => {
     let asked = 0;
     const page = item(CARD, {
         ...NOTHING,
@@ -404,9 +404,9 @@ test('她做的网页没下载下来时说明原因，能再试', async () => {
             return asked === 1 ? { status: 502, body: '' } : { body: '<p>3 天</p>' };
         },
     });
-    await app.press('text:再试一次');
+    await app.press('text:重试');
     await app.waitUntil(() => asked === 2);
-    await app.waitFor('text:再试一次', { state: 'gone' });
+    await app.waitFor('text:重试', { state: 'gone' });
 });
 
 test('每一种块都画得出来，不认识的不画、提醒更新', async () => {
@@ -427,7 +427,7 @@ test('每一种块都画得出来，不认识的不画、提醒更新', async ()
             kind: 'tiles',
             tiles: [
                 { title: '定时', page: 's', icon: 'schedules', big: '9:00', lines: ['喝水'] },
-                { title: '记忆', page: 'm', icon: '没有这个图标', lines: [], note: '还没有' },
+                { title: '记忆', page: 'm', icon: '没有这个图标', lines: [], note: '暂无' },
             ],
         },
         {
@@ -479,7 +479,7 @@ test('每一种块都画得出来，不认识的不画、提醒更新', async ()
         '定时',
         '9:00',
         '喝水',
-        '还没有',
+        '暂无',
         '早报',
         '还没做',
         'ls -la',
@@ -928,21 +928,21 @@ test('换了页，上一页没做成的原因就不再写', async () => {
     const calendar = panel([text('十二月')], { title: '日历', back: 'home' });
     const app = await paired({
         [`GET ${API}/stream*`]: showing(calendar, { delay: 3_000, card: home }),
-        [`POST ${API}/act`]: refused('没做成'),
+        [`POST ${API}/act`]: refused('操作失败'),
     });
     await app.press('label:返回');
-    await app.waitFor('text:没做成');
+    await app.waitFor('text:操作失败');
     // 其实做成了，推送换到了目录
     await app.waitFor('text:签到');
-    expect(app.shows('text:没做成')).toBe(false);
+    expect(app.shows('text:操作失败')).toBe(false);
 
     await app.press('text:签到');
-    await app.waitFor('text:没做成');
+    await app.waitFor('text:操作失败');
     await app.press('text:收集');
-    expect(app.shows('text:没做成')).toBe(false);
+    expect(app.shows('text:操作失败')).toBe(false);
     await app.press('label:返回');
     expect(app.shows('text:签到')).toBe(true);
-    expect(app.shows('text:没做成')).toBe(false);
+    expect(app.shows('text:操作失败')).toBe(false);
 });
 
 /** 她给几个选项让对方挑。 */

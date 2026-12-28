@@ -26,7 +26,7 @@ const waiting = new Map<string, { readonly tired: boolean; readonly again: () =>
 /** 没下载成：`lost` 是没连上、断了；`gone` 是 Bot 那里也没有了，再试也一样。 */
 export type Miss = 'lost' | 'gone';
 /** 对方看到的说法。 */
-export const MISSED: Readonly<Record<Miss, string>> = { lost: '没下载下来', gone: '已经不在了' };
+export const MISSED: Readonly<Record<Miss, string>> = { lost: '下载失败', gone: '已失效' };
 /** 上一次没下载成的，按地址。 */
 const missed = signal<ReadonlyMap<string, Miss>>(new Map());
 
@@ -52,7 +52,7 @@ export const isHere = ({ url }: AppFile): boolean => url.startsWith('file:');
 
 /** 下载一个文件，返回在本机的地址。`size` 是它有多大，知道就给。 */
 export function download(bot: Bot, path: string, size?: number): Promise<string> {
-    return Files.download(bot.url(path), bot.account.key, fileName(path), size);
+    return Files.download(bot.url(path), bot.secret, fileName(path), size);
 }
 
 /** 下载一个文本文件，返回内容。 */
@@ -184,7 +184,7 @@ export function picture(bot: Bot, path: string, size?: number): Accessor<string 
             src.set(await download(bot, path, size));
             miss(path, null);
         } catch (error) {
-            console.warn(`没下载下来：${path}，${String(error)}`);
+            console.warn(`下载失败：${path}，${String(error)}`);
             if (pictures.get(path) !== src) return;
             const gone = (error as { code?: unknown }).code === 'file_gone';
             miss(path, gone ? 'gone' : 'lost');

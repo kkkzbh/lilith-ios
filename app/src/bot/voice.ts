@@ -29,7 +29,7 @@ export async function toggleVoice({ id, text, files }: AppItem): Promise<void> {
     if (same || !file) return;
     playing.set({ id, going: false });
     const mine = round;
-    await attempt('没放出来', async () => {
+    await attempt('播放失败', async () => {
         try {
             await play();
         } catch (error) {
@@ -59,7 +59,7 @@ export async function toggleVoice({ id, text, files }: AppItem): Promise<void> {
         next.on('error', ({ message }) => {
             if (player !== next || !playing()?.going) return;
             silence();
-            void attempt('没放出来', () => Promise.reject(unplayable(message)));
+            void attempt('播放失败', () => Promise.reject(unplayable(message)));
         });
         await next.play().catch((error: unknown) => {
             throw unplayable(String(error));
@@ -71,7 +71,7 @@ export async function toggleVoice({ id, text, files }: AppItem): Promise<void> {
 /** 系统说的原因是给程序看的，留在日志里。 */
 function unplayable(why: string): Error {
     console.warn(`语音放不了：${why}`);
-    return new Error('这段录音坏了，或者这台设备放不了这种声音');
+    return new Error('录音已损坏，或者格式不受支持');
 }
 
 function finished(which: AudioPlayer): void {

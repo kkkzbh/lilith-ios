@@ -40,6 +40,7 @@ import { ChatPage } from './chat-page';
 import { Frame, UPRIGHT } from './frame';
 import { homeSheet } from './home-page';
 import { PhotoPage } from './photo-page';
+import { ScanPage } from './scan-page';
 import { inlineSheet, screenSheet } from './screen-page';
 import type { Sheet } from './sheet';
 import {
@@ -143,6 +144,7 @@ export function Shell() {
                     if (route.page === 'photo') {
                         return <PhotoPage files={route.files} index={route.index} />;
                     }
+                    if (route.page === 'scan') return <ScanPage route={route} />;
                     if (route.page !== 'chat') return page(route, () => false);
                     return (
                         <Front>

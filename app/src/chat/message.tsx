@@ -170,7 +170,7 @@ function FromQQ(props: Of) {
         <View
             accessible
             accessibilityLabel={
-                failed() ? '没送到 QQ' : props.item().side === 'mine' ? '来自 QQ' : '发往 QQ'
+                failed() ? '未送达 QQ' : props.item().side === 'mine' ? '来自 QQ' : '发往 QQ'
             }
             class={`absolute items-center justify-center rounded-full bg-card ${failed() ? 'border-destructive' : 'border-line'}`}
             style={{
@@ -231,9 +231,9 @@ function Caption(props: Of) {
     };
     const words = () => {
         const { side, state, at } = props.item();
-        if (failure()) return `没发出去：${failure()}`;
+        if (failure()) return `发送失败：${failure()}`;
         if (side !== 'mine' || isFlying(id())) return '';
-        if (setback()) return `还没送到：${setback()}`;
+        if (setback()) return `尚未送达：${setback()}`;
         if (isSending(id())) return isBehind(id()) ? '等前面的文件传完' : passed();
         const states = { unread: '未读', running: '执行中', failed: '失败', undelivered: '' };
         return state && states[state] ? `${states[state]} · ${clockOf(at)}` : '';

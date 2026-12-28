@@ -1,5 +1,14 @@
-/** 和 Bot 说话：扫码连上、发请求、收推送。接口的约定见 Bot 的 `src/host/app/contract.ts`。 */
-import type { AppActed, AppCommands, AppPaired, AppUpdate } from '../../../src/host/app/contract';
+/** 和 Bot 说话：配对、发请求、收推送。接口的约定见 Bot 的 `src/host/app/contract.ts`。 */
+import { createHash, createHmac, randomBytes } from 'crypto';
+import { isExposed, readUrl } from '../../../src/host/app/address';
+import type {
+    AppActed,
+    AppApplied,
+    AppPaired,
+    AppServer,
+    AppUpdate,
+    AppVouched,
+} from '../../../src/host/app/contract';
 
 const API = '/api/app/v1';
 /** 心跳每 25 秒一次，这么久（毫秒）什么都没收到就是断了。 */
@@ -13,6 +22,10 @@ const [AGAIN_MS, OPEN_TIMEOUT_MS] = [2_500, 15_000];
 const [READ_TIMEOUT_MS, SEND_TIMEOUT_MS] = [15_000, 30_000];
 /** 做一件事，每问一次最多等多久（毫秒）；Bot 十几秒还没做完会先回一声。 */
 const ACT_TIMEOUT_MS = 25_000;
+/** 问批准了没有，每问一次最多等多久（毫秒）；Bot 十几秒还没有结果会先回一声。 */
+const ANSWER_TIMEOUT_MS = 30_000;
+/** 通行证用这么久就换一张（毫秒），离作废还早。 */
+const PASS_MS = 30 * 60_000;
 /** 回答的不是 Bot，是中间的代理；Bot 收没收到不知道。 */
 export const UNREACHABLE = 'unreachable';
 
@@ -22,6 +35,8 @@ export class BotError extends Error {
         readonly status: number,
         readonly code: string,
         message: string,
+        /** 拒绝的是哪个服务端，只有认身份时说。 */
+        readonly server?: string,
     ) {
         super(message);
     }
@@ -29,7 +44,7 @@ export class BotError extends Error {
 
 /** 没做成、没读到的原因，可以直接给人看；没收到 Bot 的回答就是连不上。 */
 export function reasonOf(error: unknown): string {
-    return error instanceof BotError ? error.message : '现在连不上 Lilith';
+    return error instanceof BotError ? error.message : '无法连接 Lilith';
 }
 
 /** 等这么久（毫秒）还没有回答，或者 `stop` 中断时，请求就断开。 */
@@ -55,12 +70,14 @@ export interface Account {
     readonly key: string;
 }
 
-/** 对方扫到或者填的连接地址。 */
+/** 对方扫到、点到或者填的地址。 */
 export interface Address {
     /** Bot 在哪里，写法见 {@link Account.base}。 */
     readonly base: string;
-    /** 添加设备时生成的配对码；填的只是 Bot 的网址时为 null。 */
+    /** 二维码里一次性的码；只是服务器地址时为 null，要申请。 */
     readonly code: string | null;
+    /** 同一个 Bot 别的能试的地址。 */
+    readonly others: readonly string[];
 }
 
 /** 填的地址用不了，`message` 可以直接给人看。 */
@@ -69,95 +86,144 @@ export class AddressError extends Error {}
 /**
  * 读出二维码里的内容，或者对方填的地址。来的都不可信：网页、别的程序和贴错的内容都会到这里。
  *
- * @param text - 例如 `https://bot.example.com/agent/pair#<配对码>`；没写 `https://` 也认。
+ * @param text - 服务器地址，例如 `192.168.1.5:5145`；或者配对链接，例如
+ *   `https://bot.example.com/agent/pair#<码>&http://192.168.1.5:5145`。
  * @returns 连到哪里。
  * @throws {@link AddressError} 不是能连的地址。
  */
 export function readAddress(text: string): Address {
-    const url = asUrl(text.trim());
-    if (!url?.hostname || !/^https?:$/.test(url.protocol)) {
-        throw new AddressError('这不是 Lilith 的连接地址');
-    }
-    if (url.protocol === 'http:' && !isPrivate(url.hostname)) {
-        throw new AddressError('这个地址没有加密，要用 https:// 开头的');
-    }
-    const code = url.hash.slice(1);
-    const pairing = url.pathname === '/agent/pair';
-    if (pairing && !/^[\w-]{20,200}$/.test(code)) {
-        throw new AddressError('这个连接地址不完整，请重新复制一次');
-    }
-    return { base: url.origin, code: pairing ? code : null };
-}
-
-function asUrl(text: string): URL | null {
-    try {
-        if (/^[a-z][a-z\d+.-]*:\/\//i.test(text)) return new URL(text);
-        const url = new URL(`https://${text}`);
-        if (isPrivate(url.hostname)) return new URL(`http://${text}`);
-        // 随便一个词也能当成主机名，只认看着像网址的
-        return /[.:]/.test(url.host) ? url : null;
-    } catch {
-        return null;
-    }
-}
-
-/** 不经过公网的地方：本机和 Tailscale。只有这里不加密也不会把密钥露出去。 */
-function isPrivate(host: string): boolean {
-    if (['localhost', '127.0.0.1', '[::1]'].includes(host) || host.endsWith('.ts.net')) return true;
-    const [first, second] = host.split('.').map(Number);
-    return first === 100 && second! >= 64 && second! < 128;
+    const url = readUrl(text);
+    if (!url) throw new AddressError('服务器地址不正确');
+    if (isExposed(url)) throw new AddressError('公网地址只能用 https');
+    if (url.pathname !== '/agent/pair') return { base: url.origin, code: null, others: [] };
+    const [code = '', ...more] = url.hash.slice(1).split('&');
+    if (!/^[\w-]{20,200}$/.test(code)) throw new AddressError('配对链接不完整');
+    const others = more.flatMap((one) => {
+        const other = readUrl(one);
+        return other && !isExposed(other) && other.origin !== url.origin ? [other.origin] : [];
+    });
+    return { base: url.origin, code, others };
 }
 
 /** 地址里给人看的那一段，例如 `bot.example.com`。 */
 export const hostOf = (base: string): string => base.replace(/^https?:\/\//, '');
 
+const posting = (body: unknown, signal: AbortSignal): RequestInit => ({
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+});
+
 /**
- * 用配对码连上，得到这台设备自己的密钥。
+ * 用二维码里的码连上，得到这台设备自己的密钥。
  *
  * @param base - Bot 在哪里。
- * @param code - 连接地址里的配对码。
+ * @param code - 二维码里的码。
  * @param name - 这台设备叫什么，显示在 Bot 的设置里。
- * @param stop - 不连了时中断。
  * @returns 连着的 Bot。
  * @throws {@link BotError} 码不能用了，或者那里不是 Bot。
  */
 export async function pair(base: string, code: string, name: string): Promise<Account> {
-    const { key } = await ask<AppPaired>(base, '/pair', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, name }),
-        signal: within(READ_TIMEOUT_MS),
-    });
+    const { key } = await ask<AppPaired>(
+        base,
+        '/pair',
+        posting({ code, name }, within(READ_TIMEOUT_MS)),
+    );
     if (typeof key !== 'string') throw notBot(base);
     return { base, key };
 }
 
+/** 申请连接，等对方在已经连着的设备上批准。 */
+export async function apply(base: string, name: string, stop: AbortSignal): Promise<AppApplied> {
+    const applied = await ask<AppApplied>(
+        base,
+        '/apply',
+        posting({ name }, within(READ_TIMEOUT_MS, stop)),
+    );
+    if (typeof applied.ticket !== 'string' || typeof applied.code !== 'string') throw notBot(base);
+    return applied;
+}
+
+/** 问批准了没有；十几秒还没有人决定时为 null。 */
+export async function answered(
+    base: string,
+    ticket: string,
+    stop: AbortSignal,
+): Promise<Account | null> {
+    const asked = posting({ ticket }, within(ANSWER_TIMEOUT_MS, stop));
+    const response = await call(base, '/apply/wait', asked);
+    if (response.status === 202) return null;
+    return { base, key: (await read<AppPaired>(response)).key };
+}
+
+/** 不等批准了。那里没收到的话，过一会儿自己也会过期。 */
+export function withdraw(base: string, ticket: string): void {
+    call(base, '/apply/cancel', posting({ ticket }, within(READ_TIMEOUT_MS))).catch(
+        (error: unknown) => console.warn(`没能取消申请：${String(error)}`),
+    );
+}
+
+const signed = (key: string, use: 'device' | 'server' | 'pass', content: string) =>
+    createHmac('sha256', createHash('sha256').update(key).digest('hex'))
+        .update(`${use} ${content}`)
+        .digest('hex');
+
+/** 请求里带的：加密的地址上是密钥；`http` 地址上是一小时内用密钥签的通行证，密钥本身不在线路上出现。 */
+function secretOf({ base, key }: Account): string {
+    if (base.startsWith('https:')) return key;
+    const at = String(Math.floor(Date.now() / PASS_MS) * PASS_MS);
+    return `pass.${at}.${signed(key, 'pass', at)}`;
+}
+
+/**
+ * 确认这个地址上就是配对过的那个 Bot：两边各证明自己有这把密钥，密钥不发出去。
+ *
+ * @throws {@link BotError} 那里不是 Bot、不是原来的那个，或者不认识这台设备。
+ */
+export async function vouch(base: string, key: string, stop?: AbortSignal): Promise<void> {
+    const nonce = randomBytes(24).toString('hex');
+    const { proof } = await ask<AppVouched>(
+        base,
+        '/hello',
+        posting({ nonce, proof: signed(key, 'device', nonce) }, within(READ_TIMEOUT_MS, stop)),
+    );
+    if (proof !== signed(key, 'server', nonce)) throw stranger(base);
+}
+
+/** 那里开着的是别的服务端，对原来连着的那个来说就是没连上。 */
+const stranger = (base: string) =>
+    new BotError(401, UNREACHABLE, `${hostOf(base)} 不是原来的 Lilith，需要重新添加设备`);
+
 /** 刚配对好又不用了：让 Bot 把这台设备从列表里去掉。那里没收到也只是多留一台。 */
-export async function unpair({ base, key }: Account): Promise<void> {
-    const headers = { Authorization: `Bearer ${key}` };
-    await call(base, '/device', {
+export async function unpair(account: Account): Promise<void> {
+    await call(account.base, '/device', {
         method: 'DELETE',
-        headers,
+        headers: { Authorization: `Bearer ${secretOf(account)}` },
         signal: within(READ_TIMEOUT_MS),
     }).catch((error: unknown) => console.warn(`没能从 Bot 那里去掉这台设备：${String(error)}`));
 }
 
 /**
- * Bot 换了地址：带着原来的密钥去新的地址问一声。只在对方亲手填了这个地址以后叫，密钥会发到那里。
+ * 同一个 Bot 的几个地址里，哪一个现在连得上。前面的先试，隔一会儿没有回答再一起试后面的。
  *
- * @param account - 现在连着的。
- * @param base - 新的地址。
- * @returns 换了地址的同一个 Bot。
- * @throws {@link BotError} 那里不是原来的 Bot，或者不是 Bot。
+ * @throws 都连不上时抛出第一个的原因。
  */
-export async function moved({ key }: Account, base: string): Promise<Account> {
-    const headers = { Authorization: `Bearer ${key}` };
-    const { features } = await ask<AppCommands>(base, '/commands', {
-        headers,
-        signal: within(READ_TIMEOUT_MS),
-    });
-    if (!Array.isArray(features)) throw notBot(base);
-    return { base, key };
+export async function reachable(
+    [first, ...rest]: readonly [string, ...string[]],
+    stop: AbortSignal,
+): Promise<string> {
+    if (rest.length === 0) return first;
+    const knock = (base: string) => async (signal: AbortSignal) => {
+        try {
+            await ask(base, '/hello', posting({}, signal));
+        } catch (error) {
+            // 是 Lilith 回答的就行，说的什么不要紧
+            if (!(error instanceof BotError) || error.code === UNREACHABLE) throw error;
+        }
+        return base;
+    };
+    return sooner(knock(first), rest.map(knock), within(READ_TIMEOUT_MS, stop));
 }
 
 /** 第一次去一个地址问：那里不一定是 Bot。 */
@@ -178,19 +244,27 @@ async function ask<T>(base: string, route: string, init: RequestInit): Promise<T
     return answer as T;
 }
 
-const notBot = (base: string) =>
-    new BotError(404, UNREACHABLE, `${hostOf(base)} 上没有 Lilith，看看地址对不对`);
+const notBot = (base: string) => new BotError(404, UNREACHABLE, `${hostOf(base)} 上没有 Lilith`);
 
 /**
- * 发请求、收推送，都带着密钥。到了时限，或者 `stop` 中断时，请求真的断开，不再占着连接。
+ * 发请求、收推送，都证明自己是哪台设备。到了时限，或者 `stop` 中断时，请求真的断开，不再占着连接。
  *
  * 一把密钥就是一个：Bot 搬了家只换 `account`，开着的页面、没下载完的图片手上还是这一个，都跟着去新的地址。
  */
 export class Bot {
     /** 推送以外的请求有了 Bot 的回答时叫一声：断了以后不必等到下次重连，就知道又连得上了。 */
     onAnswer: (() => void) | null = null;
+    /** 这个 Bot 的编号，和知道的能连到它的地址；还不知道时为 null。 */
+    server: () => AppServer | null = () => null;
+    /** 原来的地址连不上、别的地址连得上时叫。 */
+    onMove: (base: string) => void = () => {};
 
     constructor(public account: Account) {}
+
+    /** 请求里带的，见 {@link secretOf}。交给原生部分去发的请求也用它。 */
+    get secret(): string {
+        return secretOf(this.account);
+    }
 
     /** 约定里给的地址（从 `/` 开始）对应的完整地址。 */
     url(path: string): string {
@@ -220,19 +294,20 @@ export class Bot {
         return response.status === 202 ? null : read<AppActed>(response);
     }
 
-    /** 上传一个文件，由 `send` 带着密钥传到给它的地址，内容不经过这里。 */
+    /** 上传一个文件，由 `send` 带着 {@link secret} 传到给它的地址，内容不经过这里。 */
     async upload<T>(
-        send: (url: string, key: string) => Promise<{ status: number; body: string }>,
+        send: (url: string, secret: string) => Promise<{ status: number; body: string }>,
     ): Promise<T> {
-        const { status, body } = await send(this.url(API), this.account.key);
+        const { status, body } = await send(this.url(API), this.secret);
         const response = new Response(body || null, { status });
-        if (!response.ok) throw await failureOf(response);
+        if (!response.ok) throw await this.judged(await failureOf(response));
         this.onAnswer?.();
         return read<T>(response);
     }
 
     /**
-     * 接着上次的位置收推送，一直到断开。
+     * 接着上次的位置收推送，一直到断开。原来的地址过一会儿还没连上，就一起试知道的别的地址；别的先通了，叫
+     * {@link onMove}，这一次就到此为止。
      *
      * @param cursor - 上次收到哪里；第一次连接时为 null。
      * @param signal - 不再需要时中断。
@@ -244,17 +319,14 @@ export class Bot {
         signal.addEventListener('abort', stop);
         let timer = setTimeout(stop, OPEN_TIMEOUT_MS);
         try {
-            const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
-            const response = await sooner(
-                (one) =>
-                    fetch(this.url(`${API}/stream${query}`), {
-                        headers: { Accept: 'text/event-stream', ...this.authorization() },
-                        signal: one,
-                        cache: 'no-store',
-                    }),
+            const { base } = this.account;
+            const others = (this.server()?.addresses ?? []).filter((one) => one !== base);
+            const { from, response } = await sooner(
+                this.dial(base, cursor),
+                others.map((one) => this.dial(one, cursor)),
                 quiet.signal,
             );
-            if (!response.ok) throw await failureOf(response);
+            if (from !== base) return this.onMove(from);
             const decoder = new TextDecoder();
             let rest = '';
             for await (const chunk of response.body!) {
@@ -273,6 +345,49 @@ export class Bot {
         }
     }
 
+    /** 从一个地址打开推送。别的地址、没有加密的地址上也许是别人，先确认是原来的 Bot 才拿得出通行证或者密钥。 */
+    private dial(from: string, cursor: string | null) {
+        return async (signal: AbortSignal) => {
+            const account = { ...this.account, base: from };
+            try {
+                if (from !== this.account.base || !from.startsWith('https:')) {
+                    await vouch(from, account.key, signal);
+                }
+                const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+                const response = await fetch(`${from}${API}/stream${query}`, {
+                    headers: {
+                        Accept: 'text/event-stream',
+                        Authorization: `Bearer ${secretOf(account)}`,
+                    },
+                    signal,
+                    cache: 'no-store',
+                });
+                if (!response.ok) throw await failureOf(response);
+                return { from, response };
+            } catch (error) {
+                throw await this.judged(error, account);
+            }
+        };
+    }
+
+    /**
+     * 说不认识这台设备的，也许是原来的 Bot 断开了它，也许是这个地址现在归了别的 Bot：看编号。只有前一种还是
+     * `unpaired`，对话会因此清掉；后一种当作没连上。
+     */
+    private async judged(error: unknown, { base, key }: Account = this.account): Promise<unknown> {
+        const { id } = this.server() ?? {};
+        if (id === undefined || !(error instanceof BotError) || error.code !== 'unpaired') {
+            return error;
+        }
+        const from =
+            error.server ??
+            (await vouch(base, key).then(
+                () => null,
+                (why: unknown) => (why instanceof BotError ? why.server : null),
+            ));
+        return from === id ? error : stranger(base);
+    }
+
     private send(route: string, body: unknown, signal: AbortSignal): Promise<Response> {
         return this.request(route, {
             method: 'POST',
@@ -283,44 +398,73 @@ export class Bot {
     }
 
     private async request(route: string, init: RequestInit): Promise<Response> {
+        const { account } = this;
         const headers = { ...(init.headers as Record<string, string>), ...this.authorization() };
-        const response = await call(this.account.base, route, { ...init, headers });
-        this.onAnswer?.();
-        return response;
+        try {
+            const response = await call(account.base, route, { ...init, headers });
+            this.onAnswer?.();
+            return response;
+        } catch (error) {
+            throw await this.judged(error, account);
+        }
     }
 
     private authorization(): Record<string, string> {
-        return { Authorization: `Bearer ${this.account.key}` };
+        return { Authorization: `Bearer ${this.secret}` };
     }
 }
 
-/** 开两次，第二次晚一点，用先有回答的那一个，另一个断开。第一次马上就失败的话，不再开第二次。 */
-async function sooner(
-    open: (signal: AbortSignal) => Promise<Response>,
+/** 再试别的也没有用：Bot 自己回答了，不是没连上。 */
+const isFinal = (error: unknown) => error instanceof BotError && error.code !== UNREACHABLE;
+
+/**
+ * 先试 `first`；没成就试 `rest`，隔一会儿还没有结果就再试一次 `first`，和 `rest` 一起。用最先成的，其余的断开；有一个
+ * 得到 Bot 明确的拒绝就到此为止。
+ *
+ * @throws 都没成时抛出 `first` 的原因。
+ */
+async function sooner<T>(
+    first: (signal: AbortSignal) => Promise<T>,
+    rest: readonly ((signal: AbortSignal) => Promise<T>)[],
     signal: AbortSignal,
-): Promise<Response> {
-    const tries = [new AbortController(), new AbortController()];
-    const start = (index: number) => {
-        const one = tries[index]!;
-        return open(AbortSignal.any([signal, one.signal])).then((response) => {
-            tries[1 - index]!.abort();
-            return response;
-        });
-    };
-    const first = start(0);
+): Promise<T> {
+    /** 还没有结果的。 */
+    const tries = new Set<AbortController>();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const second = new Promise<Response>((resolve, reject) => {
-        timer = setTimeout(() => {
-            if (tries[1]!.signal.aborted) return;
-            start(1).then(resolve, reject);
-        }, AGAIN_MS);
-    });
-    // 第二次没成不要紧，还有第一次
-    second.catch(() => {});
     try {
-        return await Promise.race([first, second.catch(() => first)]);
+        return await new Promise<T>((resolve, reject) => {
+            let reason: unknown;
+            const start = (one: (signal: AbortSignal) => Promise<T>) => {
+                const mine = new AbortController();
+                tries.add(mine);
+                const over = () => tries.delete(mine);
+                return one(AbortSignal.any([signal, mine.signal])).then(
+                    (result) => {
+                        over();
+                        resolve(result);
+                    },
+                    (error: unknown) => {
+                        over();
+                        if (one === first) reason ??= error;
+                        if (isFinal(error)) reject(error);
+                        else if (one === first) widen([]);
+                        if (tries.size === 0) reject(reason);
+                    },
+                );
+            };
+            let wide = false;
+            const widen = (again: readonly ((signal: AbortSignal) => Promise<T>)[]) => {
+                if (wide || signal.aborted) return;
+                wide = true;
+                clearTimeout(timer);
+                for (const one of [...again, ...rest]) void start(one);
+            };
+            timer = setTimeout(() => widen([first]), AGAIN_MS);
+            void start(first);
+        });
     } finally {
         clearTimeout(timer);
+        for (const one of tries) one.abort();
     }
 }
 
@@ -335,17 +479,15 @@ const read = async <T>(response: Response) => (await response.json()) as T;
 
 async function failureOf(response: Response): Promise<BotError> {
     try {
-        const { error } = (await response.json()) as { error: { code: string; message: string } };
-        return new BotError(response.status, error.code, error.message);
+        const { error } = (await response.json()) as {
+            error: { code: string; message: string; server?: string };
+        };
+        return new BotError(response.status, error.code, error.message, error.server);
     } catch {
         // 不是 Bot 回的：中间的代理，或者 Bot 没开着
         if (response.status === 413) {
-            return new BotError(413, 'file_too_large', '文件太大，Lilith 前面的代理不收');
+            return new BotError(413, 'file_too_large', '文件过大，被服务器前的代理拒绝');
         }
-        return new BotError(
-            response.status,
-            UNREACHABLE,
-            `现在连不上 Lilith（${response.status}）`,
-        );
+        return new BotError(response.status, UNREACHABLE, `无法连接 Lilith（${response.status}）`);
     }
 }

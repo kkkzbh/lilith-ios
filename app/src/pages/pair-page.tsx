@@ -1,39 +1,69 @@
-/** 还没连过 Bot 时的一页：电脑上填连接地址，手机上扫设置页上的二维码；都能粘贴。 */
+/**
+ * 还没连过 Bot 时的几页：电脑上列出局域网里的服务端、填服务器地址，手机上先扫已经连着的设备上的二维码，也能改成前一种；
+ * 申请了以后等着批准。
+ */
 import {
-    Clipboard,
+    cleanup,
     effect,
+    Image,
     type InputRef,
     type JSX,
-    nativeComponent,
     platform,
+    safeArea,
     Scroll,
+    type Signal,
     signal,
     Text,
+    untracked,
     View,
 } from 'nsh';
 import { Input } from 'nsh/base';
 import { AppSettings } from 'nsh/mobile';
+import type { Found } from 'lilith-native';
 import { account } from '../bot/account';
-import { hostOf, readAddress } from '../bot/client';
+import { type Address, hostOf, readAddress } from '../bot/client';
 import { dismissed } from '../bot/chat';
 import { attached, draft } from '../bot/draft';
-import { complain, giveUp, going, join, trouble, type Trouble } from '../bot/joining';
+import {
+    complain,
+    giveUp,
+    going,
+    join,
+    trouble,
+    type Trouble,
+    type Waiting,
+    waiting,
+} from '../bot/joining';
+import { listen, nearby, refused } from '../bot/nearby';
 import { FIELD } from '../blocks/field';
 import { browse } from '../ui/browse';
 import { Button } from '../ui/button';
+import { HOVER } from '../ui/hover';
+import { Icon } from '../ui/icon';
 import { Face } from '../ui/portrait';
+import { Press } from '../ui/press';
+import { Scanner } from '../ui/scanner';
 
-const Scanner = nativeComponent<
-    {},
-    { code: { text: string }; failed: { denied: boolean; message: string } }
->('lilith.scanner', { props: [], events: ['code', 'failed'] });
+const INSTALL = 'https://github.com/kkkzbh/bot#从零运行';
 
 export function PairPage() {
-    /** 手机上不扫码，改成打字。 */
+    /** 手机上不扫码，改成填地址。 */
     const typing = signal(platform.desktop);
+    /** 填着的地址；去等批准、去扫码，回来都还在。 */
+    const words = signal('');
     return (
-        <If when={typing()} else={<Scanning onType={() => typing.set(true)} />}>
-            <Writing onScan={platform.desktop ? null : () => typing.set(false)} />
+        <If
+            when={waiting()}
+            else={
+                <If when={typing()} else={<Scanning onType={() => typing.set(true)} />}>
+                    <Writing
+                        words={words}
+                        onScan={platform.desktop ? null : () => typing.set(false)}
+                    />
+                </If>
+            }
+        >
+            {(asked) => <Approving asked={asked()} />}
         </If>
     );
 }
@@ -44,7 +74,7 @@ const AGAIN_MS = 1_500;
 /** 正在连哪里；连上了、对话还没画好时也算，这一页还盖在上面。 */
 const joining = () => going() ?? account()?.base ?? null;
 
-/** 照填的地址连；`text` 不是能连的地址时说明原因。返回没连上的原因里，再试一次有没有用。 */
+/** 照填的、扫到的连；`text` 不是能连的地址时说明原因。返回没连上的原因里，再试一次有没有用。 */
 async function connect(text: string): Promise<boolean> {
     try {
         return (await join(readAddress(text)))?.again === true;
@@ -54,40 +84,8 @@ async function connect(text: string): Promise<boolean> {
     }
 }
 
-/** 剪贴板里的地址；没有时说一声，返回 null。 */
-async function pasted(): Promise<string | null> {
-    let text;
-    try {
-        text = (await Clipboard.readText())?.trim();
-    } catch (error) {
-        // iPhone 上每次都要对方点允许
-        console.warn(`没读到剪贴板：${String(error)}`);
-        complain({ text: '没有允许粘贴' });
-        return null;
-    }
-    if (!text) complain({ text: '剪贴板里没有地址' });
-    return text || null;
-}
-
-/** 打字、粘贴都行，回车就连。`onScan`：手机上回去扫码。 */
-function Writing(props: { onScan: (() => void) | null }) {
-    const words = signal('');
-    const busy = () => joining() !== null;
-    const paste = async () => {
-        const text = await pasted();
-        if (!text) return;
-        words.set(text);
-        await connect(text);
-    };
-    const go = () => {
-        if (words().trim()) void connect(words());
-    };
-    let field: InputRef | undefined;
-    // 正在连时不占着光标，连上了这一页就没了；没连上再放回去，接着改
-    effect(() => {
-        if (busy()) field?.blur();
-        else if (trouble()) field?.focus();
-    });
+/** 几页共用的样子：内容居中，字调大、窗口又矮时放不下，能翻；键盘开着时按钮照样一按就算。 */
+function Page(props: { title: string; children: JSX.Element }) {
     return (
         <View
             class="flex-1 bg-background"
@@ -96,72 +94,158 @@ function Writing(props: { onScan: (() => void) | null }) {
                 paddingBottom: 'env(keyboard-inset-height)',
             }}
         >
-            {/* 字调大、窗口又矮时放不下，能翻；键盘开着时按钮照样一按就算 */}
             <Scroll class="flex-1" keyboardShouldPersistTaps="handled">
-                <View class="mx-auto my-auto w-full max-w-[468px] items-center px-6 py-4">
+                <View
+                    class="mx-auto my-auto w-full max-w-[468px] items-center px-6 pt-4"
+                    style={{ paddingBottom: Math.max(16, safeArea().bottom) }}
+                >
                     <Face size={96} />
-                    <Text role="header" class="mt-5 text-[24px] font-bold text-foreground">
-                        连接 Lilith
+                    <Text role="header" class="mt-5 mb-6 text-[24px] font-bold text-foreground">
+                        {props.title}
                     </Text>
-                    <Text class="mt-2 mb-6 text-center text-[15px] leading-6 text-secondary-foreground">
-                        {props.onScan
-                            ? '在电脑上打开 Lilith 网页的设置，在“设备”里点“添加设备”，把地址填到这里。'
-                            : '打开 Lilith 网页的设置，在“设备”里点“添加设备”，\n再点“在这台设备的客户端里打开”，或者把地址填到这里。'}
-                    </Text>
-                    <Input
-                        ref={(view: InputRef) => (field = view)}
-                        accessibilityLabel="连接地址"
-                        placeholder="https://"
-                        value={words()}
-                        onChange={({ value }) => words.set(value)}
-                        onSubmit={go}
-                        autoFocus
-                        readonly={busy()}
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        autoComplete="off"
-                        returnKeyType="go"
-                        class={`${FIELD} w-full`}
-                        style={{ height: 44, paddingVertical: 0 }}
-                    />
-                    <View class="mt-3 w-full flex-row gap-3">
-                        <View class="flex-1">
-                            <Button
-                                quiet
-                                label="粘贴连接地址"
-                                disabled={busy()}
-                                onPress={() => void paste()}
-                            />
-                        </View>
-                        <View class="flex-1">
-                            <If
-                                when={going()}
-                                else={
-                                    <Button
-                                        label="连接"
-                                        disabled={busy() || !words().trim()}
-                                        onPress={go}
-                                    />
-                                }
-                            >
-                                <Button quiet label="取消" onPress={giveUp} />
-                            </If>
-                        </View>
-                    </View>
-                    <Progress />
-                    <If when={props.onScan}>
-                        {(scan) => <Button quiet label="扫描二维码" onPress={() => scan()()} />}
-                    </If>
+                    {props.children}
                 </View>
             </Scroll>
         </View>
     );
 }
 
-/** 手机上：扫码，或者粘贴地址。`onType`：改成打字。 */
+/** 挑局域网里的一个，或者填地址，回车就连。`onScan`：手机上回去扫码。 */
+function Writing(props: { words: Signal<string>; onScan: (() => void) | null }) {
+    const { words } = untracked(() => props);
+    const busy = () => joining() !== null;
+    const go = () => {
+        if (words().trim()) void connect(words());
+    };
+    cleanup(untracked(listen));
+    let field: InputRef | undefined;
+    // 正在连时不占着光标，连上了这一页就没了；没连上再放回去，接着改
+    effect(() => {
+        if (busy()) field?.blur();
+        else if (trouble()) field?.focus();
+    });
+    return (
+        <Page title="连接 Lilith">
+            <Around busy={busy()} />
+            <Label>服务器地址</Label>
+            <Input
+                ref={(view: InputRef) => (field = view)}
+                accessibilityLabel="服务器地址"
+                placeholder="192.168.1.5:5145"
+                value={words()}
+                onChange={({ value }) => words.set(value)}
+                onSubmit={go}
+                autoFocus={platform.desktop}
+                readonly={busy()}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="off"
+                keyboardType="url"
+                returnKeyType="go"
+                class={`${FIELD} w-full`}
+                style={{ height: 44, paddingVertical: 0 }}
+            />
+            <View class="mt-3 w-full">
+                <If
+                    when={going()}
+                    else={<Button label="连接" disabled={busy() || !words().trim()} onPress={go} />}
+                >
+                    <Button quiet label="取消" onPress={giveUp} />
+                </If>
+            </View>
+            <Progress />
+            <View class="flex-row flex-wrap justify-center gap-3">
+                <If when={props.onScan}>
+                    {(scan) => <Button quiet label="扫描二维码" onPress={() => scan()()} />}
+                </If>
+                <Button quiet label="安装服务端" onPress={() => browse(INSTALL)} />
+            </View>
+        </Page>
+    );
+}
+
+const Label = (props: { children: string }) => (
+    <Text class="mb-2 w-full text-[13px] leading-[20px] text-secondary-foreground">
+        {props.children}
+    </Text>
+);
+
+/** 局域网里听到的服务端，听到了才有这一段；系统不让听时说出来，不然填局域网的地址也连不上。 */
+function Around(props: { busy: boolean }) {
+    return (
+        <>
+            <If when={nearby().length > 0}>
+                <Label>局域网</Label>
+                <View class="mb-5 w-full overflow-hidden rounded-(--radius) border-[1.5px] border-line bg-card">
+                    <Each of={nearby()} key={({ id }) => id}>
+                        {(one, index) => (
+                            <Server found={one()} lined={index() > 0} disabled={props.busy} />
+                        )}
+                    </Each>
+                </View>
+            </If>
+            <If when={refused()}>
+                <View class="mb-3 w-full flex-row flex-wrap items-center justify-between gap-x-3">
+                    <Text class="text-[15px] leading-[22px] text-destructive">
+                        没有允许使用本地网络
+                    </Text>
+                    <If when={AppSettings.available()}>
+                        <Button
+                            quiet
+                            label="打开系统设置"
+                            onPress={() => void AppSettings.open()}
+                        />
+                    </If>
+                </View>
+            </If>
+        </>
+    );
+}
+
+/** 局域网里的一个：她的名字，和开在哪台电脑上。 */
+function Server(props: { found: Found; lined: boolean; disabled: boolean }) {
+    const go = () => {
+        try {
+            void join(addressOf(props.found));
+        } catch (error) {
+            complain({ text: (error as Error).message });
+        }
+    };
+    return (
+        <Press
+            inset
+            accessibilityLabel={`连接 ${props.found.name}，${props.found.host}`}
+            disabled={props.disabled}
+            onPress={go}
+            class={`min-h-[56px] flex-row items-center gap-3 px-[14px] py-2 active:bg-line/10 disabled:opacity-50 ${
+                props.lined ? 'border-t-[1.5px] border-line' : ''
+            } ${props.disabled ? '' : HOVER}`}
+        >
+            <View class="min-w-0 flex-1">
+                <Text class="line-clamp-1 text-[16px] font-semibold text-foreground">
+                    {props.found.name}
+                </Text>
+                <Text class="line-clamp-1 text-[13px] leading-[19px] text-secondary-foreground">
+                    {props.found.host}
+                </Text>
+            </View>
+            <Icon name="chevron" size={14} class="tint-secondary-foreground" />
+        </Press>
+    );
+}
+
+/** 广播谁都能发，里面的地址和对方填的一样要查。 */
+function addressOf({ addresses }: Found): Address {
+    const [first = '', ...others] = addresses;
+    return {
+        ...readAddress(first),
+        code: null,
+        others: others.map((one) => readAddress(one).base),
+    };
+}
+
+/** 手机上：扫已经连着的设备上的二维码。`onType`：改成填地址。 */
 function Scanning(props: { onType: () => void }) {
-    /** 相机用不了的原因。 */
-    const blind = signal<{ readonly text: string; readonly denied: boolean } | null>(null);
     /** 试过的不再试：码只能用一次，相机却会一直认出同一个。没到 Bot 那里的、从镜头前移开过再对准的，再试。 */
     let tried = '';
     /** 最近一次认出码的时刻。 */
@@ -175,96 +259,56 @@ function Scanning(props: { onType: () => void }) {
         if (!(await connect(text))) return;
         setTimeout(() => (tried = ''), AGAIN_MS);
     };
-    const paste = async () => {
-        const text = await pasted();
-        if (text) await connect(text);
-    };
     return (
-        <View
-            class="flex-1 bg-background"
-            style={{
-                paddingTop: 'env(safe-area-inset-top)',
-                paddingBottom: 'env(safe-area-inset-bottom)',
-            }}
-        >
-            {/* 字调得很大时放不下，能翻 */}
-            <Scroll class="flex-1" contentClass="grow px-6 pt-8 pb-4">
-                <Text role="header" class="text-[28px] font-bold text-foreground">
-                    连接 Lilith
-                </Text>
-                <Text class="mt-2 text-[16px] leading-6 text-secondary-foreground">
-                    在电脑上打开 Lilith 的网页，进入设置里的“设备”，点“添加设备”，然后扫描二维码。
-                </Text>
-                <View class="grow items-center justify-center py-6">
-                    <View
-                        class="w-full max-w-[340px] items-center justify-center overflow-hidden rounded-(--radius) border-2 border-line bg-card"
-                        style={{ aspectRatio: 1 }}
-                    >
-                        <If
-                            when={blind() === null}
-                            else={
-                                <View class="items-center gap-3 px-6">
-                                    <Face size={88} />
-                                    <Text class="text-center text-[15px] text-muted-foreground">
-                                        {blind()?.text}
-                                    </Text>
-                                    <If when={blind()?.denied && AppSettings.available()}>
-                                        <Button
-                                            quiet
-                                            label="打开系统设置"
-                                            onPress={() => void AppSettings.open()}
-                                        />
-                                    </If>
-                                </View>
-                            }
-                        >
-                            <Scanner
-                                onCode={({ text }) => void seen(text)}
-                                onFailed={({ denied, message }) =>
-                                    blind.set({
-                                        denied,
-                                        text: denied ? '没有允许使用相机' : message,
-                                    })
-                                }
-                                style={{
-                                    position: 'absolute',
-                                    top: 0,
-                                    right: 0,
-                                    bottom: 0,
-                                    left: 0,
-                                }}
-                            />
-                        </If>
-                    </View>
-                    <Progress />
-                </View>
-                <View class="flex-row gap-3">
-                    <View class="flex-1">
-                        <Button
-                            quiet
-                            label="粘贴连接地址"
-                            disabled={joining() !== null}
-                            onPress={() => void paste()}
-                        />
-                    </View>
-                    <View class="flex-1">
-                        <If
-                            when={going()}
-                            else={
-                                <Button
-                                    quiet
-                                    label="输入地址"
-                                    disabled={joining() !== null}
-                                    onPress={props.onType}
-                                />
-                            }
-                        >
-                            <Button quiet label="取消" onPress={giveUp} />
-                        </If>
-                    </View>
-                </View>
-            </Scroll>
-        </View>
+        <Page title="连接 Lilith">
+            <View
+                class="w-full max-w-[340px] overflow-hidden rounded-(--radius) border-2 border-line bg-card"
+                style={{ aspectRatio: 1 }}
+            >
+                <Scanner onCode={(text) => void seen(text)} />
+            </View>
+            <Progress />
+            <If
+                when={going()}
+                else={
+                    <Button
+                        quiet
+                        label="输入服务器地址"
+                        disabled={joining() !== null}
+                        onPress={props.onType}
+                    />
+                }
+            >
+                <Button quiet label="取消" onPress={giveUp} />
+            </If>
+        </Page>
+    );
+}
+
+/** 等着在已经连着的设备上批准：填配对码，或者扫这张二维码。 */
+function Approving(props: { asked: Waiting }) {
+    const digits = () => props.asked.code.replace(/^(\d{3})(\d{3})$/, '$1 $2');
+    return (
+        <Page title="等待批准">
+            <Text class="text-[15px] leading-[22px] text-secondary-foreground">
+                {hostOf(props.asked.base)}
+            </Text>
+            <Text class="mt-5 text-[13px] leading-[20px] text-secondary-foreground">配对码</Text>
+            <Text
+                accessibilityLabel={`配对码 ${[...props.asked.code].join(' ')}`}
+                class="text-[40px] leading-[52px] font-bold tabular-nums text-foreground"
+            >
+                {digits()}
+            </Text>
+            <Image
+                testID="approval"
+                accessible={false}
+                src={`data:image/svg+xml,${encodeURIComponent(props.asked.qr)}`}
+                class="my-5 rounded-(--radius) bg-card"
+                style={{ width: 200, height: 200, objectFit: 'contain' }}
+            />
+            <Button quiet label="取消" onPress={giveUp} />
+        </Page>
     );
 }
 
@@ -272,37 +316,24 @@ function Scanning(props: { onType: () => void }) {
 function parted(): Trouble | null {
     if (!dismissed()) return null;
     const unsaid = draft().trim() !== '' || attached().length > 0;
-    return {
-        text: `Lilith 那里断开了这台设备${unsaid ? '，没发出去的在输入框里留着' : ''}`,
-    };
+    return { text: `这台设备已被断开${unsaid ? '，未发送的内容已保留' : ''}` };
 }
 
 /** 正在连哪里，或者没连上的原因；一直占着这么高，出来时别的不动。 */
 function Progress(): JSX.Element {
     return (
-        <View class="min-h-[76px] items-center justify-center gap-1 pt-2">
+        <View class="min-h-[60px] items-center justify-center py-2">
             <If
                 when={joining()}
                 else={
                     <If when={trouble() ?? parted()}>
                         {(problem) => (
-                            <>
-                                <Text
-                                    accessibilityLiveRegion="polite"
-                                    class="text-center text-[15px] leading-[22px] text-destructive"
-                                >
-                                    {problem().text}
-                                </Text>
-                                <If when={problem().page}>
-                                    {(page) => (
-                                        <Button
-                                            quiet
-                                            label="打开这个网页"
-                                            onPress={() => browse(page())}
-                                        />
-                                    )}
-                                </If>
-                            </>
+                            <Text
+                                accessibilityLiveRegion="polite"
+                                class="text-center text-[15px] leading-[22px] text-destructive"
+                            >
+                                {problem().text}
+                            </Text>
                         )}
                     </If>
                 }

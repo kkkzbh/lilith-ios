@@ -6,6 +6,7 @@ import {
     BASE,
     choosing,
     CODE,
+    dial,
     COMMANDS,
     fileOf,
     FIRST,
@@ -27,18 +28,10 @@ test('粘贴地址连上，接着就是对话', async () => {
     expect(app.texts()).toContain('早');
 });
 
-test('地址不对或者码过期了，说清楚原因', async () => {
-    const app = await open('./App.tsx', {
-        clipboard: '随便什么',
-        network: {
-            [`POST ${API}/pair`]: {
-                status: 403,
-                body: { error: { code: 'pairing_rejected', message: '配对码已经过期' } },
-            },
-        },
-    });
-    await app.press('text:粘贴连接地址');
-    await app.waitFor('text:这不是 Lilith 的连接地址');
+test('填的不是地址时说清楚，不去连', async () => {
+    const app = await open('./App.tsx', {});
+    await dial(app, '随便什么');
+    await app.waitFor('text:服务器地址不正确');
     expect(app.requests()).toEqual([]);
 });
 
@@ -70,7 +63,7 @@ test('没发成的留着，说明原因', async () => {
     });
     await app.type('label:消息', '很长的话');
     await app.press('label:发送');
-    await app.waitFor('text:没发出去：太长了');
+    await app.waitFor('text:发送失败：太长了');
     expect(app.shows('text:很长的话')).toBe(true);
 });
 
@@ -358,7 +351,7 @@ test('拖进来和在文件管理器里复制的文件都能带上，带不了�
     const local = (name: string) => new URL(name, import.meta.url).href;
     await app.dropFiles('text:在呢', [local('./icon.png'), local('./src')]);
     await app.waitFor('label:icon.png');
-    await app.waitFor('text:没选成：src 是文件夹');
+    await app.waitFor('text:选择失败：src 是文件夹');
 
     await app.paste('label:消息', { text: '/home/x/theme.json', uris: [local('./theme.json')] });
     await app.waitFor('text:theme.json');

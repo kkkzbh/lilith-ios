@@ -10,48 +10,35 @@ const refused = (text: string) => {
     }
 };
 
-test('连接地址里有 Bot 在哪和配对码，没写协议也认', () => {
-    const found = { base: 'https://bot.example.com', code: CODE };
-    expect(readAddress(` https://bot.example.com/agent/pair#${CODE}\n`)).toEqual(found);
-    expect(readAddress(`bot.example.com/agent/pair#${CODE}`)).toEqual(found);
-    expect(readAddress(`localhost:5145/agent/pair#${CODE}`).base).toBe('http://localhost:5145');
-    for (const host of ['127.0.0.1:5145', '[::1]:5145', '100.64.0.1:5145', 'pc.tail.ts.net']) {
-        expect(readAddress(`http://${host}/agent/pair#${CODE}`)).toEqual({
-            base: `http://${host}`,
-            code: CODE,
-        });
-    }
+test('配对链接里有码，和同一个服务端别的地址', () => {
+    const base = 'https://bot.example.com';
+    const link = `${base}/agent/pair#${CODE}`;
+    expect(readAddress(` ${link}\n`)).toEqual({ base, code: CODE, others: [] });
+    expect(readAddress(link.replace('https://', ''))).toEqual({ base, code: CODE, others: [] });
+    // 公网上没有加密的、和前面一样的不要
+    const more = ['http://192.168.1.5:5145', 'http://bot.example.com', base, '乱写'];
+    expect(readAddress([link, ...more].join('&')).others).toEqual(['http://192.168.1.5:5145']);
 });
 
-test('只是网址时没有配对码', () => {
-    for (const text of ['bot.example.com', 'https://bot.example.com/agent/#settings']) {
-        expect(readAddress(text)).toEqual({ base: 'https://bot.example.com', code: null });
+test('只是服务器地址时没有码，自己的网络里不用写协议和端口', () => {
+    for (const [text, base] of [
+        ['bot.example.com', 'https://bot.example.com'],
+        ['https://bot.example.com/agent/#settings', 'https://bot.example.com'],
+        ['192.168.1.5', 'http://192.168.1.5:5145'],
+        ['100.64.0.10:8080', 'http://100.64.0.10:8080'],
+    ]) {
+        expect(readAddress(text!)).toEqual({ base: base!, code: null, others: [] });
     }
-    expect(readAddress('100.64.0.10:5145')).toEqual({
-        base: 'http://100.64.0.10:5145',
-        code: null,
-    });
 });
 
 test('用不了的地址说清原因，公网上必须加密', () => {
-    for (const text of [
-        '',
-        '你好 在吗',
-        '随便什么',
-        `javascript://x/agent/pair#${CODE}`,
-        'file:///etc/passwd',
-    ]) {
-        expect(refused(text)).toBe('这不是 Lilith 的连接地址');
+    for (const text of ['', '你好 在吗', '随便什么', 'javascript://x', 'file:///etc/passwd']) {
+        expect(refused(text)).toBe('服务器地址不正确');
     }
-    for (const host of [
-        'bot.example.com',
-        '100.200.0.1',
-        '192.168.1.5:5145',
-        '127.0.0.1.evil.com',
-    ]) {
-        expect(refused(`http://${host}/agent/pair#${CODE}`)).toContain('没有加密');
+    for (const host of ['bot.example.com', '100.200.0.1', '127.0.0.1.evil.com']) {
+        expect(refused(`http://${host}/agent/pair#${CODE}`)).toBe('公网地址只能用 https');
     }
     for (const code of ['', 'abc', `${CODE}?x`]) {
-        expect(refused(`https://bot.example.com/agent/pair#${code}`)).toContain('不完整');
+        expect(refused(`https://bot.example.com/agent/pair#${code}`)).toBe('配对链接不完整');
     }
 });

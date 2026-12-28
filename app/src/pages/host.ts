@@ -53,9 +53,7 @@ const titleOf = (route: ScreenRoute | InlineRoute): string =>
 
 /** 没做成，页面却已经关掉了，那里没有地方说了。 */
 const say = (title: string, { message }: Error) =>
-    attempt(title ? `“${title}”里刚才的没做成` : '刚才的没做成', () =>
-        Promise.reject(new Error(message)),
-    );
+    attempt(title ? `“${title}”操作失败` : '操作失败', () => Promise.reject(new Error(message)));
 
 /** 做成了：就地打开的几层都关掉，它们写的是做之前的样子。做的工夫里对方打开的网页和图片留着。 */
 function closeInline(route: ScreenRoute | InlineRoute): void {

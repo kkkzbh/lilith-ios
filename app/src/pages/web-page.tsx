@@ -39,7 +39,7 @@ export function WebPage(props: Omit<WebRoute, 'page'>) {
     const file = () => props.file;
     /** 文件拿得到。网页视图不说服务器答的是什么，拿不到时它会把 Bot 给程序看的那一行当成网页。 */
     const reached = signal(false);
-    const problem = signal('网页没打开');
+    const problem = signal('网页打开失败');
     let web: WebViewRef | undefined;
     let asking: AbortController | undefined;
     cleanup(() => asking?.abort());
@@ -63,13 +63,13 @@ export function WebPage(props: Omit<WebRoute, 'page'>) {
         asking = new AbortController();
         batch(() => {
             state.set('loading');
-            problem.set('网页没打开');
+            problem.set('网页打开失败');
             reached.set(known);
         });
         if (!known) void reach(one, asking);
         web?.load({
             src: bot.url(props.path),
-            headers: { Authorization: `Bearer ${bot.account.key}` },
+            headers: { Authorization: `Bearer ${bot.secret}` },
         });
     };
     // 点进文件里以后键盘归网页视图，也要能按 Esc 回去；Bot 自己的网页里 Esc 有它的用处，不抢
@@ -114,7 +114,7 @@ export function WebPage(props: Omit<WebRoute, 'page'>) {
                         }}
                         onLoad={() => state() === 'loading' && state.set('shown')}
                         onError={({ message, code }) => {
-                            console.warn(`网页没打开：${message}`);
+                            console.warn(`网页打开失败：${message}`);
                             // 内存紧张时系统把它收走了，页面一片空白
                             if (code === ENDED) return load();
                             // 已经打开了的，里面的某一步没成由网页自己说

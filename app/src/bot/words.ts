@@ -13,7 +13,7 @@ export function besides({ kind, files, card }: AppItem): string | null {
     if (kind === 'sticker') return '一张表情包';
     if (kind === 'choice') return '几个选项';
     if (card) {
-        const what = card.kind === 'ask' ? '一个要你确认的请求' : '一张卡片';
+        const what = card.kind === 'ask' ? '一个待确认的请求' : '一张卡片';
         return card.title ? `${what}《${card.title}》` : what;
     }
     if (kind === 'voice' || files.length === 0) return null;

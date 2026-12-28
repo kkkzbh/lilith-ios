@@ -106,7 +106,7 @@ test('断着网发的附件，关掉再打开接着送，送到以后不留那�
     await app.waitFor('text:作业.txt');
     await app.type('label:消息', '交作业');
     await app.press('label:发送');
-    await app.waitFor('text:还没送到：文件没传上去');
+    await app.waitFor('text:尚未送达：文件上传失败');
     expect(await shelf(app, 'outbox')).toHaveLength(1);
 
     online = true;
@@ -122,7 +122,7 @@ test('存不下的附件不带上，说清楚', async () => {
     const app = await paired({}, { platform: 'linux' });
     await app.fake('disk', 'fill', [true]);
     await choose(app, '作业.txt', '第一题');
-    await app.waitFor('text:没选成：作业.txt 存不下来：磁盘满了');
+    await app.waitFor('text:选择失败：作业.txt 存不下来：磁盘满了');
     expect(app.shows('label:拿掉')).toBe(false);
     await app.fake('disk', 'fill', [false]);
 });
@@ -148,12 +148,12 @@ test('几十上百 MB 的文件分几次传，断了从断的地方接着；Bot 
         { platform: 'linux' },
     );
     await choose(app, '更大.bin', 512 * 1024 * 1024 + 1);
-    await app.waitFor('text:没选成：更大.bin 太大了，最多 512 MB');
+    await app.waitFor('text:选择失败：更大.bin 太大了，最多 512 MB');
     expect(await shelf(app, 'outbox')).toEqual([]);
     await choose(app, '大.bin', size);
     await app.waitFor('text:大.bin');
     await app.press('label:发送');
-    await app.waitFor('text:/^还没送到/');
+    await app.waitFor('text:/^尚未送达/');
     await app.waitUntil(() => sent.length === 1);
     expect(parts).toEqual([`0/${size}`, `67108864/${size}`, `67108864/${size}`]);
 });
@@ -166,7 +166,7 @@ test('Bot 前面的代理嫌文件太大，马上停下说清楚', async () => {
     await choose(app, '作业.txt', '第一题');
     await app.waitFor('text:作业.txt');
     await app.press('label:发送');
-    await app.waitFor('text:没发出去：文件太大，Lilith 前面的代理不收');
+    await app.waitFor('text:发送失败：文件过大，被服务器前的代理拒绝');
 });
 
 test('文件传到一半能不发了，后面的接着发', async () => {
@@ -224,18 +224,18 @@ test('Bot 办不成的一条不挡住后面的，试过几次停下，能重发'
     );
     await app.type('label:消息', '坏的');
     await app.keyboard.press('enter');
-    await app.waitFor('text:还没送到：存储出错');
+    await app.waitFor('text:尚未送达：存储出错');
     await app.type('label:消息', '好的');
     await app.keyboard.press('enter');
     await app.waitUntil(() => sent.length === 1);
     expect(sent).toEqual(['好的']);
 
     await app.clock!.runFor(50_000);
-    await app.waitFor('text:没发出去：存储出错');
+    await app.waitFor('text:发送失败：存储出错');
     broken = false;
     await app.press('text:重发');
     await app.waitUntil(() => sent.length === 2);
-    expect(app.shows('text:/没发出去|还没送到/')).toBe(false);
+    expect(app.shows('text:/发送失败|尚未送达/')).toBe(false);
 });
 
 test('连不上时写明原因，撤得掉；又连上了马上接着送', async () => {
@@ -260,12 +260,12 @@ test('连不上时写明原因，撤得掉；又连上了马上接着送', async
         await app.type('label:消息', text);
         await app.keyboard.press('enter');
     }
-    await app.waitUntil(() => app.count('text:还没送到：现在连不上 Lilith') === 2);
+    await app.waitUntil(() => app.count('text:尚未送达：无法连接 Lilith') === 2);
     await app.press('text:不发了 >> nth=0');
     expect(app.shows('text:第一条')).toBe(false);
     // 断多久都不算它的错
     await app.clock!.fastForward(600_000);
-    expect(app.shows('text:还没送到：现在连不上 Lilith')).toBe(true);
+    expect(app.shows('text:尚未送达：无法连接 Lilith')).toBe(true);
     online = true;
     await app.clock!.fastForward(20_000);
     await app.waitUntil(() => sent.length === 1);
@@ -320,9 +320,9 @@ test('关掉再打开还是连不上，照样写明原因', async () => {
     );
     await app.type('label:消息', '在吗');
     await app.keyboard.press('enter');
-    await app.waitFor('text:/^还没送到/');
+    await app.waitFor('text:/^尚未送达/');
     const again = await reopen(app, down);
-    await again.waitFor('text:还没送到：现在连不上 Lilith');
+    await again.waitFor('text:尚未送达：无法连接 Lilith');
     expect(again.shows('text:不发了')).toBe(true);
 });
 
@@ -388,10 +388,10 @@ test('停不下来时写明原因，按 Esc 和点按钮都一样', async () => 
         { platform: 'linux' },
     );
     await app.press('label:停下');
-    await app.waitFor('text:没停下来：现在连不上 Lilith');
+    await app.waitFor('text:停止失败：无法连接 Lilith');
     answer = { status: 500, body: { error: { code: 'internal', message: '存储出错' } } };
     await app.keyboard.press('escape');
-    await app.waitFor('text:没停下来：存储出错');
+    await app.waitFor('text:停止失败：存储出错');
     answer = { status: 200, body: {} };
     await app.keyboard.press('escape');
     await app.waitUntil(() => !app.shows('text:/^没停下来/'));
@@ -477,7 +477,7 @@ test('前面的文件还没传完，后面的写明在等，不用等也撤得�
     expect(sent).toEqual(['', '说明']);
 });
 
-test('一条里有一个文件没传上去，别的接着传完，再送时不重传', async () => {
+test('一条里有一个文件上传失败，别的接着传完，再送时不重传', async () => {
     const got: string[] = [];
     const sent: string[] = [];
     const { [`POST ${API}/files`]: file } = receiving([]);
@@ -735,7 +735,7 @@ test('原图几次都没下载成，下次打开这张图再下载', async () =>
     expect(await look(7)).toBe(7);
 });
 
-test('图没下载下来时写明，点一下马上再下载，好了点开就是放大', async () => {
+test('图下载失败时写明，点一下马上再下载，好了点开就是放大', async () => {
     let broken = true;
     const app = await paired(
         {
@@ -744,10 +744,10 @@ test('图没下载下来时写明，点一下马上再下载，好了点开就�
         },
         { platform: 'linux', width: 1000, height: 800, clock: {} },
     );
-    await app.waitFor('text:没下载下来');
+    await app.waitFor('text:下载失败');
     broken = false;
     await app.press('label:海.png');
-    await app.waitUntil(() => !app.shows('text:没下载下来'));
+    await app.waitUntil(() => !app.shows('text:下载失败'));
     expect(app.shows('id:photo')).toBe(false);
     await app.press('label:海.png');
     await app.waitFor('id:photo');
@@ -764,8 +764,8 @@ test('图在 Bot 那里也没有了就照实说，不叫人再试', async () => 
         },
         { platform: 'linux', width: 1000, height: 800 },
     );
-    await app.waitFor('text:已经不在了');
-    expect(app.shows('text:再试一次')).toBe(false);
+    await app.waitFor('text:已失效');
+    expect(app.shows('text:重试')).toBe(false);
 });
 
 test('点开的文件拿不到时说原因，不把 Bot 给程序看的那一行当成网页', async () => {
@@ -784,8 +784,8 @@ test('点开的文件拿不到时说原因，不把 Bot 给程序看的那一行
     await app.press('text:说明.pdf');
     await app.waitFor('text:这个文件已经不在 Lilith 所在的电脑上了');
     body = undefined;
-    await app.press('text:再试一次');
-    await app.waitFor('text:现在连不上 Lilith（502）');
+    await app.press('text:重试');
+    await app.waitFor('text:无法连接 Lilith（502）');
 });
 
 test('面板和提问在宽窗口里和网页一样宽，窄了占满一栏', async () => {
@@ -847,7 +847,7 @@ test('Ctrl+F 在对话里找，从最近的一处往回，Esc 收起接着打字
     await app.waitFor('text:/第 5 句/');
     await app.clear('label:在对话里找');
     await app.type('label:在对话里找', '夜宵');
-    await app.waitFor('text:没找到');
+    await app.waitFor('text:无结果');
     await app.keyboard.press('escape');
     expect(app.shows('id:find')).toBe(false);
     await app.keyboard.press('a');
@@ -892,7 +892,7 @@ test('还没载入的里面有，也算在一共几处里；看到那里时翻�
     // 一个字一个字打的，停下来才问；没有的说没找到
     await app.clear('label:在对话里找');
     await app.type('label:在对话里找', '夜宵');
-    await app.waitFor('text:没找到');
+    await app.waitFor('text:无结果');
     expect(words.filter((one) => one === '夜')).toEqual([]);
 });
 
@@ -913,10 +913,10 @@ test('更早的没问成时不说没有，按回车再问', async () => {
     await app.waitFor('text:1 / 1+');
     await app.clear('label:在对话里找');
     await app.type('label:在对话里找', '晚饭');
-    await app.waitFor('text:更早的没问到');
+    await app.waitFor('text:更早的消息读取失败');
     down = false;
     await app.keyboard.press('enter');
-    await app.waitFor('text:没找到');
+    await app.waitFor('text:无结果');
 });
 
 test('载入了的里面没有，直接翻到更早的那一处', async () => {

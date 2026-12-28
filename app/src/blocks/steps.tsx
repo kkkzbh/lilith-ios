@@ -9,7 +9,7 @@ import { BotError } from '../bot/client';
 import { type Attachment, drop, upload } from '../bot/outbox';
 import { actOf, carryOver, finish, leave, leftIn } from '../bot/unfinished';
 import { type Coming, pick, SOURCES, whyNot } from '../chat/attach';
-import { openPage } from '../routes';
+import { openPage, openScanner } from '../routes';
 import { sure } from '../ui/ask';
 import { browse } from '../ui/browse';
 import { Option, OptionFace, QuietOption } from '../ui/option';
@@ -151,14 +151,30 @@ function Filled(props: PartProps<'form'>) {
                             {kind === 'picture' ? (
                                 <PictureField field={field()} at={at} />
                             ) : (
-                                <Field
-                                    field={field()}
-                                    at={at}
-                                    inline={inline()}
-                                    value={wordsOf(field())}
-                                    onFill={(words) => fill(field(), words)}
-                                    onSubmit={() => void submit()}
-                                />
+                                <View class="flex-row items-center gap-2">
+                                    <View class={inline() ? '' : 'min-w-0 flex-1'}>
+                                        <Field
+                                            field={field()}
+                                            at={at}
+                                            inline={inline()}
+                                            value={wordsOf(field())}
+                                            onFill={(words) => fill(field(), words)}
+                                            onSubmit={() => void submit()}
+                                        />
+                                    </View>
+                                    <If when={field().scan && !platform.desktop}>
+                                        <Option
+                                            label="扫描"
+                                            disabled={desk.busy()}
+                                            onPress={() =>
+                                                openScanner((words) => {
+                                                    fill(field(), words);
+                                                    void submit();
+                                                })
+                                            }
+                                        />
+                                    </If>
+                                </View>
                             )}
                         </View>
                     );
@@ -325,7 +341,7 @@ function Several(props: PartProps<'form'>) {
             if (!one.picture) return `${one.name}：这个文件不是图片`;
             if (await desk.run(path, SUBMIT, act, async () => [await sendPicture(one)]))
                 return null;
-            return `${one.name}：${desk.failure(path) ?? '没做成'}`;
+            return `${one.name}：${desk.failure(path) ?? '操作失败'}`;
         } finally {
             drop([one]);
         }
@@ -382,7 +398,7 @@ async function sendPicture(one: Attachment): Promise<string> {
     try {
         return (await upload(connected(), one)).id;
     } catch (error) {
-        throw error instanceof BotError ? error : new Error('图片没传上去');
+        throw error instanceof BotError ? error : new Error('图片上传失败');
     }
 }
 
