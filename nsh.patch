@@ -9475,7 +9475,7 @@ index eb4eda4bf..e5f5c48ed 100644
      component::{ComponentContext, ComponentFactory, Components, NativeComponent},
      image::AssetBase,
 diff --git a/crates/nsh-platform-ios/src/mount.rs b/crates/nsh-platform-ios/src/mount.rs
-index 78bbee34d..3680e3b85 100644
+index 78bbee34d..0f119d8b3 100644
 --- a/crates/nsh-platform-ios/src/mount.rs
 +++ b/crates/nsh-platform-ios/src/mount.rs
 @@ -521,6 +521,40 @@ fn set_pan(view: &UIView, shift: CGFloat, motion: KeyboardMotion, mtm: MainThrea
@@ -9559,8 +9559,11 @@ index 78bbee34d..3680e3b85 100644
              content_sizes: Default::default(),
              narrowed: Vec::new(),
              frames_applied: false,
-@@ -1157,8 +1203,18 @@ impl Mounter {
+@@ -1155,10 +1201,22 @@ impl Mounter {
+         let initial_inputs = initial_input_layouts(&batch.items);
+         let mut animation_changed = false;
          let mut backdrop_changed = false;
++        log::warn!("PROBE batch {}", batch.items.len());
          for item in batch.items {
              backdrop_changed = backdrop_changed || self.affects_backdrop(&item);
 +            // A scroll the app asked for starts from where the view lands.
@@ -9572,13 +9575,14 @@ index 78bbee34d..3680e3b85 100644
 +            }
              animation_changed |= self.apply_item(item, &initial_inputs);
          }
++        log::warn!("PROBE batch in, resized {:?}", self.resized_scrolls);
 +        for (id, sliding) in std::mem::take(&mut self.resized_scrolls) {
 +            self.land_in_range(id, sliding);
 +        }
          if !self.dirty_sticky.is_empty() {
              let mut dirty = std::mem::take(&mut self.dirty_sticky);
              for id in dirty.drain() {
-@@ -1312,6 +1368,36 @@ impl Mounter {
+@@ -1312,6 +1370,38 @@ impl Mounter {
          self.follow_background();
      }
  
@@ -9602,9 +9606,11 @@ index 78bbee34d..3680e3b85 100644
 +            return;
 +        };
 +        if scroll.isTracking() || scroll.isDragging() || scroll.isDecelerating() {
++            crate::native_view::probe(scroll, "land refused", false);
 +            return;
 +        }
 +        let end = past_end(scroll);
++        crate::native_view::probe(scroll, &format!("land sliding {sliding} end {end:?} tracking {} dragging {} decel {}", scroll.isTracking(), scroll.isDragging(), scroll.isDecelerating()), false);
 +        if sliding || end.is_some() {
 +            // Setting the offset the view has ends the slide too.
 +            let landed = end.unwrap_or_else(|| scroll.contentOffset());
@@ -9615,7 +9621,7 @@ index 78bbee34d..3680e3b85 100644
      /// Narrows the content size of a vertical scroll view to its width when
      /// nothing inside reaches past it — a stale extent left by an earlier
      /// layout makes the page pan sideways over nothing. Judged here, after
-@@ -1383,8 +1469,11 @@ impl Mounter {
+@@ -1383,8 +1473,11 @@ impl Mounter {
          }
      }
  
@@ -9629,7 +9635,7 @@ index 78bbee34d..3680e3b85 100644
      fn focused_caret_moved(&self) {
          let Some(id) = self.focused else { return };
          let Some(Slot {
-@@ -1395,16 +1484,57 @@ impl Mounter {
+@@ -1395,16 +1488,57 @@ impl Mounter {
          else {
              return;
          };
@@ -9692,7 +9698,7 @@ index 78bbee34d..3680e3b85 100644
          }
      }
  
-@@ -1906,6 +2036,7 @@ impl Mounter {
+@@ -1906,6 +2040,7 @@ impl Mounter {
                      self.placed.push(id);
                  }
                  let followed = self.follow_content(id, content, update.is_some());
@@ -9700,10 +9706,13 @@ index 78bbee34d..3680e3b85 100644
                  if let Some(s) = self.slot(id) {
                      let view = s.native.view();
                      let from = view.bounds().size;
-@@ -1950,6 +2081,11 @@ impl Mounter {
+@@ -1950,6 +2085,14 @@ impl Mounter {
                          video.layout();
                      }
                      let image = matches!(s.native, Native::Image(_));
++                    if let Native::Scroll(scroll) = &s.native {
++                        crate::native_view::probe(scroll, &format!("item Frame h {} moves {moves}", frame.size.height.0), false);
++                    }
 +                    // How far the content reaches is not known yet: its size
 +                    // comes after the frame.
 +                    if !moves && let Native::Scroll(scroll) = &s.native {
@@ -9712,7 +9721,7 @@ index 78bbee34d..3680e3b85 100644
                      let view = view.retain();
                      if s.decor.sized() || followed.is_some() {
                          if moves {
-@@ -1977,6 +2113,7 @@ impl Mounter {
+@@ -1977,6 +2120,7 @@ impl Mounter {
                          self.queue_sharper_image(id);
                      }
                  }
@@ -9720,7 +9729,15 @@ index 78bbee34d..3680e3b85 100644
                  // A non-center `transformOrigin` depends on the view's bounds size.
                  if let Some(s) = self.slot_mut(id)
                      && s.style.transform_origin != nsh_core::TransformOrigin::CENTER
-@@ -2702,13 +2839,10 @@ impl Mounter {
+@@ -2163,6 +2307,7 @@ impl Mounter {
+                 }) = self.slot(id)
+                 {
+                     self.target.scroll_applied(id);
++                    crate::native_view::probe(scroll, &format!("item ScrollBy {}", dy.0), false);
+                     let o = scroll.contentOffset();
+                     scroll.setContentOffset(CGPoint::new(
+                         o.x + dx.0 as CGFloat,
+@@ -2702,15 +2847,13 @@ impl Mounter {
              }
              (Command::ScrollTo { x, y, animated }, Native::Scroll(scroll)) => {
                  let inset = scroll.adjustedContentInset();
@@ -9736,8 +9753,11 @@ index 78bbee34d..3680e3b85 100644
 +                    (y.0 as CGFloat).clamp(-inset.top, end.y),
                  );
                  self.target.scroll_applied(id);
++                crate::native_view::probe(scroll, &format!("item ScrollTo {} {animated}", y.0), false);
                  self.target.set_offset(scroll, offset, animated);
-@@ -3368,11 +3502,16 @@ impl Mounter {
+             }
+             (Command::ScrollTo { y, animated, .. }, Native::Input(input)) => {
+@@ -3368,11 +3511,16 @@ impl Mounter {
              }) => {
                  let editor = input.editor_view();
                  let rect = editor.convertRect_toView(editor.bounds(), Some(&scroll));
@@ -9759,7 +9779,7 @@ index 78bbee34d..3680e3b85 100644
              }
              _ => None,
          };
-@@ -8159,6 +8298,28 @@ fn end_frame_animations(view: &UIView) {
+@@ -8159,6 +8307,28 @@ fn end_frame_animations(view: &UIView) {
      }
  }
  
@@ -9789,10 +9809,78 @@ index 78bbee34d..3680e3b85 100644
  /// transformed views, and a scroll view's bounds origin is its scroll
  /// offset, which must be kept.
 diff --git a/crates/nsh-platform-ios/src/native_view.rs b/crates/nsh-platform-ios/src/native_view.rs
-index 2a5f74d8b..0d10c5e6c 100644
+index 2a5f74d8b..44ae3375c 100644
 --- a/crates/nsh-platform-ios/src/native_view.rs
 +++ b/crates/nsh-platform-ios/src/native_view.rs
-@@ -811,12 +811,13 @@ define_class!(
+@@ -131,15 +131,35 @@ define_class!(
+ 
+         #[unsafe(method(setBounds:))]
+         fn set_bounds(&self, bounds: CGRect) {
++            let was = self.bounds();
+             // SAFETY: calling UIScrollView's implementation.
+             let _: () = unsafe { msg_send![super(self), setBounds: bounds] };
++            let now = self.bounds();
++            if was != bounds || was != now {
++                probe(self, &format!("bounds y {:.1}->{:.1} asked {:.1} h {:.1}->{:.1}", was.origin.y, now.origin.y, bounds.origin.y, was.size.height, now.size.height), true);
++            }
+             self.sync_mask();
+             self.sync_viewport_layers();
+             self.sync_fade();
+         }
+ 
++        #[unsafe(method(setContentOffset:))]
++        fn probe_offset(&self, offset: CGPoint) {
++            probe(self, &format!("offset= {:.1}", offset.y), true);
++            // SAFETY: calling UIScrollView's implementation.
++            let _: () = unsafe { msg_send![super(self), setContentOffset: offset] };
++        }
++
++        #[unsafe(method(setContentOffset:animated:))]
++        fn probe_offset_animated(&self, offset: CGPoint, animated: bool) {
++            probe(self, &format!("offset:animated= {:.1} {animated}", offset.y), true);
++            // SAFETY: calling UIScrollView's implementation.
++            let _: () = unsafe { msg_send![super(self), setContentOffset: offset, animated: animated] };
++        }
++
+         #[unsafe(method(setContentSize:))]
+         fn set_content_size(&self, size: CGSize) {
++            probe(self, &format!("content h= {:.1}", size.height), false);
+             // SAFETY: calling UIScrollView's implementation.
+             let _: () = unsafe { msg_send![super(self), setContentSize: size] };
+             self.sync_fade();
+@@ -154,6 +174,31 @@ define_class!(
+     }
+ );
+ 
++/// Writes what happens to a big vertical scroll view to the log, and who did it.
++pub(crate) fn probe(scroll: &UIScrollView, what: &str, stack: bool) {
++    let size = scroll.bounds().size;
++    if size.width < 300.0 || size.height < 300.0 {
++        return;
++    }
++    let keys: Option<Retained<NSObject>> = unsafe { msg_send![&*scroll.layer(), animationKeys] };
++    let keys = keys.map(|k| format!("{k:?}").replace(['\n', ' '], "")).unwrap_or_default();
++    let shown: Option<Retained<CALayer>> = unsafe { msg_send![&*scroll.layer(), presentationLayer] };
++    let shown = shown.map_or(f64::NAN, |l| l.bounds().origin.y);
++    let mut from = String::new();
++    if stack {
++        let symbols: Retained<objc2_foundation::NSArray<objc2_foundation::NSString>> =
++            unsafe { msg_send![objc2::class!(NSThread), callStackSymbols] };
++        for line in symbols.iter().skip(2).take(9) {
++            let line = line.to_string();
++            let mut words = line.split_whitespace().skip(1);
++            let image = words.next().unwrap_or_default().to_owned();
++            let rest = words.skip(1).collect::<Vec<_>>().join(" ");
++            from.push_str(&format!(" < {}:{}", &image[..image.len().min(8)], rest.chars().take(64).collect::<String>()));
++        }
++    }
++    log::warn!("PROBE #{} {what} | y {:.1} shown {shown:.1} h {:.1} content {:.1} inset {:.1} {keys}{from}", scroll.tag(), scroll.contentOffset().y, size.height, scroll.contentSize().height, scroll.adjustedContentInset().bottom);
++}
++
+ impl NshScrollView {
+     fn owns_mask(&self, layer: &CALayer) -> bool {
+         self.ivars()
+@@ -811,12 +856,13 @@ define_class!(
          /// traversal reaches it from the window's initial focus (where
          /// available) and the focus engine follows the responder where it
          /// is visible: the engine passes over a transparent one, and one
@@ -9808,7 +9896,7 @@ index 2a5f74d8b..0d10c5e6c 100644
          }
  
          /// UIKit focus entered or left this item: the first responder
-@@ -1671,6 +1672,12 @@ impl NshView {
+@@ -1671,6 +1717,12 @@ impl NshView {
          self.ivars().props.borrow().accessibility.state.disabled
      }
  
