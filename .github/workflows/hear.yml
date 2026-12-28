@@ -1,0 +1,12 @@
+name: hear
+on: workflow_dispatch
+jobs:
+  hear:
+    runs-on: macos-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --quiet --manifest-path hear/Cargo.toml
+      - run: |
+          (sleep 3; dns-sd -R 莉莉丝 _lilith._tcp local 5145 id=s-1 host=书房 >/dev/null & echo $! > pid; sleep 7; kill $(cat pid)) &
+          hear/target/debug/hear

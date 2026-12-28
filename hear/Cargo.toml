@@ -1,0 +1,8 @@
+[package]
+name = "hear"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+dispatch2 = "0.3"
+log = "0.4"
