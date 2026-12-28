@@ -250,7 +250,7 @@ test('一直问不到才报错，原样再点沿用编号，做成以后再点�
     await enter(app);
     await app.press('text:导入');
     await app.wait(60_000);
-    expect(app.dialogs().map(({ title }) => title)).toEqual(['现在连不上 Bot']);
+    expect(app.dialogs().map(({ title }) => title)).toEqual(['现在连不上 Lilith']);
     const lost = deeds(app);
 
     up = true;
@@ -330,7 +330,7 @@ test('断开的就是这台设备时，直接回到扫码，不说没做成', as
     });
     await enter(app);
     await app.press('text:导入');
-    await app.waitFor('text:连接 Bot');
+    await app.waitFor('text:连接 Lilith');
     expect(app.dialogs()).toEqual([]);
     expect(await app.fake('vault', 'read', ['account'])).toBe(null);
 });
@@ -598,10 +598,10 @@ test('首页也说明没读到的原因，能再试；太久没有回应也算�
         { clock: {} },
     );
     await enter(app);
-    await app.waitFor('text:现在连不上 Bot（502）');
+    await app.waitFor('text:现在连不上 Lilith（502）');
     await app.press('text:再试一次');
     await app.wait(16_000);
-    expect(app.shows('text:现在连不上 Bot')).toBe(true);
+    expect(app.shows('text:现在连不上 Lilith')).toBe(true);
     await app.press('text:再试一次');
     await app.waitFor('text:定时');
     expect(app.shows('text:再试一次')).toBe(false);
@@ -684,7 +684,7 @@ test('更早的连着没读到就说明原因，再试一次接着读', async ()
     await app.waitFor('text:第 1 件');
     await app.scroll('id:screen', 5_000);
     await app.wait(30_000);
-    expect(app.shows('text:现在连不上 Bot')).toBe(true);
+    expect(app.shows('text:现在连不上 Lilith')).toBe(true);
     expect(asked(app)).toHaveLength(3);
     await app.press('text:再试一次');
     await app.wait(1_000);

@@ -95,7 +95,7 @@ function fromSystem(): void {
         if (idle()) return Away.doing(null);
         const since = Date.now();
         effect(() => {
-            const [doing, { thinking }, name] = [line(), now(), agent()?.name ?? 'Bot'];
+            const [doing, { thinking }, name] = [line(), now(), agent()?.name ?? 'Lilith'];
             if (doing !== null) Away.doing({ name, thinking, line: doing, since });
         });
     });
@@ -110,7 +110,7 @@ function fromSystem(): void {
             // 前一条送完、下一条开始之间有一瞬间什么也没在送
             const wait = setTimeout(() => {
                 for (const id of ids) told.add(id);
-                Away.stranded(agent()?.name ?? 'Bot', ids);
+                Away.stranded(agent()?.name ?? 'Lilith', ids);
             }, BETWEEN_MS);
             cleanup(() => clearTimeout(wait));
         });
@@ -151,7 +151,7 @@ function ask(): void {
 
 async function show(body: string): Promise<void> {
     try {
-        await Notifications.show({ id: NOTICE, title: agent()?.name ?? 'Bot', body });
+        await Notifications.show({ id: NOTICE, title: agent()?.name ?? 'Lilith', body });
     } catch (error) {
         console.warn(`没提醒成：${String(error)}`);
     }

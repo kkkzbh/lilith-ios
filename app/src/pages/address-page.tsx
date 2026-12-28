@@ -19,7 +19,7 @@ export function addressSheet(route: AddressRoute): Sheet {
                     label: '连接',
                     act: 'move',
                     fields: [
-                        { label: 'Bot 的地址', kind: 'text', value: untracked(account)!.base },
+                        { label: 'Lilith 的地址', kind: 'text', value: untracked(account)!.base },
                     ],
                 },
             ],

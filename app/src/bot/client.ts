@@ -29,7 +29,7 @@ export class BotError extends Error {
 
 /** 没做成、没读到的原因，可以直接给人看；没收到 Bot 的回答就是连不上。 */
 export function reasonOf(error: unknown): string {
-    return error instanceof BotError ? error.message : '现在连不上 Bot';
+    return error instanceof BotError ? error.message : '现在连不上 Lilith';
 }
 
 /** 等这么久（毫秒）还没有回答，或者 `stop` 中断时，请求就断开。 */
@@ -76,7 +76,7 @@ export class AddressError extends Error {}
 export function readAddress(text: string): Address {
     const url = asUrl(text.trim());
     if (!url?.hostname || !/^https?:$/.test(url.protocol)) {
-        throw new AddressError('这不是 Bot 的连接地址');
+        throw new AddressError('这不是 Lilith 的连接地址');
     }
     if (url.protocol === 'http:' && !isPrivate(url.hostname)) {
         throw new AddressError('这个地址没有加密，要用 https:// 开头的');
@@ -179,7 +179,7 @@ async function ask<T>(base: string, route: string, init: RequestInit): Promise<T
 }
 
 const notBot = (base: string) =>
-    new BotError(404, UNREACHABLE, `${hostOf(base)} 上没有 Bot，看看地址对不对`);
+    new BotError(404, UNREACHABLE, `${hostOf(base)} 上没有 Lilith，看看地址对不对`);
 
 /**
  * 发请求、收推送，都带着密钥。到了时限，或者 `stop` 中断时，请求真的断开，不再占着连接。
@@ -340,8 +340,12 @@ async function failureOf(response: Response): Promise<BotError> {
     } catch {
         // 不是 Bot 回的：中间的代理，或者 Bot 没开着
         if (response.status === 413) {
-            return new BotError(413, 'file_too_large', '文件太大，Bot 前面的代理不收');
+            return new BotError(413, 'file_too_large', '文件太大，Lilith 前面的代理不收');
         }
-        return new BotError(response.status, UNREACHABLE, `现在连不上 Bot（${response.status}）`);
+        return new BotError(
+            response.status,
+            UNREACHABLE,
+            `现在连不上 Lilith（${response.status}）`,
+        );
     }
 }

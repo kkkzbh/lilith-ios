@@ -38,7 +38,7 @@ test('地址不对或者码过期了，说清楚原因', async () => {
         },
     });
     await app.press('text:粘贴连接地址');
-    await app.waitFor('text:这不是 Bot 的连接地址');
+    await app.waitFor('text:这不是 Lilith 的连接地址');
     expect(app.requests()).toEqual([]);
 });
 
@@ -512,7 +512,7 @@ test('在 Bot 那边断开了这台设备，就回到扫码', async () => {
                       };
         })(),
     });
-    await app.waitFor('text:连接 Bot');
+    await app.waitFor('text:连接 Lilith');
     expect(app.shows('text:在呢')).toBe(false);
     expect(await app.fake('vault', 'read', ['account'])).toBe(null);
 });

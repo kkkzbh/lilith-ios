@@ -895,7 +895,7 @@ function stumble({ item: { id }, attachments }: Outgoing, error: unknown): void 
             ? error.message
             : attachments.length > 0
               ? '文件没传上去'
-              : 'Bot 没有回应';
+              : 'Lilith 没有回应';
     const tries = setbacks().get(id)?.tries ?? 0;
     const pause = SETBACK_MS[tries];
     if (pause === undefined) return halt(id, reason);

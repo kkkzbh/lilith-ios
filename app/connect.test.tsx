@@ -71,10 +71,10 @@ test('正在连哪里、为什么没连上，各说各的', async () => {
     await app.waitFor('text:正在连接 bot.example.com…');
     await app.waitFor('text:这个连接地址已经用过了');
     for (const why of [
-        '连不上 bot.example.com，看看地址对不对、Bot 开着没有',
-        '现在连不上 Bot（502）',
-        'bot.example.com 上没有 Bot，看看地址对不对',
-        'bot.example.com 上没有 Bot，看看地址对不对',
+        '连不上 bot.example.com，看看地址对不对、那边的 Lilith 开着没有',
+        '现在连不上 Lilith（502）',
+        'bot.example.com 上没有 Lilith，看看地址对不对',
+        'bot.example.com 上没有 Lilith，看看地址对不对',
         '这个 App 太旧了，请更新 App',
     ]) {
         await app.press('text:连接');
@@ -91,7 +91,7 @@ test('连上以后，对话画好了连接页才撤', async () => {
     await app.waitUntil(() => app.requests().some(({ url }) => url.includes('/stream')));
     await app.wait(300);
     expect(app.shows('text:正在连接 bot.example.com…')).toBe(true);
-    await app.waitUntil(() => !app.shows('text:连接 Bot'));
+    await app.waitUntil(() => !app.shows('text:连接 Lilith'));
     expect(app.shows('text:在呢')).toBe(true);
 });
 
@@ -116,7 +116,7 @@ test('链接里不是能连的地址，就不去连', async () => {
     ]) {
         await app.openWithUrl(bad);
         expect(app.requests()).toEqual([]);
-        expect(app.shows('text:连接 Bot')).toBe(true);
+        expect(app.shows('text:连接 Lilith')).toBe(true);
     }
     expect(app.shows('text:/不完整/')).toBe(true);
 });
@@ -190,9 +190,9 @@ async function lost(network: Network): Promise<App> {
     await app.press('label:/打开任务和设置/');
     await app.waitFor('text:连不上 bot.example.com，正在重连');
     await app.press('label:换个地址连接');
-    await app.waitUntil(() => app.value('label:Bot 的地址') === BASE);
-    await app.clear('label:Bot 的地址');
-    await app.type('label:Bot 的地址', OTHER);
+    await app.waitUntil(() => app.value('label:Lilith 的地址') === BASE);
+    await app.clear('label:Lilith 的地址');
+    await app.type('label:Lilith 的地址', OTHER);
     return app;
 }
 
@@ -211,14 +211,14 @@ test('Bot 搬了家，换个地址接着用，不用重新配对', async () => {
     await app.waitUntil(() => keysGiven(app, OTHER).length >= 2);
     expect(new Set(keysGiven(app, OTHER))).toEqual(new Set(['Bearer k-1']));
     expect(await kept(app)).toEqual({ base: OTHER, key: 'k-1' });
-    expect(app.shows('label:Bot 的地址')).toBe(false);
+    expect(app.shows('label:Lilith 的地址')).toBe(false);
     // 对话接着聊，不从头来
     expect(app.shows('text:在呢')).toBe(true);
     const resumed = app.requests().find(({ url }) => url.startsWith(`${THERE}/stream`));
     expect(resumed!.url).toContain('cursor=e.1');
     // 垫在下面一直开着的首页，也去新地址要内容
     await app.waitFor('text:搬过来的首页');
-    expect(app.shows('text:/现在连不上 Bot/')).toBe(false);
+    expect(app.shows('text:/现在连不上 Lilith/')).toBe(false);
 });
 
 test('改地址还没问到结果，又点链接改连了别处，就以后来的为准', async () => {
@@ -246,7 +246,7 @@ test('新地址上不是原来的 Bot，或者连不上，都说清楚，原来�
     for (const why of [
         'text:/不认识这台设备，不是原来的那个/',
         'text:/连不上 new.example.com/',
-        'text:/new.example.com 上没有 Bot/',
+        'text:/new.example.com 上没有 Lilith/',
     ]) {
         await app.press('text:连接');
         await app.waitFor(why);
@@ -261,7 +261,7 @@ test('还没存下对话就连不上时，也看得到连的是哪里、能改',
     await app.submit('label:连接地址');
     await app.waitFor('text:连不上 bot.example.com，正在重连');
     await app.press('label:换个地址连接');
-    await app.waitFor('label:Bot 的地址');
+    await app.waitFor('label:Lilith 的地址');
 });
 
 test('连不上的时候被断开了，再连上时回到连接页', async () => {
@@ -275,7 +275,7 @@ test('连不上的时候被断开了，再连上时回到连接页', async () =>
     await app.type('label:连接地址', `${BASE}/agent/pair#${CODE}`);
     await app.submit('label:连接地址');
     await app.waitFor('text:连不上 bot.example.com，正在重连');
-    await app.waitFor('text:连接 Bot');
+    await app.waitFor('text:连接 Lilith');
     expect(await app.fake('vault', 'read', ['account'])).toBe(null);
 });
 
@@ -305,11 +305,11 @@ test('被断开时写了没发出去的留着，说清原因，再连上接着�
     await app.submit('label:连接地址');
     await app.waitFor('text:在呢');
     await app.type('label:消息', '明天提醒我交作业');
-    await app.waitFor('text:Bot 那里断开了这台设备，没发出去的在输入框里留着');
+    await app.waitFor('text:Lilith 那里断开了这台设备，没发出去的在输入框里留着');
 
     // 没连上就关了，下次打开也还在
     const again = await start(answers(API, 'k-2'), { storage: app.storage() });
-    await again.waitFor('text:Bot 那里断开了这台设备，没发出去的在输入框里留着');
+    await again.waitFor('text:Lilith 那里断开了这台设备，没发出去的在输入框里留着');
     await again.type('label:连接地址', `${BASE}/agent/pair#${CODE}`);
     await again.submit('label:连接地址');
     await again.waitFor('text:在呢');
@@ -369,9 +369,9 @@ test('手机上扫了码、Bot 一直不回答时能取消；码移开再对准�
 test('手机上打字填地址，键盘升起来时整页都在，按钮一按就算', async () => {
     const app = await start({}, { ...PHONE, keyboardHeight: 336, clipboard: '' });
     await app.press('text:输入地址');
-    const top = app.layout('role:header[连接 Bot]')!.y;
-    await app.wheel('role:header[连接 Bot]', { y: 300 });
-    expect(app.layout('role:header[连接 Bot]')!.y).toBe(top);
+    const top = app.layout('role:header[连接 Lilith]')!.y;
+    await app.wheel('role:header[连接 Lilith]', { y: 300 });
+    expect(app.layout('role:header[连接 Lilith]')!.y).toBe(top);
     expect(top).toBeGreaterThan(PHONE.safeArea.top);
     await app.press('text:粘贴连接地址');
     await app.waitFor('text:剪贴板里没有地址');

@@ -198,7 +198,7 @@ test('只留着她时，这台设备被断开了，对话窗口自己打开，�
     );
     await app.window('main').pressClose();
     await app.clock!.fastForward(9_000);
-    await app.waitFor('text:连接 Bot');
+    await app.waitFor('text:连接 Lilith');
     expect([visible(app, 'main'), visible(app, 'figure')]).toEqual([true, false]);
 });
 

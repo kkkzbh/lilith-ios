@@ -101,7 +101,7 @@ export async function move(base: string): Promise<Trouble | null> {
         const stranger = error instanceof BotError && error.code === 'unpaired';
         return {
             text: stranger
-                ? `${hostOf(base)} 上的 Bot 不认识这台设备，不是原来的那个。要连它，在它的设置里点“添加设备”，再把新的地址填到这里`
+                ? `${hostOf(base)} 上的 Lilith 不认识这台设备，不是原来的那个。要连它，在它的设置里点“添加设备”，再把新的地址填到这里`
                 : whyNot(error, base),
         };
     }
@@ -120,5 +120,5 @@ async function kept(store: () => Promise<void>): Promise<Trouble | null> {
 
 function whyNot(error: unknown, base: string): string {
     if (error instanceof BotError) return error.message;
-    return `连不上 ${hostOf(base)}，看看地址对不对、Bot 开着没有`;
+    return `连不上 ${hostOf(base)}，看看地址对不对、那边的 Lilith 开着没有`;
 }

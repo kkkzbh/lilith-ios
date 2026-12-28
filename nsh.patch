@@ -9600,7 +9600,7 @@ index 2a5f74d8b..0d10c5e6c 100644
      /// technologies ([`Self::accessibility_disabled`]).
      pub(crate) fn disabled(&self) -> bool {
 diff --git a/crates/nsh-platform-ios/src/navigation.rs b/crates/nsh-platform-ios/src/navigation.rs
-index e0de4d6f4..27dce7af7 100644
+index e0de4d6f4..f141d1891 100644
 --- a/crates/nsh-platform-ios/src/navigation.rs
 +++ b/crates/nsh-platform-ios/src/navigation.rs
 @@ -41,7 +41,7 @@ use objc2_ui_kit::{
@@ -9626,7 +9626,17 @@ index e0de4d6f4..27dce7af7 100644
  };
  
  use crate::{
-@@ -1278,6 +1279,15 @@ fn content_back_swipe(nav: &UINavigationController) -> Option<Retained<UIGesture
+@@ -1238,8 +1239,7 @@ pub(crate) fn show_bar_along_transition(nav: &UINavigationController) -> bool {
+                     .iter()
+                     .any(|c| std::ptr::eq::<UIViewController>(&*c, &*from))
+             });
+-    let rtl =
+-        view.effectiveUserInterfaceLayoutDirection() == UIUserInterfaceLayoutDirection::RightToLeft;
++    let rtl = right_to_left(&view);
+     nav.setNavigationBarHidden_animated(false, false);
+     // Laid out now, before the transition's animation starts: a pass while
+     // it runs puts the bar at the top again.
+@@ -1278,6 +1278,31 @@ fn content_back_swipe(nav: &UINavigationController) -> Option<Retained<UIGesture
          .flatten()
  }
  
@@ -9639,10 +9649,26 @@ index e0de4d6f4..27dce7af7 100644
 +        .is_some_and(|r| std::ptr::eq::<UIGestureRecognizer>(&*r, recognizer))
 +}
 +
++/// How far from the edge a swipe back over a web view can start, in points.
++const BACK_EDGE: f64 = 24.0;
++
++/// Whether a touch at `x` in a stack `width` wide is at the edge a swipe back
++/// starts from. The content's recognizer has to take this one: since iOS 26
++/// the screen edge's does not begin while the content's is there.
++fn at_back_edge(x: f64, width: f64, right_to_left: bool) -> bool {
++    let from_edge = if right_to_left { width - x } else { x };
++    from_edge < BACK_EDGE
++}
++
++/// Whether `view` is laid out right to left.
++fn right_to_left(view: &UIView) -> bool {
++    view.effectiveUserInterfaceLayoutDirection() == UIUserInterfaceLayoutDirection::RightToLeft
++}
++
  /// The recognizers of `nav`'s swipe back: the screen edge's and, since
  /// iOS 26, the content's, which can take an edge drag too.
  pub(crate) fn back_swipes(nav: &UINavigationController) -> Vec<Retained<UIGestureRecognizer>> {
-@@ -1322,14 +1332,7 @@ fn content_pop_defers_to(
+@@ -1322,19 +1347,10 @@ fn content_pop_defers_to(
      {
          return false;
      }
@@ -9657,27 +9683,39 @@ index e0de4d6f4..27dce7af7 100644
 +    if !is_content_back_swipe(&nav_view, recognizer) {
          return false;
      }
-     let back_dir = if nav_view.effectiveUserInterfaceLayoutDirection()
-@@ -1953,6 +1956,18 @@ define_class!(
+-    let back_dir = if nav_view.effectiveUserInterfaceLayoutDirection()
+-        == UIUserInterfaceLayoutDirection::RightToLeft
+-    {
++    let back_dir = if right_to_left(&nav_view) {
+         nsh_core::PanDirection::Left
+     } else {
+         nsh_core::PanDirection::Right
+@@ -1953,6 +1969,24 @@ define_class!(
              allowed
          }
  
-+        /// In a web view only the screen's edge goes back, as in Safari: a
++        /// In a web view only a swipe from the edge goes back, as in Safari: a
 +        /// drag further in is the page's (a slider, a map, a drawing), and
 +        /// WebKit tells no recognizer outside the web view that the page
 +        /// took it.
 +        #[unsafe(method(gestureRecognizer:shouldReceiveTouch:))]
 +        fn should_receive(&self, recognizer: &UIGestureRecognizer, touch: &UITouch) -> bool {
-+            !(touch.view().is_some_and(|view| crate::web::holds(&view))
-+                && recognizer
-+                    .view()
-+                    .is_some_and(|nav_view| is_content_back_swipe(&nav_view, recognizer)))
++            let in_page = touch.view().is_some_and(|view| crate::web::holds(&view));
++            !in_page
++                || recognizer.view().is_none_or(|nav_view| {
++                    !is_content_back_swipe(&nav_view, recognizer)
++                        || at_back_edge(
++                            touch.locationInView(Some(&nav_view)).x,
++                            nav_view.bounds().size.width,
++                            right_to_left(&nav_view),
++                        )
++                })
 +        }
 +
          /// On iOS 26, `interactiveContentPopGestureRecognizer` begins from a
          /// mid-page drag after ~10pt. Replacing UIKit's default delegate with
          /// `StackDelegate` drops UIKit's yielding to descendant horizontal
-@@ -2539,7 +2554,7 @@ fn dot_badge(mtm: MainThreadMarker) -> Retained<UIBarButtonItemBadge> {
+@@ -2539,7 +2573,7 @@ fn dot_badge(mtm: MainThreadMarker) -> Retained<UIBarButtonItemBadge> {
      let badge = UIBarButtonItemBadge::badgeWithString(&NSString::from_str(DOT_GLYPH), mtm);
      badge.setBackgroundColor(Some(&UIColor::clearColor()));
      badge.setForegroundColor(Some(&UIColor::systemRedColor()));
@@ -9686,6 +9724,22 @@ index e0de4d6f4..27dce7af7 100644
      badge
  }
  
+@@ -4488,6 +4522,15 @@ mod tests {
+         assert_eq!(badge_symbol("envelope.open"), "envelope.open.badge");
+     }
+ 
++    #[test]
++    fn a_swipe_back_over_a_page_starts_at_the_leading_edge() {
++        assert!(at_back_edge(0.0, 440.0, false));
++        assert!(!at_back_edge(BACK_EDGE, 440.0, false));
++        assert!(!at_back_edge(440.0, 440.0, false));
++        assert!(at_back_edge(440.0, 440.0, true));
++        assert!(!at_back_edge(0.0, 440.0, true));
++    }
++
+     #[test]
+     fn content_pop_defers_only_to_non_edge_pans_matching_back_direction() {
+         let horiz = PanActivation::horizontal(Points(18.0), Points(12.0));
 diff --git a/crates/nsh-platform-ios/src/synth.rs b/crates/nsh-platform-ios/src/synth.rs
 index 4dd404741..9a82fa767 100644
 --- a/crates/nsh-platform-ios/src/synth.rs

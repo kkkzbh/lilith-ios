@@ -216,7 +216,7 @@ function Her() {
 function Portrayed() {
     return (
         <Press
-            accessibilityLabel={agent()?.name ?? 'Bot'}
+            accessibilityLabel={agent()?.name ?? 'Lilith'}
             disabled={homeFigure() === null}
             onPress={touch}
             class="flex-1 rounded-full"

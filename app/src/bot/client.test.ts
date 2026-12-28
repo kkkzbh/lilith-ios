@@ -41,7 +41,7 @@ test('用不了的地址说清原因，公网上必须加密', () => {
         `javascript://x/agent/pair#${CODE}`,
         'file:///etc/passwd',
     ]) {
-        expect(refused(text)).toBe('这不是 Bot 的连接地址');
+        expect(refused(text)).toBe('这不是 Lilith 的连接地址');
     }
     for (const host of [
         'bot.example.com',

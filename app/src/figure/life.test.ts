@@ -312,13 +312,13 @@ describe('她平时怎么过', () => {
 
     test('还没画出来时，要说的先留着', () => {
         const { life, mouth, spoken, finish } = appearing('2026-12-01T15:00');
-        mouth.tell({ from: 'notice', text: '连不上 Bot' });
+        mouth.tell({ from: 'notice', text: '现在连不上，连上了就发过去' });
         expect(spoken).toEqual([]);
 
         life.begin(0);
         finish();
 
-        expect(spoken.map(({ text }) => text)).toContain('连不上 Bot');
+        expect(spoken.map(({ text }) => text)).toContain('现在连不上，连上了就发过去');
     });
 
     test('每次站出来都先说好是什么姿势', () => {

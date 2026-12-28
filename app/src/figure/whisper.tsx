@@ -131,7 +131,7 @@ function Box() {
                         leave();
                         wave();
                     }}
-                    accessibilityLabel={`对${agent()?.name ?? 'Bot'}说`}
+                    accessibilityLabel={`对${agent()?.name ?? 'Lilith'}说`}
                     placeholder="说点什么"
                     class="min-w-0 flex-1 text-[15px] leading-[32px] text-foreground placeholder:text-muted-foreground"
                 />

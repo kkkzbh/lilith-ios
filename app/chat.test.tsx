@@ -166,7 +166,7 @@ test('Bot 前面的代理嫌文件太大，马上停下说清楚', async () => {
     await choose(app, '作业.txt', '第一题');
     await app.waitFor('text:作业.txt');
     await app.press('label:发送');
-    await app.waitFor('text:没发出去：文件太大，Bot 前面的代理不收');
+    await app.waitFor('text:没发出去：文件太大，Lilith 前面的代理不收');
 });
 
 test('文件传到一半能不发了，后面的接着发', async () => {
@@ -260,12 +260,12 @@ test('连不上时写明原因，撤得掉；又连上了马上接着送', async
         await app.type('label:消息', text);
         await app.keyboard.press('enter');
     }
-    await app.waitUntil(() => app.count('text:还没送到：现在连不上 Bot') === 2);
+    await app.waitUntil(() => app.count('text:还没送到：现在连不上 Lilith') === 2);
     await app.press('text:不发了 >> nth=0');
     expect(app.shows('text:第一条')).toBe(false);
     // 断多久都不算它的错
     await app.clock!.fastForward(600_000);
-    expect(app.shows('text:还没送到：现在连不上 Bot')).toBe(true);
+    expect(app.shows('text:还没送到：现在连不上 Lilith')).toBe(true);
     online = true;
     await app.clock!.fastForward(20_000);
     await app.waitUntil(() => sent.length === 1);
@@ -322,7 +322,7 @@ test('关掉再打开还是连不上，照样写明原因', async () => {
     await app.keyboard.press('enter');
     await app.waitFor('text:/^还没送到/');
     const again = await reopen(app, down);
-    await again.waitFor('text:还没送到：现在连不上 Bot');
+    await again.waitFor('text:还没送到：现在连不上 Lilith');
     expect(again.shows('text:不发了')).toBe(true);
 });
 
@@ -388,7 +388,7 @@ test('停不下来时写明原因，按 Esc 和点按钮都一样', async () => 
         { platform: 'linux' },
     );
     await app.press('label:停下');
-    await app.waitFor('text:没停下来：现在连不上 Bot');
+    await app.waitFor('text:没停下来：现在连不上 Lilith');
     answer = { status: 500, body: { error: { code: 'internal', message: '存储出错' } } };
     await app.keyboard.press('escape');
     await app.waitFor('text:没停下来：存储出错');
@@ -754,7 +754,9 @@ test('图没下载下来时写明，点一下马上再下载，好了点开就�
 });
 
 test('图在 Bot 那里也没有了就照实说，不叫人再试', async () => {
-    const gone = { error: { code: 'file_gone', message: '这个文件已经不在 Bot 的电脑上了' } };
+    const gone = {
+        error: { code: 'file_gone', message: '这个文件已经不在 Lilith 所在的电脑上了' },
+    };
     const app = await paired(
         {
             ...stream([{ text: '', files: [PICTURES[0]!] }]),
@@ -768,7 +770,7 @@ test('图在 Bot 那里也没有了就照实说，不叫人再试', async () => 
 
 test('点开的文件拿不到时说原因，不把 Bot 给程序看的那一行当成网页', async () => {
     let body: object | undefined = {
-        error: { code: 'file_gone', message: '这个文件已经不在 Bot 的电脑上了' },
+        error: { code: 'file_gone', message: '这个文件已经不在 Lilith 所在的电脑上了' },
     };
     const notes = { ...PICTURES[0]!, id: 'f9', name: '说明.pdf', mime: 'application/pdf' };
     const { preview: _, ...file } = { ...notes, url: `${API.replace(BASE, '')}/files/f9` };
@@ -780,10 +782,10 @@ test('点开的文件拿不到时说原因，不把 Bot 给程序看的那一行
         { platform: 'linux', width: 1000, height: 800 },
     );
     await app.press('text:说明.pdf');
-    await app.waitFor('text:这个文件已经不在 Bot 的电脑上了');
+    await app.waitFor('text:这个文件已经不在 Lilith 所在的电脑上了');
     body = undefined;
     await app.press('text:再试一次');
-    await app.waitFor('text:现在连不上 Bot（502）');
+    await app.waitFor('text:现在连不上 Lilith（502）');
 });
 
 test('面板和提问在宽窗口里和网页一样宽，窄了占满一栏', async () => {

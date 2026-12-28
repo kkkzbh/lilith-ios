@@ -2,7 +2,7 @@
  * 拿录像试陪玩：按真实速度放给看游戏的小程序，和真的一起玩一样交给 Bot，写出她的心情和想说的话。录像用
  * `LILITH_RECORD` 录，见 `ext/lilith-senses`。
  *
- * 用法：node app/replay.mjs <Bot 的本机入口> <游戏名> <录像.mp4>；先跑过 app/scripts/build-senses.sh
+ * 用法：node app/replay.mjs <Lilith 的本机入口> <游戏名> <录像.mp4>；先跑过 app/scripts/build-senses.sh
  *
  * 会写进那个 Bot 的对话和记忆，所以只接测试用的，例如 http://127.0.0.1:7092。
  */
@@ -13,7 +13,7 @@ import { createInterface } from 'node:readline';
 import { runnerImport } from 'vite';
 
 const [entrance, game, video] = process.argv.slice(2);
-if (!video) throw new Error('用法：node app/replay.mjs <Bot 的本机入口> <游戏名> <录像.mp4>');
+if (!video) throw new Error('用法：node app/replay.mjs <Lilith 的本机入口> <游戏名> <录像.mp4>');
 const { module: played } = await runnerImport(join(import.meta.dirname, 'src/play/play.ts'));
 
 async function ask(url, body, key, method = 'POST') {

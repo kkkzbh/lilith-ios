@@ -97,7 +97,7 @@ export function startPlay(options: PlayOptions): Play {
         } catch (error) {
             failures += 1;
             console.warn(`第 ${index} 段没有送到 Bot：${String(error)}`);
-            if (failures === FAILURES_TO_REPORT) options.onProblem('看到的一直送不到 Bot');
+            if (failures === FAILURES_TO_REPORT) options.onProblem('看到的一直送不出去');
         }
     }
 

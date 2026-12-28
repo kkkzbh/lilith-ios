@@ -64,7 +64,7 @@ impl Files {
                     let said = if begun {
                         "下到一半断了"
                     } else {
-                        "现在连不上 Bot"
+                        "现在连不上 Lilith"
                     };
                     said.to_owned()
                 }

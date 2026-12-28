@@ -101,12 +101,12 @@ function Writing(props: { onScan: (() => void) | null }) {
                 <View class="mx-auto my-auto w-full max-w-[468px] items-center px-6 py-4">
                     <Face size={96} />
                     <Text role="header" class="mt-5 text-[24px] font-bold text-foreground">
-                        连接 Bot
+                        连接 Lilith
                     </Text>
                     <Text class="mt-2 mb-6 text-center text-[15px] leading-6 text-secondary-foreground">
                         {props.onScan
-                            ? '在电脑上打开 Bot 网页的设置，在“设备”里点“添加设备”，把地址填到这里。'
-                            : '打开 Bot 网页的设置，在“设备”里点“添加设备”，\n再点“在这台设备的客户端里打开”，或者把地址填到这里。'}
+                            ? '在电脑上打开 Lilith 网页的设置，在“设备”里点“添加设备”，把地址填到这里。'
+                            : '打开 Lilith 网页的设置，在“设备”里点“添加设备”，\n再点“在这台设备的客户端里打开”，或者把地址填到这里。'}
                     </Text>
                     <Input
                         ref={(view: InputRef) => (field = view)}
@@ -190,10 +190,10 @@ function Scanning(props: { onType: () => void }) {
             {/* 字调得很大时放不下，能翻 */}
             <Scroll class="flex-1" contentClass="grow px-6 pt-8 pb-4">
                 <Text role="header" class="text-[28px] font-bold text-foreground">
-                    连接 Bot
+                    连接 Lilith
                 </Text>
                 <Text class="mt-2 text-[16px] leading-6 text-secondary-foreground">
-                    在电脑上打开 Bot 的网页，进入设置里的“设备”，点“添加设备”，然后扫描二维码。
+                    在电脑上打开 Lilith 的网页，进入设置里的“设备”，点“添加设备”，然后扫描二维码。
                 </Text>
                 <View class="grow items-center justify-center py-6">
                     <View
@@ -273,7 +273,7 @@ function parted(): Trouble | null {
     if (!dismissed()) return null;
     const unsaid = draft().trim() !== '' || attached().length > 0;
     return {
-        text: `Bot 那里断开了这台设备${unsaid ? '，没发出去的在输入框里留着' : ''}`,
+        text: `Lilith 那里断开了这台设备${unsaid ? '，没发出去的在输入框里留着' : ''}`,
     };
 }
 

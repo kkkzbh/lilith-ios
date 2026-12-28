@@ -37,8 +37,8 @@
     "store": {
         "locales": {
             "zh-CN": {
-                "subtitle": "和你自己的 Bot 聊天",
-                "description": "和你自己的 Bot 聊天，看它在做的事，管理定时、记忆和设置。"
+                "subtitle": "和 Lilith 聊天",
+                "description": "和 Lilith 聊天，看她在做的事，管理定时、记忆和设置。"
             }
         },
         "linux": { "categories": ["Network", "InstantMessaging"] }
@@ -56,7 +56,7 @@
         },
         "infoPlist": {
             "CFBundleDevelopmentRegion": "zh-Hans",
-            "NSCameraUsageDescription": "用相机扫描 Bot 设置页上的二维码，拍照发给它",
+            "NSCameraUsageDescription": "用相机扫描 Lilith 设置页上的二维码，拍照发给她",
             "NSPhotoLibraryAddUsageDescription": "把对话里的图片和视频存进相册",
             "NSAppTransportSecurity": {
                 "NSAllowsLocalNetworking": true,

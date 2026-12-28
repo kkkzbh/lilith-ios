@@ -135,7 +135,7 @@ function Top() {
                 <View>
                     <IconButton
                         icon="menu"
-                        label={`${agent()?.name ?? 'Bot'}，${note()}`}
+                        label={`${agent()?.name ?? 'Lilith'}，${note()}`}
                         disabled={!agent()}
                         onPress={() => openScreen(agent()!.home, true)}
                     />
@@ -175,7 +175,7 @@ function Portraited() {
             />
             <Press
                 accessibilityLabel={[
-                    agent()?.name ?? 'Bot',
+                    agent()?.name ?? 'Lilith',
                     mood() === 'idle' ? '' : note(),
                     '打开任务和设置',
                 ]

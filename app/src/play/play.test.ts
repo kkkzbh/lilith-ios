@@ -163,6 +163,6 @@ describe('一起玩一次', () => {
             await settle();
         }
         await over();
-        expect(happened).toEqual(['看到的一直送不到 Bot', '告诉 Bot 不玩了']);
+        expect(happened).toEqual(['看到的一直送不出去', '告诉 Bot 不玩了']);
     });
 });

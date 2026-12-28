@@ -9,7 +9,7 @@ async function startAgain(): Promise<void> {
     const agreed = await ask(
         '不用原来的密钥，重新连接？',
         { label: '重新连接' },
-        'Bot 的设备列表里会多出一台，原来的可以在那里断开。',
+        'Lilith 的设备列表里会多出一台，原来的可以在那里断开。',
     );
     if (agreed) setAside();
 }

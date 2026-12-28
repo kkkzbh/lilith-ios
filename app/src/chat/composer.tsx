@@ -269,7 +269,7 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
                         submitBehavior={platform.desktop ? 'submit' : 'newline'}
                         onSubmit={() => void submit()}
                         accessibilityLabel="消息"
-                        placeholder={`和${agent()?.name ?? 'Bot'}说…`}
+                        placeholder={`和${agent()?.name ?? 'Lilith'}说…`}
                         class="text-[15px] leading-[22px] text-mine-foreground placeholder:text-muted-foreground"
                         style={{
                             ...refill.style,

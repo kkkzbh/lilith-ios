@@ -20,7 +20,7 @@ test('密钥环没解锁时说清楚，解了锁再试一次就接着用，不�
         network: { [`GET ${API}/stream*`]: { body: frame(FIRST), open: true } },
     });
     await app.waitFor('text:密钥环锁着，没有解锁');
-    expect(app.shows('text:连接 Bot')).toBe(false);
+    expect(app.shows('text:连接 Lilith')).toBe(false);
     await app.press('text:再试一次');
     await app.waitFor('text:密钥环锁着，没有解锁');
 
@@ -38,7 +38,7 @@ test('密钥环迟迟不回答时窗口照样开着，说在等什么；回答�
         network: { [`GET ${API}/stream*`]: { body: frame(FIRST), open: true } },
     });
     await app.waitFor('text:正在等密钥环解锁…');
-    expect(app.shows('text:连接 Bot')).toBe(false);
+    expect(app.shows('text:连接 Lilith')).toBe(false);
     await app.fake('vault', 'silence', [false]);
     await app.waitFor('text:在呢');
 });
