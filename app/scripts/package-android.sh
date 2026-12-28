@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 打出安卓安装包 app/.nsh/out/Lilith.apk，只含 arm64。这台电脑上装着她的皮肤、构建过 Bot 时带着她。
+# 打出安卓安装包 app/.nsh/out/Lilith.apk，只含 arm64。她和图标取自这台电脑上的皮肤，要先装好皮肤、构建过 Bot。
 #
 # 用法：app/scripts/package-android.sh [给 nsh package 的其他参数]
 #   例如 --build 12 --keystore ~/keys/lilith.jks --key-alias lilith（口令放在 NSH_KEYSTORE_PASSWORD）
@@ -9,8 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# 她的皮肤换过的话，带上新的
-node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON pack-skin.mjs || echo '没有带上这台电脑上现在的她' >&2
+node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON pack-skin.mjs
 
 # 从候选里挑第一个里面有 $1 的目录
 first_with() {
@@ -39,6 +38,4 @@ JAVA_HOME=$(first_with bin/javac "${JAVA_HOME:-}" /usr/lib/jvm/*21* /usr/lib/jvm
     { echo '没找到 JDK，用 JAVA_HOME 指明' >&2; exit 1; }
 export ANDROID_HOME ANDROID_NDK_HOME JAVA_HOME
 
-icon=.nsh/icon.png
-[[ -f $icon ]] || icon=icon.png
-nsh package App.tsx --target android --abi arm64-v8a --icon "$icon" "$@"
+nsh package App.tsx --target android --abi arm64-v8a "$@"

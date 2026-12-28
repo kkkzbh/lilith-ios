@@ -73,6 +73,10 @@ export const INK_DRAWINGS = {
         shape: 'M4.5 3.5h15v7h-15zM4.5 13.5h15v7h-15z',
         lines: 'M8 7h.01M8 17h.01',
     },
+    password: {
+        shape: 'M5.5 10.5h13A1.5 1.5 0 0 1 20 12v7.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19.5V12a1.5 1.5 0 0 1 1.5-1.5z',
+        lines: 'M7.5 10.5v-3a4.5 4.5 0 0 1 9 0v3M12 14.3v2.9',
+    },
     file: { shape: PAPER, lines: FOLD },
     text: { shape: PAPER, lines: `${FOLD}M9 13h7M9 17h5` },
     sheet: { shape: PAPER, lines: `${FOLD}M9 12h7.5v6H9zM12.8 12v6M9 15h7.5` },

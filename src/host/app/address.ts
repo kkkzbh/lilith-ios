@@ -24,6 +24,13 @@ export function isPrivateHost(hostname: string): boolean {
     return !host.includes('.') || /\.(local|localhost|lan|internal|home\.arpa|ts\.net)$/.test(host);
 }
 
+/** Tailscale 分给设备的 IP。 */
+export function isTailnet(address: string): boolean {
+    const [a, b] = address.split('.').map(Number);
+    if (/^\d+(\.\d+){3}$/.test(address)) return a === 100 && b! >= 64 && b! <= 127;
+    return /^fd7a:115c:a1e0:/i.test(address);
+}
+
 /** 只有这台电脑自己连得上的主机。 */
 export function isLoopback(hostname: string): boolean {
     const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
@@ -42,7 +49,7 @@ export const DEVICE_PORT = 5145;
  * 读出对方写的地址。没写 `http://`、`https://` 的，自己的网络里的主机当 `http`，也没写端口时补上设备入口的，别的当
  * `https`；写了的照写的。
  *
- * @param text - 例如 `192.168.1.5`、`lilith.example.com`。
+ * @param text - 例如 `192.168.1.5`、`lilith.example.com`，或者局域网、Tailscale 里的电脑名 `nas`。
  * @returns 网址；写得不像地址，或者带着用户名密码时为 null。
  */
 export function readUrl(text: string): URL | null {
@@ -55,8 +62,9 @@ export function readUrl(text: string): URL | null {
     const url = new URL(guess);
     if (url.hostname === '' || url.username || url.password) return null;
     if (scheme) return url;
-    // 随便一个词也能当成主机名，只认看着像网址的
-    if (!/[.:]/.test(url.host) && url.hostname !== 'localhost') return null;
+    // 随便什么都读得成网址：中文变成 `xn--`，一串数字变成 IP。电脑名和 IP 只认照原样写的
+    const literal = /^\[/.test(written) || written.toLowerCase().startsWith(url.hostname);
+    if (!literal && !/\..*[a-z]/.test(url.hostname)) return null;
     if (!isPrivateHost(url.hostname)) return new URL(`https://${written}`);
     if (!/^[^/?#]*:\d+(?=[/?#]|$)/.test(written)) url.port = String(DEVICE_PORT);
     return url;

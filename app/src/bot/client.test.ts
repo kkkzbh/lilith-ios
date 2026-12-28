@@ -1,5 +1,5 @@
 import { expect, test } from 'nsh/test';
-import { readAddress } from './client';
+import { readAddress, routeOf } from './client';
 
 const CODE = 'a'.repeat(32);
 const refused = (text: string) => {
@@ -26,13 +26,21 @@ test('只是服务器地址时没有码，自己的网络里不用写协议和�
         ['https://bot.example.com/agent/#settings', 'https://bot.example.com'],
         ['192.168.1.5', 'http://192.168.1.5:5145'],
         ['100.64.0.10:8080', 'http://100.64.0.10:8080'],
+        ['km6', 'http://km6:5145'],
     ]) {
         expect(readAddress(text!)).toEqual({ base: base!, code: null, others: [] });
     }
 });
 
 test('用不了的地址说清原因，公网上必须加密', () => {
-    for (const text of ['', '你好 在吗', '随便什么', 'javascript://x', 'file:///etc/passwd']) {
+    for (const text of [
+        '',
+        '你好 在吗',
+        '随便什么',
+        '482913',
+        'javascript://x',
+        'file:///etc/passwd',
+    ]) {
         expect(refused(text)).toBe('服务器地址不正确');
     }
     for (const host of ['bot.example.com', '100.200.0.1', '127.0.0.1.evil.com']) {
@@ -40,5 +48,19 @@ test('用不了的地址说清原因，公网上必须加密', () => {
     }
     for (const code of ['', 'abc', `${CODE}?x`]) {
         expect(refused(`https://bot.example.com/agent/pair#${code}`)).toBe('配对链接不完整');
+    }
+});
+
+test('认得出一个地址走哪条路', () => {
+    for (const [base, route] of [
+        ['http://100.64.0.5:5145', 'tailnet'],
+        ['http://[fd7a:115c:a1e0::5]:5145', 'tailnet'],
+        ['https://nas.example.ts.net', 'tailnet'],
+        ['http://192.168.1.5:5145', 'local'],
+        ['http://nas:5145', 'local'],
+        ['https://lilith.example.com', 'outside'],
+        ['https://100.200.0.1', 'outside'],
+    ]) {
+        expect(routeOf(base!)).toBe(route!);
     }
 });

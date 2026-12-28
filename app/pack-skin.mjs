@@ -1,7 +1,7 @@
 /**
  * 把这台电脑上装的皮肤放进 App：头像、会动的她、探头的她、台词和配音。打包或者运行 App 时跟着进去，第一次打开
- * 就是她，不用等下载。皮肤的图标放在 .nsh/icon.png 和 icon-full.png，打包脚本拿它当 App 的图标。素材归原作者所有，
- * 只放在本机，不进仓库。
+ * 就是她，不用等下载。皮肤的图标放在 .nsh/icon.png 和 icon-full.png，App 在每个平台上的图标都是它，仓库里没有别的
+ * 可以顶替，所以打包都要先过这一步。素材归原作者所有，只放在本机，不进仓库。
  *
  * 用法：pnpm app:skin；要先构建过 Bot。
  */
@@ -21,6 +21,9 @@ const { dir, version } = found;
 const skin = { dir, url: `/api/agent/v1/portrait/${version}/` };
 const portrait = portraitOf(skin);
 if (!portrait) throw new Error('皮肤里没有给 App 用的那一份，重新装一次皮肤');
+const ICONS = ['icon.png', 'icon-full.png'];
+if (!ICONS.every((icon) => existsSync(join(dir, icon))))
+    throw new Error('皮肤里没有图标，重新装一次皮肤');
 const peek = peekOf(skin);
 
 rmSync(out, { recursive: true, force: true });
@@ -45,10 +48,7 @@ writeFileSync(join(out, 'index.json'), JSON.stringify({ still, files }));
 
 const icons = join(import.meta.dirname, '.nsh');
 mkdirSync(icons, { recursive: true });
-for (const icon of ['icon.png', 'icon-full.png']) {
-    rmSync(join(icons, icon), { force: true });
-    if (existsSync(join(dir, icon))) copyFileSync(join(dir, icon), join(icons, icon));
-}
+for (const icon of ICONS) copyFileSync(join(dir, icon), join(icons, icon));
 // 灵动岛上的样子从探头的她里挑，见 ios/dress.py
 if (peek) {
     const described = { ...peek, sheet: fileName(peek.sheet) };

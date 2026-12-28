@@ -1,5 +1,5 @@
 /**
- * 还没连过 Bot 时的几页：电脑上列出局域网里的服务端、填服务器地址，手机上先扫已经连着的设备上的二维码，也能改成前一种；
+ * 还没连过 Bot 时的几页：电脑上列出找到的服务端、填服务器地址，手机上先扫已经连着的设备上的二维码，也能改成前一种；
  * 申请了以后等着批准。
  */
 import {
@@ -21,7 +21,7 @@ import { Input } from 'nsh/base';
 import { AppSettings } from 'nsh/mobile';
 import type { Found } from 'lilith-native';
 import { account } from '../bot/account';
-import { type Address, hostOf, readAddress } from '../bot/client';
+import { type Address, hostOf, readAddress, routeOf } from '../bot/client';
 import { dismissed } from '../bot/chat';
 import { attached, draft } from '../bot/draft';
 import {
@@ -110,7 +110,7 @@ function Page(props: { title: string; children: JSX.Element }) {
     );
 }
 
-/** 挑局域网里的一个，或者填地址，回车就连。`onScan`：手机上回去扫码。 */
+/** 挑找到的一个，或者填地址，回车就连。`onScan`：手机上回去扫码。 */
 function Writing(props: { words: Signal<string>; onScan: (() => void) | null }) {
     const { words } = untracked(() => props);
     const busy = () => joining() !== null;
@@ -170,12 +170,12 @@ const Label = (props: { children: string }) => (
     </Text>
 );
 
-/** 局域网里听到的服务端，听到了才有这一段；系统不让听时说出来，不然填局域网的地址也连不上。 */
+/** 不用填地址就找到的服务端，找到了才有这一段；系统不让听时说出来，不然填局域网的地址也连不上。 */
 function Around(props: { busy: boolean }) {
     return (
         <>
             <If when={nearby().length > 0}>
-                <Label>局域网</Label>
+                <Label>服务端</Label>
                 <View class="mb-5 w-full overflow-hidden rounded-(--radius) border-[1.5px] border-line bg-card">
                     <Each of={nearby()} key={({ id }) => id}>
                         {(one, index) => (
@@ -202,8 +202,12 @@ function Around(props: { busy: boolean }) {
     );
 }
 
-/** 局域网里的一个：她的名字，和开在哪台电脑上。 */
+/** 找到的一个：她的名字，开在哪台电脑上，走哪条路。 */
 function Server(props: { found: Found; lined: boolean; disabled: boolean }) {
+    const where = () => {
+        const { host, addresses } = props.found;
+        return `${host} · ${addresses.some(isTailscale) ? 'Tailscale' : '局域网'}`;
+    };
     const go = () => {
         try {
             void join(addressOf(props.found));
@@ -226,7 +230,7 @@ function Server(props: { found: Found; lined: boolean; disabled: boolean }) {
                     {props.found.name}
                 </Text>
                 <Text class="line-clamp-1 text-[13px] leading-[19px] text-secondary-foreground">
-                    {props.found.host}
+                    {where()}
                 </Text>
             </View>
             <Icon name="chevron" size={14} class="tint-secondary-foreground" />
@@ -234,9 +238,13 @@ function Server(props: { found: Found; lined: boolean; disabled: boolean }) {
     );
 }
 
-/** 广播谁都能发，里面的地址和对方填的一样要查。 */
+const isTailscale = (base: string) => routeOf(base) === 'tailnet';
+
+/** 广播谁都能发，里面的地址和对方填的一样要查。Tailscale 有加密，先走它。 */
 function addressOf({ addresses }: Found): Address {
-    const [first = '', ...others] = addresses;
+    const [first = '', ...others] = addresses.toSorted(
+        (a, b) => Number(isTailscale(b)) - Number(isTailscale(a)),
+    );
     return {
         ...readAddress(first),
         code: null,

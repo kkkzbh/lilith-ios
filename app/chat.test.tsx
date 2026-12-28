@@ -295,10 +295,11 @@ test('存着的对话坏了，就当作没存过，从 Bot 那里重新读', asy
     const app = await paired(stream([]), { platform: 'linux' });
     await app.waitFor('text:早');
     await app.wait(1_000);
-    const [key] = Object.entries(app.storage()).find(([, kept]) =>
+    const [key, whole] = Object.entries(app.storage()).find(([, kept]) =>
         kept.includes('"conversation"'),
     )!;
-    for (const kept of ['{"base":"', JSON.stringify({ base: BASE, conversation: {} })]) {
+    const { pairing } = JSON.parse(whole) as { pairing: string };
+    for (const kept of ['{"pairing":"', JSON.stringify({ pairing, conversation: {} })]) {
         const again = await open('./App.tsx', {
             platform: 'linux',
             storage: { ...app.storage(), [key]: kept },

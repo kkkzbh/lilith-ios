@@ -1,7 +1,18 @@
 /** 对话以外的页面：从头像进去，看、翻、做事，内容变了自己换新。 */
 import { type App, expect, open, test } from 'nsh/test';
 import type { AppActed, AppItem, AppRow, AppScreen, AppUpdate } from '../src/host/app/contract';
-import { API, BASE, CODE, dial, FIRST, frame, item, type Network, paired } from './testing';
+import {
+    API,
+    BASE,
+    CODE,
+    dial,
+    FIRST,
+    forgotten,
+    frame,
+    item,
+    type Network,
+    paired,
+} from './testing';
 
 type Reply = Network[string];
 
@@ -332,7 +343,7 @@ test('断开的就是这台设备时，直接回到扫码，不说没做成', as
     await app.press('text:导入');
     await app.waitFor('text:连接 Lilith');
     expect(app.dialogs()).toEqual([]);
-    expect(await app.fake('vault', 'read', ['account'])).toBe(null);
+    await forgotten(app);
 });
 
 test('先问一次，答应了才做；这一页没了就回上一页', async () => {

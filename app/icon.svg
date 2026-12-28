@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <defs>
-    <path id="star" d="M496 172q42 268 312 340-270 72-312 340-42-268-312-340 270-72 312-340z" stroke="#2b2858" stroke-width="30" stroke-linejoin="round"/>
-  </defs>
-  <rect width="1024" height="1024" fill="#dbe7f8"/>
-  <use xlink:href="#star" x="38" y="38" fill="#2b2858"/>
-  <use xlink:href="#star" fill="#598ed9"/>
-</svg>

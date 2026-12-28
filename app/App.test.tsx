@@ -10,6 +10,7 @@ import {
     COMMANDS,
     fileOf,
     FIRST,
+    forgotten,
     frame,
     item,
     paired,
@@ -349,8 +350,8 @@ test('拼音还没上屏就点发送，先上屏再发，只发一次', async ()
 test('拖进来和在文件管理器里复制的文件都能带上，带不了的说原因', async () => {
     const app = await paired({}, { platform: 'linux' });
     const local = (name: string) => new URL(name, import.meta.url).href;
-    await app.dropFiles('text:在呢', [local('./icon.png'), local('./src')]);
-    await app.waitFor('label:icon.png');
+    await app.dropFiles('text:在呢', [local('./testing.png'), local('./src')]);
+    await app.waitFor('label:testing.png');
     await app.waitFor('text:选择失败：src 是文件夹');
 
     await app.paste('label:消息', { text: '/home/x/theme.json', uris: [local('./theme.json')] });
@@ -405,8 +406,8 @@ test('选来的文件和粘贴来的图片都能带上', async () => {
     choosing(await fileOf(app, '作业.txt', '第一题'));
     await app.press('label:添加图片或文件');
     await app.waitFor('text:作业.txt');
-    await app.paste('label:消息', { files: ['./icon.png'] });
-    await app.waitFor('label:icon.png');
+    await app.paste('label:消息', { files: ['./testing.png'] });
+    await app.waitFor('label:testing.png');
 
     await app.press('label:发送');
     await app.waitUntil(() => app.requests().some(({ url }) => url === `${API}/messages`));
@@ -507,5 +508,5 @@ test('在 Bot 那边断开了这台设备，就回到扫码', async () => {
     });
     await app.waitFor('text:连接 Lilith');
     expect(app.shows('text:在呢')).toBe(false);
-    expect(await app.fake('vault', 'read', ['account'])).toBe(null);
+    await forgotten(app);
 });

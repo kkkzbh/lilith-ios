@@ -88,6 +88,15 @@ export async function paired(
     return app;
 }
 
+/** 等到密钥从钥匙串里删掉；页面先换，删除排在后面做。 */
+export async function forgotten(app: App): Promise<void> {
+    for (let spent = 0; spent < 5_000; spent += 50) {
+        if ((await app.fake('vault', 'read', ['account'])) === null) return;
+        await app.wait(50);
+    }
+    throw new Error('密钥还在钥匙串里');
+}
+
 /** Bot 收下的每一条，记进 `sent`。 */
 export const taking = (sent: string[]): Network => ({
     [`POST ${API}/messages`]: (request) => {

@@ -30,7 +30,7 @@ import type {
     AppUpdate,
 } from '../../../src/host/app/contract';
 import { startOver } from '../routes';
-import { account, keep, settled, signIn, signOut } from './account';
+import { account, keep, keyNow, moveTo, pairingOf, settled, signIn, signOut } from './account';
 import { type Account, Bot, BotError, reasonOf, UNREACHABLE } from './client';
 import { botNow, followDays, setBotClock } from './clock';
 import { EMPTY, extended, placed, received, recent, type Conversation } from './conversation';
@@ -50,8 +50,9 @@ import {
     tidy,
     uploadAll,
 } from './outbox';
-import { isLocal, recallServer, remember, server } from './places';
+import { isLocal, leave, recallServer, remember, server } from './places';
 import { type Row, rowsOf } from './rows';
+import { sleep } from './sleep';
 import { unfinished } from './unfinished';
 
 const STORED = 'chat';
@@ -115,8 +116,8 @@ export interface Moment {
 
 /** 存到手机上的内容。 */
 interface Stored {
-    /** 是哪个 Bot 的；换了一个就不能用了。 */
-    readonly base: string;
+    /** 是哪次配对的，见 {@link pairingOf}；换了一个就不能用了。 */
+    readonly pairing: string;
     readonly conversation: Conversation;
     readonly agent: AppAgent | null;
     readonly outgoing: readonly Outgoing[];
@@ -128,7 +129,7 @@ interface Stored {
 
 /** 被断开以后还没连上时存着的：只有输入框里留下的，不是哪个 Bot 的。 */
 interface Left {
-    readonly base: null;
+    readonly pairing: null;
     readonly draft: Draft;
 }
 
@@ -150,7 +151,8 @@ const linkNow = signal<Link>('connecting');
 const bootNow = signal<string | null>(null);
 const problemNow = signal<string | null>(null);
 /** 手机上存着的已经读好了，是哪个 Bot 的。 */
-const loadedFor = signal<Account | null>(null);
+/** 读出来的是哪把密钥的。 */
+const loadedFor = signal<string | null>(null);
 /** 自己最近发出的一条。 */
 const lastSentNow = signal<string | null>(null);
 /** 打开之后新到的、还没露过面的，第一次显示时动一下。 */
@@ -199,7 +201,7 @@ export const link = () => linkNow();
 /** 正在回话，或者在想怎么回。断线时不知道它停没停，当作没有。 */
 export const replying = () => linkNow() !== 'lost' && activity().doing !== null;
 export const boot = () => bootNow();
-export const loaded = computed(() => account() !== null && loadedFor() === account());
+export const loaded = computed(() => account() !== null && loadedFor() === keyNow());
 /** 要对方处理才能继续的问题，例如 App 太旧；没有时为 null。 */
 export const problem = () => problemNow();
 export const hasEarlier = () => conversation().more;
@@ -270,7 +272,6 @@ export function isSending(id: string): boolean {
     return outgoing().some(({ item }) => item.id === id);
 }
 
-const keyNow = computed(() => account()?.key);
 const bot = computed(() => {
     if (keyNow() === undefined) return null;
     const next = new Bot(untracked(account)!);
@@ -278,6 +279,9 @@ const bot = computed(() => {
     next.onMove = (base) => shift({ ...next.account, base });
     return next;
 });
+
+/** 重新连几次了：对方改了地址，正连着的也换过去。 */
+const redialed = signal(0);
 
 /** 连着的 Bot；只在连着时才看得到的界面里用。断开和换成别的 Bot 时界面整个换掉，所以不跟着它变。 */
 export function connected(): Bot {
@@ -303,12 +307,12 @@ export function startChat(): void {
             : `${network().kind} ${wakeCount()}`,
     );
     effect(() => {
-        const current = account();
-        if (!current || untracked(loadedFor) === current) return;
+        const key = keyNow();
+        if (key === undefined || untracked(loadedFor) === key) return;
         void Promise.all([unpacked, known])
-            .then(() => recall<Stored | Left>(STORED, (stored) => take(current, stored)))
+            .then(() => recall<Stored | Left>(STORED, (stored) => take(key, stored)))
             .then(() => {
-                loadedFor.set(current);
+                loadedFor.set(key);
                 void deliver();
             });
     });
@@ -316,8 +320,8 @@ export function startChat(): void {
         .then(() => recall<Stored | Left>(STORED, takeLeft))
         .catch((error: unknown) => console.warn(`留下的话没读出来：${String(error)}`));
     effect(() => {
-        // Bot 搬了家也重新连
-        const current = account() && bot();
+        redialed();
+        const current = bot();
         if (!current || !loaded() || reach() === null) return;
         const stop = new AbortController();
         void untracked(() => follow(current, stop.signal));
@@ -355,9 +359,9 @@ export function startChat(): void {
 }
 
 /** 接着用这台设备上存着的对话。形状不对的在动到现在的之前就抛出。 */
-async function take({ base }: Account, stored: Stored | Left | null): Promise<void> {
-    const usable = stored?.base === base ? stored : null;
-    const left = stored?.base === null ? stored.draft : null;
+async function take(key: string, stored: Stored | Left | null): Promise<void> {
+    const usable = stored?.pairing === pairingOf(key) ? stored : null;
+    const left = stored?.pairing === null ? stored.draft : null;
     const kept = recent(usable?.conversation ?? EMPTY, STORED_ITEMS);
     const queue = (usable?.outgoing ?? []).map((one) => {
         const attachments = one.attachments.map(relocated);
@@ -387,7 +391,7 @@ async function take({ base }: Account, stored: Stored | Left | null): Promise<vo
 
 /** 上次被断开以后没再连上就关了：留下的字和文件放回来，照旧说清原因。 */
 function takeLeft(stored: Stored | Left | null): void {
-    if (stored?.base !== null || untracked(account) !== null) return;
+    if (stored?.pairing !== null || untracked(account) !== null) return;
     const { text, files } = stored.draft;
     const mine = { text, files: files.map(relocated) };
     batch(() => {
@@ -408,7 +412,7 @@ async function save(): Promise<void> {
     const current = account();
     if (!current || !loaded()) return;
     const stored: Stored = {
-        base: current.base,
+        pairing: pairingOf(current.key),
         conversation: recent(conversation(), STORED_ITEMS),
         agent: agentNow(),
         outgoing: outgoing(),
@@ -502,22 +506,22 @@ export async function enter(next: Account): Promise<void> {
 export async function relocate(next: Account): Promise<void> {
     await keep(next);
     use(next);
+    redialed.update((times) => times + 1);
 }
 
-/** 原来的地址不通，另一个通了：马上换过去。没存下来也不要紧，下次打开再找一次。 */
+/** 从另一个地址连上了，之后的请求也去那里。没存下来也不要紧，下次打开再找一次。 */
 function shift(next: Account): void {
     use(next);
     keep(next).catch((error: unknown) => console.warn(`换了的地址没存下来：${String(error)}`));
 }
 
 function use(next: Account): void {
+    const current = connected();
     batch(() => {
-        signIn(next);
-        connected().account = next;
-        if (untracked(loadedFor)) loadedFor.set(next);
+        leave(current.account.base);
+        current.account = next;
+        moveTo(next);
     });
-    // 存着的写着是哪个地址的，和钥匙串里的对不上就读不回来
-    void save();
 }
 
 /** 对话、没送到的和看过的图片都从手机上删掉，从对话重新开始；输入框里只剩 `mine`，也存着，这时关掉 App 也不丢。 */
@@ -531,7 +535,7 @@ function forget(mine: Draft): void {
     void tidy(mine.files);
     agentNow.set(null);
     startOver();
-    void Storage.setItem(STORED, JSON.stringify({ base: null, draft: mine } satisfies Left));
+    void Storage.setItem(STORED, JSON.stringify({ pairing: null, draft: mine } satisfies Left));
     remember(null);
     forgetDownloads();
     Away.forget();
@@ -952,16 +956,4 @@ function asFile({ key, name, mime, size, src, picture }: Attachment): AppFile {
         url: src,
         ...(picture ? { preview: { url: src, ...picture } } : {}),
     };
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-    return new Promise((resolve) => {
-        const done = () => {
-            clearTimeout(timer);
-            signal?.removeEventListener('abort', done);
-            resolve();
-        };
-        const timer = setTimeout(done, ms);
-        signal?.addEventListener('abort', done);
-    });
 }

@@ -1,5 +1,5 @@
 //! App 里系统才做得到的几件事：把密钥放进系统的保管处、用相机扫码、往相册里存图、知道对方在不在电脑跟前和桌面上的事、看对方玩游戏、带着
-//! 密钥收发文件、听局域网里有哪些服务端、收好正要送的附件、App 看不见以后接着提醒对方、画会动的她。界面和对话都在 TSX 里；哪个系统上都是同样的接口，做不到的如实说。
+//! 密钥收发文件、听局域网里有哪些服务端、问 Tailscale 里有哪些设备、收好正要送的附件、App 看不见以后接着提醒对方、画会动的她。界面和对话都在 TSX 里；哪个系统上都是同样的接口，做不到的如实说。
 
 mod album;
 mod away;
@@ -12,6 +12,8 @@ mod files;
 mod nearby;
 mod net;
 mod outbox;
+#[cfg(any(target_os = "ios", test))]
+mod pass;
 mod presence;
 #[cfg(any(target_os = "ios", target_os = "android", target_os = "linux", test))]
 mod scanner;
@@ -19,6 +21,7 @@ mod senses;
 mod sheets;
 #[cfg(target_os = "linux")]
 mod sound;
+mod tailnet;
 mod told;
 mod vault;
 
@@ -50,6 +53,8 @@ fn native(registry: &mut Registry) {
         .module::<outbox::Outbox>()
         .module::<nearby::Nearby>()
         .fake("nearby", Arc::new(nearby::Pretend))
+        .module::<tailnet::Tailnet>()
+        .fake("tailnet", Arc::new(tailnet::Pretend))
         .fake("disk", Arc::new(disk::Shelf))
         .gpu_renderer("lilith/figure", figure::FigureView::default)
         .gpu_renderer("lilith/desktop", figure::DesktopView::default);

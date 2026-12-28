@@ -5341,6 +5341,152 @@ index 617260180..7105b2216 100644
      /// Initial mount of a JS `<List>` settles its viewport and overscan on
      /// Frame 1 (before any display frame has been delivered) without trailing
      /// 5-7 extra post-first-present frames.
+diff --git a/crates/nsh-engine/src/net.rs b/crates/nsh-engine/src/net.rs
+index 48958d45d..a2761b376 100644
+--- a/crates/nsh-engine/src/net.rs
++++ b/crates/nsh-engine/src/net.rs
+@@ -21,6 +21,7 @@
+ use std::{
+     cell::RefCell,
+     io::Read,
++    net::IpAddr,
+     sync::{
+         Arc, Condvar, Mutex, OnceLock, Weak,
+         atomic::{AtomicBool, Ordering},
+@@ -57,16 +58,56 @@ pub fn network() -> Arc<dyn Network> {
+     NETWORK.get_or_init(|| Arc::new(UreqNetwork::new())).clone()
+ }
+ 
+-/// `fetch` on two ureq agents: one follows redirects, one hands on the 3xx
+-/// response (`redirect: "manual"`).
++/// `fetch` on ureq agents: one follows redirects, one hands on the 3xx
++/// response (`redirect: "manual"`); each once as the environment's proxy
++/// says, and once without it for hosts on the user's own network
++/// ([`is_near`]).
+ struct UreqNetwork {
+     follow: Agent,
+     manual: Agent,
++    near_follow: Agent,
++    near_manual: Agent,
++}
++
++/// Names only the user's own network knows: a proxy outside it, or one with
++/// a resolver of its own, cannot find them.
++const NEAR_NAMES: &[&str] = &[
++    ".local",
++    ".localhost",
++    ".lan",
++    ".internal",
++    ".home.arpa",
++    ".ts.net",
++];
++
++/// Whether `url` names a host on the user's own network: this machine, a
++/// private, link-local or shared (`100.64.0.0/10`, what overlay networks
++/// hand out) address, a name without a dot, or one of [`NEAR_NAMES`].
++fn is_near(url: &str) -> bool {
++    let Ok(url) = url.parse::<http::Uri>() else {
++        return false;
++    };
++    let host = url.host().unwrap_or_default().to_ascii_lowercase();
++    let host = host.trim_start_matches('[').trim_end_matches([']', '.']);
++    match host.parse() {
++        Ok(IpAddr::V4(ip)) => {
++            let [a, b, ..] = ip.octets();
++            let shared = a == 100 && (64..128).contains(&b);
++            ip.is_loopback() || ip.is_private() || ip.is_link_local() || shared
++        }
++        Ok(IpAddr::V6(ip)) => {
++            ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()
++        }
++        Err(_) => {
++            let known = |name: &&str| host.ends_with(*name);
++            !host.is_empty() && (!host.contains('.') || NEAR_NAMES.iter().any(known))
++        }
++    }
+ }
+ 
+ impl UreqNetwork {
+     fn new() -> Self {
+-        let agent = |redirects| {
++        let agent = |redirects, near| {
+             let config = Agent::config_builder()
+                 .http_status_as_error(false)
+                 .tls_config(
+@@ -77,24 +118,28 @@ impl UreqNetwork {
+                 .max_redirects(redirects)
+                 .max_redirects_will_error(false)
+                 .timeout_connect(Some(Duration::from_secs(30)))
+-                .timeout_recv_response(Some(Duration::from_secs(60)))
+-                .build();
++                .timeout_recv_response(Some(Duration::from_secs(60)));
++            let config = if near { config.proxy(None) } else { config }.build();
+             Agent::with_parts(config, Cancellable::default(), DefaultResolver::default())
+         };
+         Self {
+-            follow: agent(MAX_REDIRECTS),
+-            manual: agent(0),
++            follow: agent(MAX_REDIRECTS, false),
++            manual: agent(0, false),
++            near_follow: agent(MAX_REDIRECTS, true),
++            near_manual: agent(0, true),
+         }
+     }
+ }
+ 
+ impl Network for UreqNetwork {
+     fn fetch(&self, request: HttpRequest, events: FetchEvents) -> Box<dyn FetchTask> {
+-        let agent = if request.follow_redirects {
+-            self.follow.clone()
+-        } else {
+-            self.manual.clone()
+-        };
++        let agent = match (request.follow_redirects, is_near(&request.url)) {
++            (true, false) => &self.follow,
++            (false, false) => &self.manual,
++            (true, true) => &self.near_follow,
++            (false, true) => &self.near_manual,
++        }
++        .clone();
+         let control = Arc::new(Control::default());
+         let (body_tx, body_rx) = match request.body {
+             HttpBody::Stream => {
+@@ -671,6 +716,35 @@ mod tests {
+         })
+     }
+ 
++    #[test]
++    fn the_users_own_network_is_near() {
++        for near in [
++            "http://127.0.0.1:8790/a",
++            "http://192.168.1.5:5145",
++            "http://172.31.0.1",
++            "http://169.254.3.4",
++            "http://100.64.0.5:5145/x?y",
++            "http://[::1]:80/",
++            "http://[fd7a:115c:a1e0::5]:5145",
++            "http://NAS:5145",
++            "http://localhost",
++            "http://nas.local.",
++            "https://nas.example.ts.net/",
++        ] {
++            assert!(is_near(near), "{near}");
++        }
++        for far in [
++            "https://example.com",
++            "https://local.example.com",
++            "http://100.128.0.1",
++            "http://172.32.0.1",
++            "http://[2001:db8::1]/",
++            "not a url",
++        ] {
++            assert!(!is_near(far), "{far}");
++        }
++    }
++
+     #[test]
+     fn follows_redirects() {
+         let base = redirecting();
 diff --git a/crates/nsh-engine/src/shader.rs b/crates/nsh-engine/src/shader.rs
 index 562b47310..5ab6d720b 100644
 --- a/crates/nsh-engine/src/shader.rs

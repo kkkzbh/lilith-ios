@@ -376,7 +376,7 @@ test('图片先选好，提交时才上传', async () => {
     choosing(await fileOf(app, '说明.txt', '怎么用'));
     await app.press('label:图片');
     await app.waitFor('text:这个文件不是图片');
-    choosing(fileURLToPath(new URL('./icon.png', import.meta.url)));
+    choosing(fileURLToPath(new URL('./testing.png', import.meta.url)));
     await app.press('label:图片');
     await app.waitUntil(() => app.enabled('text:收下'));
     expect(app.requests().some(({ url }) => url === `${API}/files`)).toBe(false);

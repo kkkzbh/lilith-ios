@@ -28,10 +28,10 @@ use objc2::{
 };
 use objc2_background_tasks::{BGAppRefreshTaskRequest, BGTask, BGTaskScheduler};
 use objc2_foundation::{
-    NSArray, NSData, NSDate, NSError, NSHTTPURLResponse, NSMutableURLRequest, NSNotification,
-    NSNotificationCenter, NSNotificationName, NSNumber, NSString, NSURL, NSURLErrorCancelled,
-    NSURLRequest, NSURLResponse, NSURLSession, NSURLSessionConfiguration, NSURLSessionDelegate,
-    NSURLSessionDownloadDelegate, NSURLSessionDownloadTask, NSURLSessionTask,
+    NSArray, NSData, NSDate, NSError, NSHTTPURLResponse, NSMutableCopying, NSMutableURLRequest,
+    NSNotification, NSNotificationCenter, NSNotificationName, NSNumber, NSString, NSURL,
+    NSURLErrorCancelled, NSURLRequest, NSURLResponse, NSURLSession, NSURLSessionConfiguration,
+    NSURLSessionDelegate, NSURLSessionDownloadDelegate, NSURLSessionDownloadTask, NSURLSessionTask,
     NSURLSessionTaskDelegate,
 };
 use objc2_ui_kit::{
@@ -49,7 +49,7 @@ use tokio::sync::Notify;
 
 use self::island::{Look, Pose};
 use super::{AtWork, Kept, Known, News, OVER, PRESSED, Ring};
-use crate::{net, vault};
+use crate::{net, pass::pass, vault};
 
 /// 系统替 App 等着的几个请求，第几个就等到第几句。每个单独一份：一份里的都答了，系统才叫醒 App。
 const WATCHES: [&str; 3] = ["lilith.news.1", "lilith.news.2", "lilith.news.3"];
@@ -361,29 +361,44 @@ pub fn forget() {
 
 // ---- 问 Bot ----
 
-/// 钥匙串里连着的 Bot，和界面存的是同一份。
+/// 钥匙串里连着的 Bot，和界面存的是同一份；去哪里问另外记着，见 [`Known::base`]。
 #[derive(Deserialize)]
 struct Account {
-    base: String,
     key: String,
+}
+
+/// 给请求带上现在的通行证；密钥本身不发出去，地址也许没有加密。没连着 Bot 时为 `None`。
+fn sign(request: &NSMutableURLRequest) -> Option<()> {
+    let account = vault::read("account").ok()??;
+    let Account { key } = serde_json::from_str(&account).ok()?;
+    let pass = pass(&key, now_ms() as u64);
+    request.setValue_forHTTPHeaderField(
+        Some(&NSString::from_str(&format!("Bearer {pass}"))),
+        &NSString::from_str("Authorization"),
+    );
+    Some(())
 }
 
 /// 问有什么要提醒的，`wait` 是等到第几句才回答，0 是马上。没连着 Bot 时为 `None`。
 fn asking(wait: usize) -> Option<Retained<NSMutableURLRequest>> {
-    let account = vault::read("account").ok()??;
-    let Account { base, key } = serde_json::from_str(&account).ok()?;
-    let (origin, after, sent) = with(|kept| {
-        let origin = kept.known.origin.clone().unwrap_or_default();
-        (origin, kept.after(), kept.known.sending.join(","))
+    let (base, origin, after, sent) = with(|kept| {
+        let Known {
+            base,
+            origin,
+            sending,
+            ..
+        } = &kept.known;
+        let origin = origin.clone().unwrap_or_default();
+        (base.clone(), origin, kept.after(), sending.join(","))
     });
+    if base.is_empty() {
+        return None;
+    }
     let url =
         format!("{base}/api/app/v1/news?origin={origin}&after={after}&sent={sent}&wait={wait}");
     let url = NSURL::URLWithString(&NSString::from_str(&url))?;
     let request = NSMutableURLRequest::requestWithURL(&url);
-    request.setValue_forHTTPHeaderField(
-        Some(&NSString::from_str(&format!("Bearer {key}"))),
-        &NSString::from_str("Authorization"),
-    );
+    sign(&request)?;
     Some(request)
 }
 
@@ -517,15 +532,18 @@ fn mark(task: &NSURLSessionTask) -> Option<(u64, usize)> {
     Some((round.parse().ok()?, tries.parse().ok()?))
 }
 
-/// 问过的一个请求，换一个线程原样再问。
+/// 问过的一个请求，换一个线程再问。
 struct Asked(Retained<NSURLRequest>);
 
 // SAFETY: 系统记着的是抄下来的一份，不会再变。
 unsafe impl Send for Asked {}
 
 impl Asked {
-    fn again(&self) -> &NSURLRequest {
-        &self.0
+    /// 问的还是一样的，通行证换成现在的：等了这么久，原来的也许过期了。
+    fn again(&self) -> Option<Retained<NSMutableURLRequest>> {
+        let request = self.0.mutableCopy();
+        sign(&request)?;
+        Some(request)
     }
 }
 
@@ -542,12 +560,16 @@ fn lost(session: &NSURLSession, task: &NSURLSessionTask) {
     if active() || tries >= AGAIN_S.len() {
         return;
     }
-    // 原样再问：等到第几句是从那时的 `after` 数起的，换成现在的就要多等几句
+    // 问的要一样：等到第几句是从那时的 `after` 数起的，换成现在的就要多等几句
     let Some(request) = task.originalRequest() else {
         return;
     };
     let asked = Asked(request);
-    line().exec_async(move || wait(asked.again(), index, round, tries + 1));
+    line().exec_async(move || {
+        if let Some(request) = asked.again() {
+            wait(&request, index, round, tries + 1);
+        }
+    });
 }
 
 /// 看得见了，自己连着，不用再等。App 被系统关掉过的话，这次启动之前交出去的也还在等。

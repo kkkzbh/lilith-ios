@@ -25,6 +25,8 @@ pub use ios::{active, install, left};
 /// App 看得见时知道的，离开以后从这里接着。
 #[derive(JsObject, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Known {
+    /// 离开以后去哪里问，例如 `https://bot.example.com`：那时不能再挨个试，要挑一个在哪里都通的。
+    pub base: String,
     /// `seq` 是从哪里编起的，见约定的 `AppUpdate.origin`；还没连上过时为 null，对话到哪一条了也就不知道。
     pub origin: Option<String>,
     /// 对话到哪一条了。

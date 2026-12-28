@@ -1,7 +1,7 @@
 /** 连上一个 Bot 的各种路：填地址、粘贴、网页上点开的链接，和 Bot 搬家以后换地址。 */
 import { type App, expect, open, type OpenOptions, test } from 'nsh/test';
 import { createHash, createHmac } from 'crypto';
-import { API, BASE, CODE, dial, FIRST, frame, type Network, paired } from './testing';
+import { API, BASE, CODE, dial, FIRST, forgotten, frame, type Network, paired } from './testing';
 
 const DESKTOP = { platform: 'linux', width: 1000, height: 760 } as const;
 /** 另一个 Bot，或者同一个 Bot 搬去的地方。 */
@@ -65,6 +65,16 @@ test('电脑上打字填好连接地址，回车就连上', async () => {
     expect(name.length).toBeGreaterThan(0);
 });
 
+test('只填电脑名也行，端口用缺省的', async () => {
+    const nas = 'http://nas:5145';
+    const app = await start({
+        [`POST ${nas}/api/app/v1/apply`]: { status: 201, body: ASKED },
+        [`POST ${nas}/api/app/v1/apply/wait`]: { status: 202, delay: 60_000 },
+    });
+    await dial(app, 'nas');
+    await app.waitFor('text:nas:5145');
+});
+
 test('只填了服务器地址时申请，批准了就连上', async () => {
     const waits = [{ status: 202 }, { status: 201, body: { key: 'k-1' }, delay: 300 }];
     const app = await start({
@@ -109,12 +119,38 @@ test('局域网里听到的列出来，点一下就申请；一个地址不通�
         [`POST ${near}/api/app/v1/apply`]: { status: 201, body: ASKED },
         [`POST ${near}/api/app/v1/apply/wait`]: { status: 202, delay: 60_000 },
     });
-    expect(app.shows('text:局域网')).toBe(false);
+    expect(app.shows('text:服务端')).toBe(false);
     await hear(app, [far, near]);
-    await app.waitFor('text:局域网');
+    await app.waitFor('text:书房 · 局域网');
     await app.press('label:连接 莉莉丝，书房');
     await app.waitFor('text:等待批准');
     expect(app.shows('text:192.168.1.5:5145')).toBe(true);
+});
+
+test('电脑上装着 Tailscale 时，把自己名下的设备问一遍，和局域网里听到的合在一起', async () => {
+    const at = (last: number) => `http://100.64.0.${last}:5145`;
+    const about = (id: string, name: string) => ({ body: { id, name } });
+    const app = await start({
+        [`GET ${at(2)}/api/app/v1/about`]: about('s-1', '莉莉丝'),
+        [`GET ${at(3)}/api/app/v1/about`]: about('s-2', '小助手'),
+        [`GET ${at(4)}/api/app/v1/about`]: { status: 200, body: '<h1>路由器</h1>' },
+        [`GET ${at(5)}/api/app/v1/about`]: { error: 'refused' },
+        [`POST ${at(2)}/api/app/v1/hello`]: error(400, 'invalid_request', '请求不对'),
+        [`POST ${at(2)}/api/app/v1/apply`]: { status: 201, body: ASKED },
+        [`POST ${at(2)}/api/app/v1/apply/wait`]: { status: 202, delay: 60_000 },
+    });
+    await hear(app, ['http://192.168.1.5:5145']);
+    await app.waitFor('text:书房 · 局域网');
+    const names = ['nas', 'desk', 'router', 'off'];
+    const machines = names.map((name, index) => ({ name, address: `100.64.0.${index + 2}` }));
+    await app.fake('tailnet', 'set', [machines]);
+    await app.waitFor('text:desk · Tailscale', { timeout: 8_000 });
+    // 两边都找到的只列一条
+    await app.waitFor('text:书房 · Tailscale');
+    expect(app.shows('text:/nas|router|off/')).toBe(false);
+    await app.press('label:连接 莉莉丝，书房');
+    await app.waitFor('text:等待批准');
+    expect(app.shows('text:100.64.0.2:5145')).toBe(true);
 });
 
 test('正在连哪里、为什么没连上，各说各的', async () => {
@@ -340,7 +376,7 @@ test('连不上的时候被断开了，再连上时回到连接页', async () =>
     await dial(app, `${BASE}/agent/pair#${CODE}`);
     await app.waitFor('text:bot.example.com 连接断开，正在重连');
     await app.waitFor('text:连接 Lilith');
-    expect(await app.fake('vault', 'read', ['account'])).toBe(null);
+    await forgotten(app);
 });
 
 test('那里一直不回答时，可以不等了', async () => {
@@ -430,9 +466,9 @@ test('手机上扫了码、Bot 一直不回答时能取消；码移开再对准�
 test('手机上填地址，键盘升起来时整页都在；这时才听局域网', async () => {
     const app = await start({}, { ...PHONE, keyboardHeight: 336 });
     await hear(app, ['http://192.168.1.5:5145']);
-    expect(app.shows('text:局域网')).toBe(false);
+    expect(app.shows('text:服务端')).toBe(false);
     await app.press('text:输入服务器地址');
-    await app.waitFor('text:局域网');
+    await app.waitFor('text:服务端');
     const top = app.layout('role:header[连接 Lilith]')!.y;
     expect(top).toBeGreaterThan(PHONE.safeArea.top);
     await app.fake('nearby', 'deny', [true]);
@@ -460,6 +496,15 @@ const there = (api: string, addresses: readonly string[]): Network => ({
     [`GET ${api}/stream*`]: { body: frame(known(addresses)), open: true },
 });
 
+const TAILNET = 'http://100.64.0.5:5145';
+const EVERY = [BASE, LAN, TAILNET];
+/** 从哪些地址开过推送，按先后。 */
+const streams = (app: App) =>
+    app
+        .requests()
+        .filter(({ url }) => url.includes('/stream'))
+        .map(({ url }) => new URL(url).origin);
+
 test('原来的地址不通时换到局域网的，密钥不在没有加密的线路上出现', async () => {
     const app = await away(there(`${LAN}/api/app/v1`, [BASE, LAN]));
     await app.waitUntil(() => keysGiven(app, LAN).some((key) => key !== null));
@@ -468,14 +513,117 @@ test('原来的地址不通时换到局域网的，密钥不在没有加密的�
         const [, at, proof] = /^Bearer pass\.(\d+)\.(\w+)$/.exec(pass)!;
         expect(proof).toBe(signed('k-1', 'pass', at!));
     }
-    await app.waitUntil(() =>
-        app.requests().some(({ url }) => url.startsWith(`${LAN}/api/app/v1/stream`)),
-    );
+    await app.waitUntil(() => streams(app).includes(LAN));
     await app.wait(300);
     expect(await kept(app)).toEqual({ base: LAN, key: 'k-1' });
     expect(app.shows('text:在呢')).toBe(true);
     const resumed = app.requests().find(({ url }) => url.startsWith(`${LAN}/api/app/v1/stream`));
     expect(resumed!.url).toContain('cursor=e.1');
+});
+
+test('几个地址都通时走 Tailscale，换过去不断开重连；别的也通就不去打扰', async () => {
+    const app = await paired(
+        {
+            ...vouching(API, 'k-1'),
+            [`GET ${API}/stream*`]: {
+                body: frame(known(EVERY)),
+                parts: [{ delay: 500, body: '' }],
+            },
+            ...there(`${LAN}/api/app/v1`, EVERY),
+            ...there(`${TAILNET}/api/app/v1`, EVERY),
+        },
+        DESKTOP,
+    );
+    await app.waitUntil(() => streams(app).includes(TAILNET));
+    await app.wait(1_000);
+    expect(streams(app)).toEqual([BASE, TAILNET]);
+    expect(await kept(app)).toEqual({ base: TAILNET, key: 'k-1' });
+    expect(app.shows('text:在呢')).toBe(true);
+});
+
+test('Tailscale 没有回答时，隔一会儿就试局域网的，再是域名', async () => {
+    const silent: Network = {
+        [`POST ${TAILNET}/api/app/v1/hello`]: { body: {}, delay: 60_000 },
+    };
+    const app = await away({ ...silent, ...there(`${LAN}/api/app/v1`, EVERY) }, EVERY);
+    await app.waitUntil(() => streams(app).includes(LAN));
+    const asked = app.requests().map(({ url }) => new URL(url).origin);
+    expect(asked.indexOf(TAILNET)).toBeGreaterThan(0);
+    expect(asked.indexOf(TAILNET)).toBeLessThan(asked.indexOf(LAN));
+    await app.wait(300);
+    expect(await kept(app)).toEqual({ base: LAN, key: 'k-1' });
+});
+
+test('局域网的地址上是别的程序，答得再快也不耽误连域名', async () => {
+    let times = 0;
+    const app = await paired(
+        {
+            ...vouching(API, 'k-1'),
+            [`GET ${API}/stream*`]: () =>
+                times++ === 0
+                    ? { body: frame(known([BASE, LAN])) }
+                    : { body: frame(known([BASE, LAN])), open: true },
+            [`POST ${LAN}/api/app/v1/hello`]: error(400, 'no_such_thing', '别的程序'),
+        },
+        DESKTOP,
+    );
+    await app.waitUntil(() => times === 2);
+    await app.wait(300);
+    expect(await kept(app)).toEqual({ base: BASE, key: 'k-1' });
+    expect(app.shows('text:在呢')).toBe(true);
+});
+
+test('填过的地址服务端自己不知道，换走以后也留着，别的不通时再用', async () => {
+    let home = true;
+    const vouched = vouching(`${LAN}/api/app/v1`, 'k-1')[`POST ${LAN}/api/app/v1/hello`]!;
+    let times = 0;
+    const app = await paired(
+        {
+            ...vouching(API, 'k-1'),
+            [`GET ${API}/stream*`]: () =>
+                times++ === 0
+                    ? { body: frame(known([LAN])) }
+                    : { body: frame(known([LAN])), open: true },
+            [`POST ${LAN}/api/app/v1/hello`]: (request) =>
+                home ? (vouched as (one: typeof request) => object)(request) : { error: 'refused' },
+            [`GET ${LAN}/api/app/v1/stream*`]: {
+                body: frame(known([LAN])),
+                parts: [{ delay: 1_500, body: '' }],
+            },
+        } as Network,
+        DESKTOP,
+    );
+    await app.waitUntil(() => streams(app).includes(LAN));
+    await app.wait(300);
+    expect(await kept(app)).toEqual({ base: LAN, key: 'k-1' });
+    home = false;
+    await app.waitUntil(() => streams(app).filter((one) => one === BASE).length === 2);
+    await app.wait(300);
+    expect(await kept(app)).toEqual({ base: BASE, key: 'k-1' });
+});
+
+test('手机离开以后去哪里都通的地址问，不去局域网和 Tailscale 的', async () => {
+    const asked: string[] = [];
+    const app = await paired(
+        {
+            ...vouching(API, 'k-1'),
+            [`GET ${API}/stream*`]: { body: frame(known(EVERY)) },
+            ...there(`${TAILNET}/api/app/v1`, EVERY),
+        },
+        {
+            ...PHONE,
+            modules: {
+                'lilith-native': {
+                    'Away.know': ({ base }: { base: string }) => void asked.push(base),
+                },
+            },
+        },
+    );
+    await app.waitUntil(() => streams(app).includes(TAILNET));
+    await app.wait(300);
+    expect(await kept(app)).toEqual({ base: TAILNET, key: 'k-1' });
+    expect(asked.length).toBeGreaterThan(0);
+    expect(new Set(asked)).toEqual(new Set([BASE]));
 });
 
 test('电脑换了 IP，从广播里再找到它', async () => {
@@ -485,9 +633,7 @@ test('电脑换了 IP，从广播里再找到它', async () => {
         ...there(`${moved}/api/app/v1`, [moved]),
     });
     await hear(app, [moved]);
-    await app.waitUntil(() =>
-        app.requests().some(({ url }) => url.startsWith(`${moved}/api/app/v1/stream`)),
-    );
+    await app.waitUntil(() => streams(app).includes(moved));
     await app.wait(300);
     expect(await kept(app)).toEqual({ base: moved, key: 'k-1' });
     expect(app.shows('text:在呢')).toBe(true);
@@ -507,7 +653,7 @@ test('原来的服务端说断开了，就回到连接页', async () => {
         [`POST ${LAN}/api/app/v1/hello`]: error(401, 'unpaired', '已经断开', { server: 's-1' }),
     });
     await app.waitFor('text:这台设备已被断开');
-    expect(await app.fake('vault', 'read', ['account'])).toBe(null);
+    await forgotten(app);
 });
 
 test('点开批准新设备的链接，打开那台设备的一页', async () => {

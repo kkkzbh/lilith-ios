@@ -129,14 +129,14 @@ test('一次选好几张图，一张一张交，没做成的各写各的原因',
             return { delay: 800, body: { screen: shelf(...kept) } };
         },
     });
-    const picture = fileURLToPath(new URL('./icon.png', import.meta.url));
+    const picture = fileURLToPath(new URL('./testing.png', import.meta.url));
     choosing(picture, picture, await fileOf(app, '说明.txt', '怎么用'), picture);
     await app.press('text:添加');
     await app.waitFor('text:还剩 4 张');
     // 做成一张就多一张，名字停着才看得到
     await app.waitFor('label:f1');
     await app.waitFor('label:f3');
-    await app.waitFor('text:icon.png：库里已经有这张\n说明.txt：这个文件不是图片');
+    await app.waitFor('text:testing.png：库里已经有这张\n说明.txt：这个文件不是图片');
     expect(acted(app).map(({ values }) => values)).toEqual([['f1'], ['f2'], ['f3']]);
     expect(app.shows('text:f1')).toBe(false);
     await app.hover('label:f1');

@@ -39,13 +39,12 @@ def main() -> None:
         shutil.copytree(SKIN, app / "nsh/assets/@lilith-native/skin", dirs_exist_ok=True)
     if (island := app / "PlugIns/Island.appex").is_dir() and PEEK.exists():
         poses(island)
-    if ICON.exists():
-        full = Image.open(ICON).convert("RGB")
-        for side, scale in ICONS:
-            small = full.resize((side * scale, side * scale), Image.Resampling.LANCZOS)
-            small.save(app / f"AppIcon{side}x{side}@{scale}x.png", optimize=True)
-        names = list(dict.fromkeys(f"AppIcon{side}x{side}" for side, _ in ICONS))
-        info["CFBundleIcons"] = {"CFBundlePrimaryIcon": {"CFBundleIconFiles": names}}
+    full = Image.open(ICON).convert("RGB")
+    for side, scale in ICONS:
+        small = full.resize((side * scale, side * scale), Image.Resampling.LANCZOS)
+        small.save(app / f"AppIcon{side}x{side}@{scale}x.png", optimize=True)
+    names = list(dict.fromkeys(f"AppIcon{side}x{side}" for side, _ in ICONS))
+    info["CFBundleIcons"] = {"CFBundlePrimaryIcon": {"CFBundleIconFiles": names}}
     path.write_bytes(plistlib.dumps(info))
 
 

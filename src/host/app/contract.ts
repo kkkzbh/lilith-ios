@@ -10,9 +10,10 @@
  *
  * 不用密钥就能调的：
  *
+ * - `GET /about`：那里是哪个服务端，返回 {@link AppAbout}。App 在 Tailscale 里挨个问，找出哪台电脑上开着。
  * - `POST /pair` `{ code, name }`：拿二维码里的码换这台设备的密钥，返回 {@link AppPaired}。
  * - `POST /apply` `{ name }`：申请连接，返回 {@link AppApplied}。配对码显示给对方看，由他在已经连着的设备上批准；太多
- *   设备在等时返回 `busy`（429）。
+ *   设备在等时返回 `busy`（429），服务端还没有人设置过、没人能批准时返回 `unclaimed`（409）。
  * - `POST /apply/wait` `{ ticket }`：问批准了没有。批准了返回 201 {@link AppPaired}，只给这一次；十几秒还没有人决定返回
  *   202，再问；拒绝了是 `refused`、过期了是 `expired`（403）。
  * - `POST /apply/cancel` `{ ticket }`：不等了。
@@ -103,6 +104,14 @@ export interface AppApplied {
  */
 export interface AppVouched {
     readonly proof: string;
+}
+
+/** 和局域网广播里写着的一样。 */
+export interface AppAbout {
+    /** 编号，见 {@link AppServer.id}。 */
+    readonly id: string;
+    /** 智能体的名字。 */
+    readonly name: string;
 }
 
 /** 连着的是哪个服务端，现在从哪些地址能连到它。 */

@@ -22,6 +22,7 @@ import { out } from '../figure/desktop';
 import { discreet } from '../figure/her';
 import { seeLatest } from '../routes';
 import { account } from './account';
+import { abroad } from './places';
 import {
     agent,
     delivering,
@@ -84,6 +85,7 @@ function fromSystem(): void {
         if (!account() || !loaded() || lifecycle() !== 'active') return;
         const { doing, tasks } = now();
         Away.know({
+            base: abroad(),
             origin: origin(),
             seq: latest(),
             sending: [...unsent()],

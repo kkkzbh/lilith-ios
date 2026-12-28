@@ -1,7 +1,8 @@
 /** 和 Bot 说话：配对、发请求、收推送。接口的约定见 Bot 的 `src/host/app/contract.ts`。 */
 import { createHash, createHmac, randomBytes } from 'crypto';
-import { isExposed, readUrl } from '../../../src/host/app/address';
+import { isExposed, isPrivateHost, isTailnet, readUrl } from '../../../src/host/app/address';
 import type {
+    AppAbout,
     AppActed,
     AppApplied,
     AppPaired,
@@ -18,12 +19,16 @@ const SILENCE_MS = 40_000;
  * 回答就用谁的。
  */
 const [AGAIN_MS, OPEN_TIMEOUT_MS] = [2_500, 15_000];
+/** 好的一类地址比下一类早开始多久（毫秒）：通的话来得及先连上，不通也不耽误。取 RFC 8305 给几个地址挨个试定的间隔。 */
+const HEAD_START_MS = 250;
 /** 各种请求最多等多久（毫秒）。换了网络以后，旧连接上的请求等不到回答，系统要很久才报错。 */
 const [READ_TIMEOUT_MS, SEND_TIMEOUT_MS] = [15_000, 30_000];
 /** 做一件事，每问一次最多等多久（毫秒）；Bot 十几秒还没做完会先回一声。 */
 const ACT_TIMEOUT_MS = 25_000;
 /** 问批准了没有，每问一次最多等多久（毫秒）；Bot 十几秒还没有结果会先回一声。 */
 const ANSWER_TIMEOUT_MS = 30_000;
+/** 问一台电脑上有没有开着服务端，最多等多久（毫秒）；Tailscale 里两台设备第一次说话要先花一两秒找路。 */
+const ABOUT_TIMEOUT_MS = 5_000;
 /** 通行证用这么久就换一张（毫秒），离作废还早。 */
 const PASS_MS = 30 * 60_000;
 /** 回答的不是 Bot，是中间的代理；Bot 收没收到不知道。 */
@@ -107,6 +112,20 @@ export function readAddress(text: string): Address {
 
 /** 地址里给人看的那一段，例如 `bot.example.com`。 */
 export const hostOf = (base: string): string => base.replace(/^https?:\/\//, '');
+
+/**
+ * 一个地址走哪条路，好的在前：
+ *
+ * - `tailnet`：Tailscale。有加密，在家在外都通，离得近时两台设备也是直接连。
+ * - `local`：局域网。快，但没有加密，出了门就不通。
+ * - `outside`：别的，要绕到外面，在哪里都通。
+ */
+export const ROUTES = ['tailnet', 'local', 'outside'] as const;
+export function routeOf(base: string): (typeof ROUTES)[number] {
+    const host = new URL(base).hostname.replace(/^\[|\]$/g, '');
+    if (isTailnet(host) || host.endsWith('.ts.net')) return 'tailnet';
+    return isPrivateHost(host) ? 'local' : 'outside';
+}
 
 const posting = (body: unknown, signal: AbortSignal): RequestInit => ({
     method: 'POST',
@@ -223,7 +242,17 @@ export async function reachable(
         }
         return base;
     };
-    return sooner(knock(first), rest.map(knock), within(READ_TIMEOUT_MS, stop));
+    // 二维码里的码会交给先回答的，所以对方给的那个地址先来，不按哪条路好
+    return race([[knock(first)], rest.map(knock)], AGAIN_MS, within(READ_TIMEOUT_MS, stop));
+}
+
+/** 问那里开着的是哪个服务端。没有回答，或者不是 Bot 时抛出。 */
+export async function about(base: string, stop: AbortSignal): Promise<AppAbout> {
+    const { id, name } = await ask<AppAbout>(base, '/about', {
+        signal: within(ABOUT_TIMEOUT_MS, stop),
+    });
+    if (typeof id !== 'string' || typeof name !== 'string') throw notBot(base);
+    return { id, name };
 }
 
 /** 第一次去一个地址问：那里不一定是 Bot。 */
@@ -256,7 +285,7 @@ export class Bot {
     onAnswer: (() => void) | null = null;
     /** 这个 Bot 的编号，和知道的能连到它的地址；还不知道时为 null。 */
     server: () => AppServer | null = () => null;
-    /** 原来的地址连不上、别的地址连得上时叫。 */
+    /** 改从别的地址连上了时叫，正收着的推送不受影响。 */
     onMove: (base: string) => void = () => {};
 
     constructor(public account: Account) {}
@@ -306,8 +335,8 @@ export class Bot {
     }
 
     /**
-     * 接着上次的位置收推送，一直到断开。原来的地址过一会儿还没连上，就一起试知道的别的地址；别的先通了，叫
-     * {@link onMove}，这一次就到此为止。
+     * 接着上次的位置收推送，一直到断开。每次都把知道的地址按 {@link ROUTES} 重新试一遍，用最先连上的；不是原来那个时
+     * 叫 {@link onMove}。
      *
      * @param cursor - 上次收到哪里；第一次连接时为 null。
      * @param signal - 不再需要时中断。
@@ -319,14 +348,14 @@ export class Bot {
         signal.addEventListener('abort', stop);
         let timer = setTimeout(stop, OPEN_TIMEOUT_MS);
         try {
-            const { base } = this.account;
-            const others = (this.server()?.addresses ?? []).filter((one) => one !== base);
-            const { from, response } = await sooner(
-                this.dial(base, cursor),
-                others.map((one) => this.dial(one, cursor)),
-                quiet.signal,
-            );
-            if (from !== base) return this.onMove(from);
+            const known = new Set([this.account.base, ...(this.server()?.addresses ?? [])]);
+            const turns = ROUTES.map((route) =>
+                [...known]
+                    .filter((one) => routeOf(one) === route)
+                    .map((one) => this.dial(one, cursor)),
+            ).filter((turn) => turn.length > 0);
+            const { from, response } = await race(turns, HEAD_START_MS, quiet.signal);
+            if (from !== this.account.base) this.onMove(from);
             const decoder = new TextDecoder();
             let rest = '';
             for await (const chunk of response.body!) {
@@ -414,57 +443,59 @@ export class Bot {
     }
 }
 
-/** 再试别的也没有用：Bot 自己回答了，不是没连上。 */
-const isFinal = (error: unknown) => error instanceof BotError && error.code !== UNREACHABLE;
+/** Bot 明确拒绝了，再试别的地址也没有用。局域网里什么都可能答话，别的错都不算。 */
+const FINAL = ['unpaired', 'clock', 'unsupported_version'];
+const isFinal = (error: unknown) => error instanceof BotError && FINAL.includes(error.code);
 
 /**
- * 先试 `first`；没成就试 `rest`，隔一会儿还没有结果就再试一次 `first`，和 `rest` 一起。用最先成的，其余的断开；有一个
- * 得到 Bot 明确的拒绝就到此为止。
+ * 几批里最先成的那一个，其余的断开。一批一批开始：前一批开始 `gap` 毫秒以后，或者前面的都没成时，轮到后一批。过一会儿
+ * 还没有结果的各再试一次；有一个得到 Bot 明确的拒绝就到此为止。
  *
- * @throws 都没成时抛出 `first` 的原因。
+ * @throws 都没成时抛出最先没成的那个的原因。
  */
-async function sooner<T>(
-    first: (signal: AbortSignal) => Promise<T>,
-    rest: readonly ((signal: AbortSignal) => Promise<T>)[],
+async function race<T>(
+    turns: readonly (readonly ((signal: AbortSignal) => Promise<T>)[])[],
+    gap: number,
     signal: AbortSignal,
 ): Promise<T> {
     /** 还没有结果的。 */
-    const tries = new Set<AbortController>();
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tries = new Map<AbortController, (signal: AbortSignal) => Promise<T>>();
+    let next: ReturnType<typeof setTimeout> | undefined;
+    let again: ReturnType<typeof setTimeout> | undefined;
     try {
         return await new Promise<T>((resolve, reject) => {
+            const left = [...turns];
             let reason: unknown;
             const start = (one: (signal: AbortSignal) => Promise<T>) => {
                 const mine = new AbortController();
-                tries.add(mine);
-                const over = () => tries.delete(mine);
-                return one(AbortSignal.any([signal, mine.signal])).then(
+                tries.set(mine, one);
+                one(AbortSignal.any([signal, mine.signal])).then(
                     (result) => {
-                        over();
+                        tries.delete(mine);
                         resolve(result);
                     },
                     (error: unknown) => {
-                        over();
-                        if (one === first) reason ??= error;
+                        tries.delete(mine);
+                        reason ??= error;
                         if (isFinal(error)) reject(error);
-                        else if (one === first) widen([]);
-                        if (tries.size === 0) reject(reason);
+                        else if (tries.size === 0) advance();
                     },
                 );
             };
-            let wide = false;
-            const widen = (again: readonly ((signal: AbortSignal) => Promise<T>)[]) => {
-                if (wide || signal.aborted) return;
-                wide = true;
-                clearTimeout(timer);
-                for (const one of [...again, ...rest]) void start(one);
+            const advance = () => {
+                clearTimeout(next);
+                const turn = signal.aborted ? undefined : left.shift();
+                if (!turn) return tries.size === 0 && reject(reason);
+                if (left.length > 0) next = setTimeout(advance, gap);
+                turn.forEach(start);
             };
-            timer = setTimeout(() => widen([first]), AGAIN_MS);
-            void start(first);
+            again = setTimeout(() => [...tries.values()].forEach(start), AGAIN_MS);
+            advance();
         });
     } finally {
-        clearTimeout(timer);
-        for (const one of tries) one.abort();
+        clearTimeout(next);
+        clearTimeout(again);
+        for (const one of tries.keys()) one.abort();
     }
 }
 

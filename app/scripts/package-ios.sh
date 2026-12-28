@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 打出 iPhone 上用的安装包 app/.nsh/out/Lilith.ipa，还没有签名，由使用者自己的账号签名安装。只打包已经提交的代码。
-# 这台电脑上装着她的皮肤、构建过 Bot 时带着她。
+# 她和图标取自这台电脑上的皮肤，要先装好皮肤、构建过 Bot。
 #
 # 用法：app/scripts/package-ios.sh [--full] [--host ws://电脑的地址:8790/ws]
 #   --full  整体优化，编得慢一些，平时用的那份才需要
@@ -23,8 +23,7 @@ while (($#)); do
     shift
 done
 
-# 她的皮肤换过的话，带上新的
-node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON app/pack-skin.mjs || echo '没有带上这台电脑上现在的她' >&2
+node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON app/pack-skin.mjs
 
 version=$(node -p "require('./app/nsh.json').version.split('.', 2).join('.')").$(git rev-list --count HEAD)
 base=$(sed -n 's/^ *NSH_COMMIT: *//p' app/ios/build.yml)

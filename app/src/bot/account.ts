@@ -1,5 +1,6 @@
 /** 连着哪个 Bot。密钥放在系统的钥匙串里，不进普通存储；电脑上它是另一个程序，也许要等对方解锁，都不等着它才画界面。 */
-import { batch, signal } from 'nsh';
+import { batch, computed, signal } from 'nsh';
+import { createHash } from 'crypto';
 import { Vault } from 'lilith-native';
 import type { Account } from './client';
 
@@ -12,6 +13,11 @@ const joinedNow = signal(false);
 
 /** 连着的 Bot；还没连过，或者被断开时为 null，正在读钥匙串时也是，见 {@link reading}。 */
 export const account = () => current();
+/** 连着的那个 Bot 给这台设备的密钥，换了地址也不变；没连着时没有。 */
+export const keyNow = computed(() => current()?.key);
+/** 认得出是哪一次配对的记号，推不回密钥，可以写在普通存储里。 */
+export const pairingOf = (key: string): string =>
+    createHash('sha256').update(`pairing ${key}`).digest('hex').slice(0, 16);
 /** 正在读钥匙串，还不知道连没连过。 */
 export const reading = () => asking();
 /** 连着的是这次打开以后才连上的，不是存着的。 */
@@ -81,6 +87,9 @@ export function signIn(next: Account): void {
     joinedNow.set(true);
     current.set(next);
 }
+
+/** 还是连着的那一个，只是改从别的地址连。 */
+export const moveTo = (next: Account): void => current.set(next);
 
 /** 不再连着：密钥已经没用了。 */
 export function signOut(): void {
