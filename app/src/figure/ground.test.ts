@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'nsh/test';
-import { hideout, keepSeen, nextTo, ride, settle } from './ground';
+import { fits, hideout, keepSeen, nextTo, ride, settle, stepDown } from './ground';
 
 const SCREENS = [
     { x: 0, y: 0, width: 1920, height: 1080 },
@@ -72,9 +72,25 @@ describe('不会找不回来', () => {
         }
     });
 
+    test('头到了屏幕上边外面的往下挪，露出整个头', () => {
+        expect(keepSeen({ x: 800, y: 300 }, BODY, SCREENS)).toEqual({ x: 800, y: 450 });
+        // 右边那块矮一截，头还在左边那块里的不动
+        expect(keepSeen({ x: 2100, y: 600 }, BODY, SCREENS)).toEqual({ x: 2100, y: 650 });
+        expect(keepSeen({ x: 1800, y: 600 }, BODY, SCREENS)).toEqual({ x: 1800, y: 600 });
+    });
+
     test('没有屏幕时留在原处', () => {
         expect(keepSeen({ x: 5, y: 6 }, BODY, [])).toEqual({ x: 5, y: 6 });
     });
+});
+
+test('窗口的上沿离屏幕上边够她坐着才坐得下，不够就站到那块屏幕的下边', () => {
+    expect(fits({ x: 300, y: 300 }, 300, SCREENS)).toBe(true);
+    expect(fits({ x: 300, y: 299 }, 300, SCREENS)).toBe(false);
+    expect(fits({ x: 2000, y: 450 }, 300, SCREENS)).toBe(false);
+    expect(fits({ x: 300, y: 0 }, 300, [])).toBe(true);
+    expect(stepDown({ x: 300, y: 0 }, 24, SCREENS)).toEqual({ x: 300, y: 1056 });
+    expect(stepDown({ x: 2000, y: 210 }, 24, SCREENS)).toEqual({ x: 2000, y: 976 });
 });
 
 test('躲到最左边的屏幕边上，整个身子都在屏幕的高度里', () => {

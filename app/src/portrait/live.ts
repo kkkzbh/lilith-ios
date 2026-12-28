@@ -122,6 +122,8 @@ const voiceTurn = new VoiceTurn();
 let queued: Promise<void> | null = null;
 let hushTimer: ReturnType<typeof setTimeout> | undefined;
 let quietTimer: ReturnType<typeof setTimeout> | undefined;
+/** 到这时候（毫秒），写着的那一句读得完了。 */
+let readBy = 0;
 let watchTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** 从打开 App 起一直跟着正在发生的事走。在界面的入口里叫一次。 */
@@ -305,7 +307,9 @@ function show(text: string | undefined, look: AppLook): void {
         clearTimeout(quietTimer);
         talkingNow.set(true);
     }
-    finish(1_500 + (text?.length ?? 0) * 120);
+    const reading = 1_500 + (text?.length ?? 0) * 120;
+    readBy = Date.now() + reading;
+    finish(reading);
 }
 
 function finish(after: number): void {
@@ -318,13 +322,14 @@ function utter(voice: string): void {
     // 不打断手机上正在放的音乐；手机静音时跟着没有声音
     const next = new AudioPlayer(voice, { session: 'mixWithOthers' });
     player = next;
-    // 有配音时说到念完为止；来了电话、放不下去了，也算念完
-    const over = () => player === next && finish(700);
-    next.on('end', over);
-    next.on('pause', over);
+    // 有配音时说到念完为止
+    next.on('end', () => player === next && finish(700));
+    // 来了电话、放不下去了：没听完的，留够读完的时间
+    const cut = () => player === next && finish(Math.max(700, readBy - Date.now()));
+    next.on('pause', cut);
     next.on('error', ({ message }) => {
         console.warn(`配音放不出来：${message}`);
-        over();
+        cut();
     });
     next.play().then(
         () => {

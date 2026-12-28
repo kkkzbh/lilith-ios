@@ -8,7 +8,7 @@ import { type JSX, View, type ViewRef } from 'nsh';
 
 /**
  * 哪种颜色：对方的归 App，她的跟着皮肤走。`blank` 是还没写字的输入框，`waiting` 是它正等着写；`plain` 是平常的
- * 按钮，`primary` 是最要紧的那个，`danger` 是做了就回不来的。`taking` 是写了字的输入框上面正拖着文件。
+ * 按钮，`primary` 是最要紧的那个，`danger` 是做了就回不来的。`taking` 是输入框上面正拖着文件，松手就带上。
  */
 export type Tone =
     | 'mine'

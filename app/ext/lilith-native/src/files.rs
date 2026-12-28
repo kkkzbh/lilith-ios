@@ -39,14 +39,15 @@ impl Files {
         key: String,
         name: String,
         size: Option<f64>,
-    ) -> Result<String, String> {
-        let path = place(&name)?;
+    ) -> Result<String, JsError> {
+        let path = place(&name).map_err(JsError::Error)?;
         if path.is_file() {
             return Ok(address(&path));
         }
         let kept = address(&path);
         let request = HttpRequest::get(url).header("Authorization", format!("Bearer {key}"));
-        let (draft, file) = settled(blocking(move || Draft::new(&path)).await)?;
+        let draft = settled(blocking(move || Draft::new(&path)).await);
+        let (draft, file) = draft.map_err(JsError::Error)?;
         let receiving = Receiving::begin(name);
         let into = Download {
             file,
@@ -54,16 +55,30 @@ impl Files {
             size: size.unwrap_or_default() as u64,
             passed: receiving.passed.clone(),
         };
-        let reply = net::receive(request, into)
-            .await
-            .map_err(|broken| match broken {
+        let reply = net::receive(request, into).await.map_err(|broken| {
+            JsError::Error(match broken {
                 Broken::Disk(error) => reason(&error),
-                Broken::Net(why) => why,
-            })?;
+                Broken::Net(why) => {
+                    log::warn!("下载断了：{why}");
+                    let begun = receiving.passed.load(Ordering::Relaxed) > 0;
+                    let said = if begun {
+                        "下到一半断了"
+                    } else {
+                        "现在连不上 Bot"
+                    };
+                    said.to_owned()
+                }
+            })
+        })?;
         if !reply.ok() {
-            return Err(format!("下载失败（{}）", reply.status));
+            return Err(match reply.refusal() {
+                Some((code, message)) => JsError::Error(message).with_code(&code),
+                None => JsError::Error(format!("下载失败（{}）", reply.status)),
+            });
         }
-        draft.done().map_err(|error| reason(&error))?;
+        draft
+            .done()
+            .map_err(|error| JsError::Error(reason(&error)))?;
         Ok(kept)
     }
 

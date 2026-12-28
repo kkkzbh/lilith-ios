@@ -1,11 +1,11 @@
 /**
  * 把一个文件拿到 App 外面：电脑上点一下就存进“下载”文件夹，手机上打开系统的分享菜单。还没下载好的先下载。
  */
-import { platform, signal, View, type ViewRef } from 'nsh';
-import { AlertDialog } from 'nsh/base';
+import { batch, platform, signal, View, type ViewRef } from 'nsh';
 import type { AppFile } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
-import { openOutside, saveFile, share } from '../bot/downloads';
+import { openOutside, receivedOf, saveFile, share } from '../bot/downloads';
+import { tell } from './ask';
 import { Button, IconButton } from './button';
 
 /** 存好以后，“存好了”留多久（毫秒）。 */
@@ -18,26 +18,43 @@ export async function attempt(title: string, run: () => Promise<unknown>): Promi
         return true;
     } catch (error) {
         console.warn(`${title}：${String(error)}`);
-        await AlertDialog.show({
-            title,
-            description: error instanceof Error ? error.message : String(error),
-            actions: [{ id: 'ok', label: '好' }],
-        });
+        await tell(title, error instanceof Error ? error.message : String(error));
         return false;
     }
 }
 
-/** 存一个文件，存着和刚存好时界面跟着变。 */
+/** 下载时隔多久（毫秒）看一次收到了几成。 */
+const LOOK_EVERY_MS = 200;
+
+/** 做 `run` 的工夫里，隔一会儿把这个文件收到了几成告诉 `tell`；返回成没成。 */
+export async function receiving(
+    title: string,
+    file: AppFile,
+    tell: (part: number) => void,
+    run: () => Promise<unknown>,
+): Promise<boolean> {
+    const looking = setInterval(() => tell(receivedOf(file)), LOOK_EVERY_MS);
+    const done = await attempt(title, run);
+    clearInterval(looking);
+    return done;
+}
+
+/** 存一个文件，存着和刚存好时界面跟着变；`got` 是下载到了几成。 */
 export function useSaving(file: () => AppFile) {
     const step = signal<'idle' | 'busy' | 'saved'>('idle');
+    const got = signal(0);
     const save = async () => {
         if (step() === 'busy') return;
-        step.set('busy');
-        const saved = await attempt('没存下来', () => saveFile(connected(), file()));
+        batch(() => {
+            step.set('busy');
+            got.set(0);
+        });
+        const one = file();
+        const saved = await receiving('没存下来', one, got.set, () => saveFile(connected(), one));
         step.set(saved ? 'saved' : 'idle');
         if (saved) setTimeout(() => step() === 'saved' && step.set('idle'), SAVED_MS);
     };
-    return { step, save: () => void save() };
+    return { step, got, save: () => void save() };
 }
 
 /** 存下来，或者分享；放在标题栏和图片上。 */

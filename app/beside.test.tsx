@@ -1,7 +1,7 @@
 /** 在她旁边展开的对话，和她身上的小输入框：开在哪里、什么时候收、键盘还给谁。 */
 import { type App, expect, test } from 'nsh/test';
 import { asked, beside, first, says, standing, told, visible } from './standing';
-import { API, frame, taking } from './testing';
+import { API, frame, receiving, taking } from './testing';
 
 const given = (app: App) => app.fake('desk', 'given') as Promise<number>;
 const page = 'label:消息';
@@ -69,6 +69,32 @@ test('从小输入框说一句：发出去，键盘还回去，她念出回答',
     expect(await given(app)).toBe(before + 1);
     await app.clock!.runFor(6_000);
     expect(asked(app, '/speech')).toEqual([{ seq: 9, mood: 'calm' }]);
+});
+
+test('在小输入框里按 Esc：框收起来，键盘还回去；再指到她身上，写了的还在', async () => {
+    const app = await standing();
+    await app.window('main').pressClose();
+    await app.hover('id:her');
+    await app.type(whisper, '明天');
+    await app.hover(whisper);
+    const before = await given(app);
+    await app.keyboard.press('escape');
+    await app.clock!.runFor(500);
+    expect(await given(app)).toBe(before + 1);
+    expect(await app.count(whisper)).toBe(0);
+    await app.hover('id:her');
+    expect(app.value(whisper)).toBe('明天');
+});
+
+test('在小输入框里写得太长，也变成文本文件发出去', async () => {
+    const [uploaded, sent]: string[][] = [[], []];
+    const app = await standing([], { ...receiving(uploaded), ...taking(sent) });
+    await app.window('main').pressClose();
+    await app.hover('id:her');
+    await app.type(whisper, '长'.repeat(8_001));
+    await app.submit(whisper);
+    await app.clock!.runFor(2_000);
+    expect([uploaded.length, sent]).toEqual([1, ['']]);
 });
 
 test('全屏的程序上，展开不拿键盘，没人用就过一会儿收起', async () => {

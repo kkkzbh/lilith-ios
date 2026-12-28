@@ -180,6 +180,8 @@ pub struct Desktop {
     pub sounding: bool,
     pub rubbing: bool,
     pub music: bool,
+    /// 这里站不下，头会到屏幕外面：换姿势时不站着做动作，隐去再出来。
+    pub cramped: bool,
     held: bool,
     /// 要看的地方，相对脚下的骨骼坐标。
     target: Option<[f64; 2]>,
@@ -223,6 +225,7 @@ impl Desktop {
             sounding: false,
             rubbing: false,
             music: false,
+            cramped: false,
             held: false,
             target: None,
             watching: false,
@@ -476,21 +479,22 @@ impl Desktop {
                     stays: true,
                     ..Start::default()
                 };
-                self.moving = Some(
-                    if self
-                        .body
-                        .turn(&to, Some(&format!("from:{}", self.name)), Start::default())
-                    {
-                        Moving::Across { to }
-                    } else if [to.as_str(), "*"]
-                        .iter()
-                        .any(|next| self.body.act(&format!("leave:{next}"), stays))
-                    {
-                        Moving::Leaving { to }
-                    } else {
-                        Moving::FadingOut { to, since: clock }
-                    },
-                );
+                self.moving = Some(if self.cramped {
+                    Moving::FadingOut { to, since: clock }
+                } else if self.body.turn(
+                    &to,
+                    Some(&format!("from:{}", self.name)),
+                    Start::default(),
+                ) {
+                    Moving::Across { to }
+                } else if [to.as_str(), "*"]
+                    .iter()
+                    .any(|next| self.body.act(&format!("leave:{next}"), stays))
+                {
+                    Moving::Leaving { to }
+                } else {
+                    Moving::FadingOut { to, since: clock }
+                });
             }
             Some(Moving::Across { to }) if self.body.finished() => {
                 let to = to.clone();
@@ -812,6 +816,18 @@ mod tests {
         walk(&mut her, 0.5);
         assert_eq!(her.events, [Event::Posed("sofa".into())]);
         assert_eq!(her.opacity, 1.0);
+    }
+
+    #[test]
+    fn she_does_not_sit_down_from_where_she_cannot_stand() {
+        let mut her = her();
+        her.cramped = true;
+        her.pose("sofa");
+        walk(&mut her, 0.4);
+        assert_eq!(her.events, [Event::Hidden("sofa".into())]);
+        her.arrived();
+        walk(&mut her, 0.5);
+        assert_eq!((her.opacity, her.body.posture()), (1.0, "sofa"));
     }
 
     #[test]

@@ -4,12 +4,19 @@
  */
 import { signal } from 'nsh';
 
+/** 填的是哪一处，见约定的表单。 */
+export interface Form {
+    readonly act: string;
+    readonly keep?: string;
+}
+
 /** 一项里填到一半的。 */
 interface Unfinished {
-    /** 交给 Bot 时做的是哪件事，见约定的 `act`。 */
+    readonly place: string;
+    /** 填的时候要交给 Bot 做的是哪件事。 */
     readonly act: string;
     readonly label: string;
-    /** 填之前原来写着什么；已经变了的话，填的是照着旧的改的，不再用。 */
+    /** 填之前原来写着什么。 */
     readonly from: string;
     readonly text: string;
 }
@@ -19,24 +26,40 @@ const KEPT = 40;
 
 export const unfinished = signal<readonly Unfinished[]>([]);
 
-const others = (act: string, label: string) => (one: Unfinished) =>
-    one.act !== act || one.label !== label;
+const placeOf = ({ act, keep }: Form) => keep ?? act;
+const find = (form: Form, label: string) =>
+    unfinished().find((one) => one.place === placeOf(form) && one.label === label);
 
-/** 上次填到一半的；没有时为 null。 */
-export function leftIn(act: string, label: string, from: string): string | null {
-    const one = unfinished().find((one) => !others(act, label)(one));
-    return one?.from === from ? one.text : null;
+/** 上次填到一半的；没有，或者原来写着的变了、又没有版本可以核对时为 null：照着旧的改的，交上去会盖掉新的。 */
+export function leftIn(form: Form, label: string, from: string): string | null {
+    const one = find(form, label);
+    return one && (form.keep !== undefined || one.from === from) ? one.text : null;
 }
 
-/** 填了一个字就记一次。和原来一样时不用留。 */
-export function leave(act: string, label: string, from: string, text: string): void {
+/** 交上去做哪件事：接着上次填的，照那时候的版本交。 */
+export const actOf = (form: Form): string =>
+    unfinished().find(({ place }) => place === placeOf(form))?.act ?? form.act;
+
+/** 填了一个字就记一次。`from` 是原来写着的，和它一样时不用留。 */
+export function leave(form: Form, label: string, from: string, text: string): void {
+    const act = find(form, label)?.act ?? form.act;
+    put(form, label, text === from ? null : { place: placeOf(form), act, label, from, text });
+}
+
+/** 交过、没存上的，照这一版接着留。 */
+export function carryOver(form: Form, label: string, text: string): void {
+    put(form, label, { place: placeOf(form), act: form.act, label, from: text, text });
+}
+
+function put(form: Form, label: string, one: Unfinished | null): void {
+    const before = find(form, label);
     unfinished.update((all) => {
-        const rest = all.filter(others(act, label));
-        return text === from ? rest : [...rest, { act, label, from, text }].slice(-KEPT);
+        const rest = all.filter((some) => some !== before);
+        return one ? [...rest, one].slice(-KEPT) : rest;
     });
 }
 
-/** 交上去了。 */
+/** 做完了 `act`，照它填的都交上去了。 */
 export function finish(act: string): void {
     if (unfinished().some((one) => one.act === act)) {
         unfinished.update((all) => all.filter((one) => one.act !== act));

@@ -1,5 +1,5 @@
 /** 测试里站在桌面上的她，和她旁边的一切。 */
-import type { App } from 'nsh/test';
+import type { App, OpenOptions } from 'nsh/test';
 import type { AppItem, AppScreen, AppUpdate } from '../src/host/app/contract';
 import { API, BASE, FIRST, frame, item, type Network, paired } from './testing';
 
@@ -27,7 +27,11 @@ export const first = { ...FIRST, agent: { ...FIRST.agent!, portrait } };
 export const speech = `${BASE}/api/app/v1/sounds/t1`;
 
 /** 她已经画出来的 App；5 秒后 Bot 依次说 `then`，隔 1 秒一条。 */
-export async function standing(then: readonly Partial<AppUpdate>[] = [], more: Network = {}) {
+export async function standing(
+    then: readonly Partial<AppUpdate>[] = [],
+    more: Network = {},
+    modules?: OpenOptions['modules'],
+) {
     const app = await paired(
         {
             [`GET ${API}/stream*`]: {
@@ -59,7 +63,7 @@ export async function standing(then: readonly Partial<AppUpdate>[] = [], more: N
             [`POST ${API}/said`]: { body: {} },
             ...more,
         },
-        DESKTOP,
+        { ...DESKTOP, ...(modules && { modules }) },
         './her-probe.tsx',
     );
     await app.press('label:/打开任务和设置/');

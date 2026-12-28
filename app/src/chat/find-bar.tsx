@@ -11,12 +11,24 @@ import {
     View,
 } from 'nsh';
 import { Input } from 'nsh/base';
+import { link } from '../bot/chat';
 import { write } from '../figure/beside';
 import { room } from '../place';
 import { IconButton } from '../ui/button';
 import { roomy } from '../ui/roomy';
 import { dockRoom } from './dock';
-import { at, called, closeFind, look, seek, sought, spots } from './find';
+import {
+    askAgain,
+    called,
+    closeFind,
+    look,
+    place,
+    searching,
+    seek,
+    sought,
+    total,
+    unasked,
+} from './find';
 
 /** 比这窄时会压着头像，挪到它下面。 */
 const BESIDE_DOCK = 860;
@@ -48,8 +60,14 @@ export function FindBar(props: { onClose: () => void }) {
     });
     const count = () => {
         if (sought().trim() === '') return '';
-        return spots().length > 0 ? `${at() + 1} / ${spots().length}` : '没找到';
+        if (total() > 0) return `${place()} / ${total()}${unasked() ? '+' : ''}`;
+        if (searching()) return '在找…';
+        return unasked() ? '更早的没问到' : '没找到';
     };
+    // 断线时没问成的，连上了自己再问
+    effect(() => {
+        if (link() === 'online' && unasked()) untracked(askAgain);
+    });
     return (
         <View
             testID="find"
@@ -79,13 +97,13 @@ export function FindBar(props: { onClose: () => void }) {
             <IconButton
                 icon="up"
                 label="上一处"
-                disabled={spots().length === 0}
+                disabled={total() === 0}
                 onPress={() => look(-1)}
             />
             <IconButton
                 icon="down"
                 label="下一处"
-                disabled={spots().length === 0}
+                disabled={total() === 0}
                 onPress={() => look(1)}
             />
             <IconButton icon="close" label="收起" onPress={close} />

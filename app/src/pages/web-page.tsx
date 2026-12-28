@@ -1,5 +1,7 @@
 /** Bot 的网页开在 App 里。只有第一次请求带密钥，之后由网页自己的登录状态接着用。 */
 import {
+    batch,
+    cleanup,
     effect,
     keymap,
     platform,
@@ -15,6 +17,8 @@ import {
 import { NavPage } from 'nsh/base';
 import type { AppFile } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
+import { reasonOf } from '../bot/client';
+import { isHere } from '../bot/downloads';
 import { iconOf, kindOf, sizeLabel } from '../chat/files';
 import { goBack, type WebRoute } from '../routes';
 import { browse } from '../ui/browse';
@@ -33,10 +37,36 @@ export function WebPage(props: Omit<WebRoute, 'page'>) {
     /** `unshowable`：网页视图显示不了这种文件。 */
     const state = signal<'loading' | 'shown' | 'failed' | 'unshowable'>('loading');
     const file = () => props.file;
+    /** 文件拿得到。网页视图不说服务器答的是什么，拿不到时它会把 Bot 给程序看的那一行当成网页。 */
+    const reached = signal(false);
+    const problem = signal('网页没打开');
     let web: WebViewRef | undefined;
+    let asking: AbortController | undefined;
+    cleanup(() => asking?.abort());
+    const reach = async (one: AppFile, { signal: stop }: AbortController) => {
+        try {
+            await connected().reach(one.url, stop);
+        } catch (error) {
+            if (stop.aborted) return;
+            batch(() => {
+                problem.set(reasonOf(error));
+                state.set('failed');
+            });
+        }
+        if (!stop.aborted) reached.set(true);
+    };
     const load = () => {
         const bot = connected();
-        state.set('loading');
+        const one = untracked(file);
+        const known = one === null || isHere(one);
+        asking?.abort();
+        asking = new AbortController();
+        batch(() => {
+            state.set('loading');
+            problem.set('网页没打开');
+            reached.set(known);
+        });
+        if (!known) void reach(one, asking);
         web?.load({
             src: bot.url(props.path),
             headers: { Authorization: `Bearer ${bot.account.key}` },
@@ -81,7 +111,7 @@ export function WebPage(props: Omit<WebRoute, 'page'>) {
                             web = view;
                             load();
                         }}
-                        onLoad={() => state.set('shown')}
+                        onLoad={() => state() === 'loading' && state.set('shown')}
                         onError={({ message, code }) => {
                             console.warn(`网页没打开：${message}`);
                             // 内存紧张时系统把它收走了，页面一片空白
@@ -106,12 +136,9 @@ export function WebPage(props: Omit<WebRoute, 'page'>) {
                     />
                 </If>
                 {/* 网页还没出来时，它自己的返回按钮也没有 */}
-                <If when={state() === 'loading' || state() === 'failed'}>
+                <If when={!reached() || state() === 'loading' || state() === 'failed'}>
                     <View class="absolute inset-0 bg-background">
-                        <Unready
-                            problem={state() === 'failed' ? '网页没打开' : null}
-                            onRetry={load}
-                        />
+                        <Unready problem={state() === 'failed' ? problem() : null} onRetry={load} />
                         <If when={props.file === null}>
                             <View class="absolute right-3" style={{ top: 10 + safeArea().top }}>
                                 <IconButton icon="close" label="返回对话" onPress={goBack} />

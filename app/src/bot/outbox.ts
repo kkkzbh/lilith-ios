@@ -179,9 +179,12 @@ export function drop(files: readonly Attachment[]): void {
     if (files.length > 0) Outbox.discard(files.map(({ key }) => key));
 }
 
-/** 只留下 `files` 这几份。打开 App 时叫一次，清掉上次没来得及删的。 */
-export function tidy(files: readonly Attachment[]): void {
-    Outbox.tidy(files.map(({ key }) => key));
+/**
+ * 只留下 `files` 这几份。打开 App 时在送之前叫一次：清掉上次没来得及删的，上次交给系统还没送出去的也停下，要送的由这一次
+ * 接着送。
+ */
+export function tidy(files: readonly Attachment[]): Promise<void> {
+    return Outbox.tidy(files.map(({ key }) => key));
 }
 
 /** 重新打开 App 之后，那一份现在的地址：系统更新 App 时会给它换一个目录。已经没有了的，原样留着。 */

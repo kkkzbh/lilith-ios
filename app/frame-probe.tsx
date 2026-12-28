@@ -5,7 +5,7 @@ import { Window } from 'nsh/desktop';
 import { Frame } from './src/pages/frame';
 
 const nowhere = createNavStack(['page']);
-const host = { act: async () => {}, open: () => {}, go: () => {} };
+const host = { act: async () => true, open: () => {}, go: () => {} };
 const title = signal(0);
 const counted = signal(0);
 let built = 0;

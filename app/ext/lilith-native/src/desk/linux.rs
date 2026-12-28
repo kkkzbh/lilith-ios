@@ -46,6 +46,8 @@ struct Seen {
     app: Vec<String>,
     /// 在放的各个播放器的分类。
     players: Vec<Vec<String>>,
+    /// 正在出声的各个程序的分类。
+    sounding: Vec<Vec<String>>,
     meeting: bool,
 }
 
@@ -54,6 +56,7 @@ impl Seen {
         window: None,
         app: Vec::new(),
         players: Vec::new(),
+        sounding: Vec::new(),
         meeting: false,
     };
 }
@@ -61,7 +64,8 @@ impl Seen {
 fn see(change: impl FnOnce(&mut Seen)) {
     let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
     change(&mut seen);
-    DOING.tell(Doing::read(&seen.app, &seen.players, seen.meeting));
+    let doing = Doing::read(&seen.app, &seen.players, &seen.sounding, seen.meeting);
+    DOING.tell(doing);
 }
 
 struct Listening {
@@ -127,7 +131,10 @@ fn listen() -> Listening {
     Listening {
         turning,
         gone,
-        _sound: Sound::listen(|now| see(|seen| seen.meeting = now.microphone)),
+        _sound: Sound::listen(|now| {
+            let sounding = now.playing.iter().map(|app| categories(app)).collect();
+            see(|seen| (seen.meeting, seen.sounding) = (now.microphone, sounding));
+        }),
     }
 }
 
@@ -228,7 +235,8 @@ fn load(bus: &DBusConnection) -> Result<(), String> {
     let us = bus.unique_name().ok_or("没有连上 D-Bus")?;
     let content = SCRIPT
         .replace("%1", &us)
-        .replace("%2", &std::process::id().to_string());
+        .replace("%2", &std::process::id().to_string())
+        .replace("%3", NAME);
     let path = script_path();
     std::fs::write(&path, content).map_err(reason)?;
     let _ = unload(bus);

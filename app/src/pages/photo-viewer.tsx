@@ -20,7 +20,16 @@ import {
 import { room as roomSize } from '../place';
 import type { AppFile } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
-import { isHere, picture, openOutside, previewOf } from '../bot/downloads';
+import {
+    fetchAgain,
+    isHere,
+    type Miss,
+    MISSED,
+    missOf,
+    openOutside,
+    picture,
+    previewOf,
+} from '../bot/downloads';
 import { sizeLabel } from '../chat/files';
 import { goBack } from '../routes';
 import { hint } from '../ui/hint';
@@ -240,6 +249,9 @@ export function PhotoViewer(props: { files: readonly AppFile[]; index: number })
                     />
                 </View>
             </View>
+            <If when={original() === null ? missOf(file()) : null}>
+                {(how) => <Missed file={file()} how={how()} />}
+            </If>
             <View
                 class="absolute top-0 right-0 left-0 flex-row items-center gap-3 bg-linear-to-b from-[#0a0b0e]/70 to-[#0a0b0e]/0 py-[10px] pr-3 pl-5"
                 style={{ pointerEvents: 'box-none' }}
@@ -301,6 +313,28 @@ export function PhotoViewer(props: { files: readonly AppFile[]; index: number })
             </View>
             {several && <Turn icon="back" label="上一张" onPress={() => go(-1)} />}
             {several && <Turn icon="chevron" label="下一张" onPress={() => go(1)} />}
+        </View>
+    );
+}
+
+/** 一张都没下载下来，没有能看的。 */
+export function Missed(props: { file: AppFile; how: Miss }) {
+    return (
+        <View
+            class="absolute inset-0 items-center justify-center gap-2"
+            style={{ pointerEvents: 'box-none' }}
+        >
+            <Text class="text-[14px] leading-[20px] text-[#f3f4f6]/60">{MISSED[props.how]}</Text>
+            <If when={props.how === 'lost'}>
+                <Press
+                    onPress={() => fetchAgain(props.file)}
+                    class="rounded-full bg-white/10 px-4 py-[7px] hover:bg-white/20"
+                >
+                    <Text class="text-[14px] leading-[20px] font-medium text-[#f3f4f6]">
+                        再试一次
+                    </Text>
+                </Press>
+            </If>
         </View>
     );
 }

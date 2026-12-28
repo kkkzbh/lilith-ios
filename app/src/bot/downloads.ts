@@ -1,5 +1,13 @@
 /** 对话里的图片和语音，还有她的素材：带着密钥下载到手机上，下载过的不再下载。 */
-import { type Accessor, Clipboard, platform, type Signal, signal, type ViewRef } from 'nsh';
+import {
+    type Accessor,
+    Clipboard,
+    platform,
+    type Signal,
+    signal,
+    untracked,
+    type ViewRef,
+} from 'nsh';
 import { FileDialog, openPath } from 'nsh/desktop';
 import { Files, Sheets } from 'lilith-native';
 import { Share } from 'nsh-extra';
@@ -7,14 +15,30 @@ import type { AppFile } from '../../../src/host/app/contract';
 import type { Bot } from './client';
 import { fileName } from './file-name';
 
-/** 没下载成的隔多久再试（毫秒），一次比一次久；都不成就等下次连上了再试。 */
+/** 没下载成的隔多久再试（毫秒），一次比一次久；都不成就等下次要看它、点了再试，或者重新连上。 */
 const RETRIES_MS = [1_000, 3_000, 10_000, 30_000, 60_000];
 
 /** 从这台设备发出的图片，直接用本机的那份，不用再下载回来；送到以后那一份会挪个地方。 */
 const local = new Map<string, Signal<string>>();
 const pictures = new Map<string, Accessor<string | null>>();
-/** 试过几次都没下载成的，按地址，再试一轮的办法。 */
-const given = new Map<string, () => void>();
+/** 没下载成、现在不在下的，按地址：不等了马上再试的办法，`tired` 是自己不会再试了。 */
+const waiting = new Map<string, { readonly tired: boolean; readonly again: () => void }>();
+/** 没下载成：`lost` 是没连上、断了；`gone` 是 Bot 那里也没有了，再试也一样。 */
+export type Miss = 'lost' | 'gone';
+/** 对方看到的说法。 */
+export const MISSED: Readonly<Record<Miss, string>> = { lost: '没下载下来', gone: '已经不在了' };
+/** 上一次没下载成的，按地址。 */
+const missed = signal<ReadonlyMap<string, Miss>>(new Map());
+
+function miss(path: string, how: Miss | null): void {
+    if ((untracked(missed).get(path) ?? null) === how) return;
+    missed.update((all) => {
+        const next = new Map(all);
+        if (how) next.set(path, how);
+        else next.delete(path);
+        return next;
+    });
+}
 
 /** 发出的图片传上去了，之后见到它就用本机的这份，`src` 是它现在的地址。 */
 export function keepLocal(file: AppFile, src: string): void {
@@ -126,21 +150,20 @@ export async function unpack(): Promise<void> {
 export function forgetDownloads(): void {
     local.clear();
     pictures.clear();
-    given.clear();
+    waiting.clear();
+    missed.set(new Map());
     Files.clear();
     void unpack();
 }
 
 /** 又连上了：没下载成的再试。 */
 export function downloadAgain(): void {
-    const all = [...given.values()];
-    given.clear();
-    for (const attempt of all) attempt();
+    for (const { again } of [...waiting.values()]) again();
 }
 
 /**
  * 一张图片（或者她的一份素材）在本机的地址，还没下载好时为 null。没下载过的马上开始下载，网络不好时自己再试几次，还不成就等
- * 下次连上。
+ * 下次要看它，或者重新连上。
  *
  * @param bot - 从哪里下载。
  * @param path - 约定里给的地址。
@@ -148,27 +171,50 @@ export function downloadAgain(): void {
  */
 export function picture(bot: Bot, path: string, size?: number): Accessor<string | null> {
     const known = pictures.get(path);
-    if (known) return known;
+    if (known) {
+        const late = waiting.get(path);
+        if (late?.tired) late.again();
+        return known;
+    }
     const src = signal(cached(path));
     pictures.set(path, src);
     const attempt = async (tries: number): Promise<void> => {
+        waiting.delete(path);
         try {
             src.set(await download(bot, path, size));
+            miss(path, null);
         } catch (error) {
             console.warn(`没下载下来：${path}，${String(error)}`);
-            const pause = RETRIES_MS[tries];
             if (pictures.get(path) !== src) return;
-            if (pause === undefined) given.set(path, () => void attempt(0));
-            else setTimeout(() => pictures.get(path) === src && attempt(tries + 1), pause);
+            const gone = (error as { code?: unknown }).code === 'file_gone';
+            miss(path, gone ? 'gone' : 'lost');
+            const pause = gone ? undefined : RETRIES_MS[tries];
+            const tired = pause === undefined;
+            const again = () => {
+                clearTimeout(timer);
+                if (pictures.get(path) === src) void attempt(tired ? 0 : tries + 1);
+            };
+            const timer = tired ? undefined : setTimeout(again, pause);
+            waiting.set(path, { tired, again });
         }
     };
     if (src() === null) void attempt(0);
     return src;
 }
 
+const previewUrl = ({ preview, url }: AppFile) => preview?.url ?? url;
+
+/** 对话里的一张图片没下载成，还没有能看的；没有这回事时为 null。 */
+export const missOf = (file: AppFile): Miss | null =>
+    isHere(file) || local.has(file.id) ? null : (missed().get(previewUrl(file)) ?? null);
+
+/** 点了再试：没下载成的那张马上再下载。 */
+export function fetchAgain(file: AppFile): void {
+    miss(previewUrl(file), null);
+    waiting.get(previewUrl(file))?.again();
+}
+
 /** 对话里一张图片在本机的地址，见 {@link picture}。 */
 export function previewOf(bot: Bot, file: AppFile): Accessor<string | null> {
-    return isHere(file)
-        ? () => file.url
-        : (local.get(file.id) ?? picture(bot, file.preview?.url ?? file.url));
+    return isHere(file) ? () => file.url : (local.get(file.id) ?? picture(bot, previewUrl(file)));
 }

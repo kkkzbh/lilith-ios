@@ -125,14 +125,15 @@ fn start(screen: u32, pid: u32, tell: UnboundedSender<Event>) -> Result<ChildStd
         let complaint = complaint.join().ok().flatten();
         let ended = child.wait();
         if !ended.as_ref().is_ok_and(|status| status.success()) {
-            let why = complaint.unwrap_or_else(|| format!("看游戏的程序出错了：{ended:?}"));
+            log::warn!("看游戏的程序停了：{ended:?}");
+            let why = complaint.unwrap_or_else(|| "看游戏的程序自己停了".into());
             let _ = tell.send(Err(why));
         }
     });
     Ok(input)
 }
 
-/// 测试里扮演它：`tell [事]` 说一件事，`end []` 看完了，`asked []` 问提过哪些要求。
+/// 测试里扮演它：`tell [事]` 说一件事，`end []` 看完了，`fail [为什么]` 没能看完，`asked []` 问提过哪些要求。
 pub struct Pretend;
 
 impl Fake for Pretend {
@@ -157,8 +158,12 @@ impl Fake for Pretend {
                 let _ = sender.send(Ok(event.to_string()));
             }
             "end" => *sender = unbounded_channel().0,
+            "fail" => {
+                let why = args.first().and_then(JsonValue::as_str);
+                let _ = sender.send(Err(why.ok_or("少了参数")?.into()));
+            }
             "asked" => return Ok(asked.iter().cloned().collect()),
-            _ => return Err("只有 tell、end 和 asked".into()),
+            _ => return Err("只有 tell、end、fail 和 asked".into()),
         }
         Ok(JsonValue::Null)
     }

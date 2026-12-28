@@ -12,6 +12,7 @@ use std::{
 
 use pipewire::{
     channel::{Sender, channel},
+    client::{Client, ClientChangeMask},
     context::ContextRc,
     core::{CoreRc, PW_ID_CORE},
     keys,
@@ -38,6 +39,8 @@ pub struct Now {
     pub microphone: bool,
     /// 声音默认从哪里放出来；看不出来时为 `None`。
     pub sink: Option<Sink>,
+    /// 正在出声的程序，是它们的程序文件名，按字母排。
+    pub playing: Vec<String>,
 }
 
 /// 一个放声音的设备。
@@ -325,7 +328,7 @@ impl Watched {
             ObjectType::Node => {
                 let class = props.get(*keys::MEDIA_CLASS)?.to_owned();
                 let name = props.get(*keys::NODE_NAME).unwrap_or_default().to_owned();
-                let watched = class == RECORDING || class.starts_with(PLAYING);
+                let watched = class == RECORDING || class == SOUNDING || class.starts_with(PLAYING);
                 let part = Part {
                     class,
                     name,
@@ -355,6 +358,8 @@ impl Watched {
                             {
                                 part.passing = props.get("node.virtual") == Some("true");
                                 part.bluetooth = props.get("api.bluez5.address").map(String::from);
+                                part.program = props.get(BINARY).map(String::from);
+                                part.client = props.get("client.id").and_then(|id| id.parse().ok());
                             }
                         });
                     })
@@ -362,6 +367,27 @@ impl Watched {
                 Some(Listened {
                     _listener: Box::new(listener),
                     _subject: Box::new(node),
+                })
+            }
+            ObjectType::Client => {
+                let client: Client = registry.bind(object).ok()?;
+                let watched = self.clone();
+                let listener = client
+                    .add_listener_local()
+                    .info(move |info| {
+                        if !info.change_mask().contains(ClientChangeMask::PROPS) {
+                            return;
+                        }
+                        if let Some(program) = info.props().and_then(|props| props.get(BINARY)) {
+                            watched.change(|graph| {
+                                graph.clients.insert(id, program.to_owned());
+                            });
+                        }
+                    })
+                    .register();
+                Some(Listened {
+                    _listener: Box::new(listener),
+                    _subject: Box::new(client),
                 })
             }
             ObjectType::Metadata if props.get("metadata.name") == Some("default") => {
@@ -395,8 +421,12 @@ fn named(value: &str) -> Option<String> {
 
 /// 正在录音的程序。放大监听这类系统自己内部用的，种类后面还有字，不算。
 const RECORDING: &str = "Stream/Input/Audio";
+/// 正在出声的程序。
+const SOUNDING: &str = "Stream/Output/Audio";
 const PLAYING: &str = "Audio/Sink";
 const MICROPHONE: &str = "Audio/Source";
+/// 程序文件叫什么。经 PulseAudio 接口放的写在声音上，直接连 PipeWire 的只写在程序上。
+const BINARY: &str = "application.process.binary";
 
 /// 设备和程序怎么接在一起。
 #[derive(Default)]
@@ -404,6 +434,8 @@ struct Graph {
     parts: HashMap<u32, Part>,
     /// 声音从哪里到哪里。
     links: HashMap<u32, (u32, u32)>,
+    /// 连着的程序，和它们的程序文件名。
+    clients: HashMap<u32, String>,
     /// 默认从哪里放出来。
     sink: Option<String>,
 }
@@ -416,12 +448,16 @@ struct Part {
     /// 只在设备之间转接，不是谁在说话。
     passing: bool,
     bluetooth: Option<String>,
+    /// 是哪个程序的：它自己写着的程序文件名，和那个程序的编号。
+    program: Option<String>,
+    client: Option<u32>,
 }
 
 impl Graph {
     fn remove(&mut self, id: u32) {
         self.parts.remove(&id);
         self.links.remove(&id);
+        self.clients.remove(&id);
     }
 
     fn now(&self) -> Now {
@@ -432,8 +468,16 @@ impl Graph {
         });
         let sink = (self.parts.values())
             .find(|part| part.class.starts_with(PLAYING) && self.sink.as_ref() == Some(&part.name));
+        let mut playing: Vec<_> = (self.parts.values())
+            .filter(|part| part.class == SOUNDING && part.running)
+            .filter_map(|part| (part.program.as_ref()).or_else(|| self.clients.get(&part.client?)))
+            .cloned()
+            .collect();
+        playing.sort();
+        playing.dedup();
         Now {
             microphone,
+            playing,
             sink: sink.map(|part| Sink {
                 name: part.name.clone(),
                 running: part.running,
@@ -474,10 +518,38 @@ mod tests {
             let graph = Graph {
                 parts: HashMap::from([(1, part(from, true, false)), (2, recording)]),
                 links: HashMap::from([(3, (1, 2))]),
-                sink: None,
+                ..Graph::default()
             };
             assert_eq!(graph.now().microphone, expected, "{from}");
         }
+    }
+
+    #[test]
+    fn who_plays_is_written_on_the_sound_or_on_the_program() {
+        let mut graph = Graph {
+            parts: HashMap::from([
+                (
+                    1,
+                    Part {
+                        program: Some("firefox".into()),
+                        client: Some(8),
+                        ..part(SOUNDING, true, false)
+                    },
+                ),
+                (
+                    2,
+                    Part {
+                        client: Some(9),
+                        ..part(SOUNDING, true, false)
+                    },
+                ),
+            ]),
+            clients: HashMap::from([(8, "pipewire-pulse".into()), (9, "mpv".into())]),
+            ..Graph::default()
+        };
+        assert_eq!(graph.now().playing, ["firefox", "mpv"]);
+        graph.remove(9);
+        assert_eq!(graph.now().playing, ["firefox"]);
     }
 
     #[test]

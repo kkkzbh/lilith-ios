@@ -7,7 +7,7 @@ import type { AppButton, AppInput } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
 import { BotError } from '../bot/client';
 import { type Attachment, drop, upload } from '../bot/outbox';
-import { finish, leave, leftIn } from '../bot/unfinished';
+import { actOf, carryOver, finish, leave, leftIn } from '../bot/unfinished';
 import { type Coming, pick, SOURCES, whyNot } from '../chat/attach';
 import { openPage } from '../routes';
 import { sure } from '../ui/ask';
@@ -86,15 +86,19 @@ export function Form(props: PartProps<'form'>) {
 function Filled(props: PartProps<'form'>) {
     const { at } = props;
     const { desk, path } = at;
-    const act = () => props.block().act;
+    untracked(() => {
+        const form = props.block();
+        if (!form.unsaved) return;
+        for (const { label, value = '' } of form.fields) carryOver(form, label, value);
+    });
     /** 刚填的，上次填到一半的，原来写着的。 */
     const wordsOf = ({ kind, label, value = '' }: AppInput) =>
         desk.words()[slot(path, label)] ??
-        (SECRET.includes(kind) ? null : leftIn(act(), label, value)) ??
+        (SECRET.includes(kind) ? null : leftIn(props.block(), label, value)) ??
         value;
     const fill = ({ kind, label, value = '' }: AppInput, words: string) => {
         desk.words.update((all) => ({ ...all, [slot(path, label)]: words }));
-        if (!SECRET.includes(kind)) leave(act(), label, value, words);
+        if (!SECRET.includes(kind)) leave(props.block(), label, value, words);
     };
     const pictureOf = ({ label }: AppInput) => desk.pictures()[slot(path, label)];
     const filled = () =>
@@ -112,8 +116,9 @@ function Filled(props: PartProps<'form'>) {
     };
     const submit = async () => {
         if (!filled()) return;
-        const { act, fields } = props.block();
-        if (await desk.run(path, SUBMIT, act, () => Promise.all(fields.map(valueOf)))) {
+        const form = props.block();
+        const act = actOf(form);
+        if (await desk.run(path, SUBMIT, act, () => Promise.all(form.fields.map(valueOf)))) {
             desk.forget(path);
             finish(act);
         }

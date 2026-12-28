@@ -174,8 +174,9 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
     /** 正在回话、又没写什么时，发送的位置是停下。 */
     const stoppable = () => now().doing !== null && !begun();
     const tone = () => {
-        if (begun() || written() !== '') return dragging() ? 'taking' : 'mine';
-        return focused() || dragging() ? 'waiting' : 'blank';
+        if (dragging()) return 'taking';
+        if (begun() || written() !== '') return 'mine';
+        return focused() ? 'waiting' : 'blank';
     };
     /** 整行多宽、文字排成一行多宽、现在一共多高。 */
     const [room, natural, tall] = [signal(0), signal(0), signal(untracked(leading))];
@@ -190,6 +191,8 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
     const wanted = () =>
         spread() ? Math.max(leading(), Math.ceil(tall())) + SPREAD_PAD * 2 : oneRow();
     const height = () => Math.min(wanted(), Math.round(roomSize().height * TALLEST));
+    /** 只有一行时，两边的按钮和字对齐：字调大时这一行比按钮高。 */
+    const level = () => (spread() ? 0 : (oneRow() - BUTTON) / 2);
     // 光标在这里也能翻对话；写了很长、框里自己有得翻时归它
     effect(() => {
         if (!platform.desktop || !focused() || wanted() > height()) return;
@@ -276,7 +279,10 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
                             paddingVertical: spread() ? SPREAD_PAD : (oneRow() - leading()) / 2,
                         }}
                     />
-                    <View class="absolute bottom-0" style={{ left: spread() ? -11 : -OUTDENT }}>
+                    <View
+                        class="absolute"
+                        style={{ left: spread() ? -11 : -OUTDENT, bottom: level() }}
+                    >
                         {SOURCES.length > 0 ? (
                             <IconMenu
                                 icon="plus"
@@ -294,7 +300,7 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
                             />
                         )}
                     </View>
-                    <View class="absolute right-0 bottom-0">
+                    <View class="absolute right-0" style={{ bottom: level() }}>
                         <If
                             when={stoppable()}
                             else={

@@ -19,10 +19,10 @@ test('密钥环没解锁时说清楚，解了锁再试一次就接着用，不�
         ...DESKTOP,
         network: { [`GET ${API}/stream*`]: { body: frame(FIRST), open: true } },
     });
-    expect(app.shows('text:密钥环锁着，没有解锁')).toBe(true);
+    await app.waitFor('text:密钥环锁着，没有解锁');
     expect(app.shows('text:连接 Bot')).toBe(false);
     await app.press('text:再试一次');
-    expect(app.shows('text:密钥环锁着，没有解锁')).toBe(true);
+    await app.waitFor('text:密钥环锁着，没有解锁');
 
     await app.fake('vault', 'lock', [false]);
     await app.press('text:再试一次');
@@ -30,11 +30,25 @@ test('密钥环没解锁时说清楚，解了锁再试一次就接着用，不�
     expect(app.requests().some(({ url }) => url.endsWith('/pair'))).toBe(false);
 });
 
+test('密钥环迟迟不回答时窗口照样开着，说在等什么；回答了就接着用', async () => {
+    const before = await paired({}, DESKTOP);
+    await before.fake('vault', 'silence', [true]);
+    const app = await open('./App.tsx', {
+        ...DESKTOP,
+        network: { [`GET ${API}/stream*`]: { body: frame(FIRST), open: true } },
+    });
+    await app.waitFor('text:正在等密钥环解锁…');
+    expect(app.shows('text:连接 Bot')).toBe(false);
+    await app.fake('vault', 'silence', [false]);
+    await app.waitFor('text:在呢');
+});
+
 test('密钥再也读不出来时，问过对方就能重新连接，点开的链接也一样', async () => {
     const before = await paired({}, DESKTOP);
     await before.fake('vault', 'lock', [true]);
     const network = {
         [`POST ${API}/pair`]: { status: 201, body: { key: 'k-2' } },
+        [`DELETE ${API}/device`]: { body: {} },
         [`GET ${API}/stream*`]: { body: frame(FIRST), open: true },
     };
 
@@ -53,6 +67,10 @@ test('密钥再也读不出来时，问过对方就能重新连接，点开的�
     expect(other.dialogs().at(-1)).toMatchObject({ title: '改连 bot.example.com？' });
     // 密钥环还锁着，存不下来：照实说
     await other.waitFor('text:/密钥没存下来/');
+    // 用不上的那台不留在 Bot 的列表里
+    const gone = () => other.requests().filter(({ method }) => method === 'DELETE');
+    await other.waitUntil(() => gone().length === 1);
+    expect(new Headers(gone()[0]!.headers).get('authorization')).toBe('Bearer k-2');
     await other.fake('vault', 'lock', [false]);
     await other.openWithUrl(`lilith://pair?to=${encodeURIComponent(`${BASE}/agent/pair#${CODE}`)}`);
     await other.waitFor('text:在呢');

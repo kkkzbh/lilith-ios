@@ -1,5 +1,5 @@
 /** 并排的几格，点了进去。邻边斜着，后一格往左挪进前一格让出来的地方，中间的空白才是一条。 */
-import { Image, type JSX, Text, View } from 'nsh';
+import { fontScale, Image, type JSX, Text, View } from 'nsh';
 import type { AppBlock, AppTile, AppTileItem } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
 import { picture } from '../bot/downloads';
@@ -99,6 +99,11 @@ function Tile(props: TileProps) {
     /** 一排合起来接上面那条斜线，每格斜一段，后一格从前一格斜到的地方接着往上。 */
     const top = () => props.under / props.count;
     const slopes = (): Slopes => ({ left: left(), right: right(), top: top() });
+    /** 没有放图标的地方：列着好几行，或者字调得很大，图标旁边的字会伸到它上面。 */
+    const crowded = () => {
+        const { items, big } = props.tile;
+        return Boolean(items?.length) || (big !== undefined && fontScale() > 1.3);
+    };
     return (
         <View
             class="flex-1 basis-0"
@@ -134,8 +139,7 @@ function Tile(props: TileProps) {
                     />
                 )}
             </View>
-            {/* 列着好几行时没有放图标的地方 */}
-            <If when={props.tile.items?.length ? null : iconOf(props.tile)}>
+            <If when={crowded() ? null : iconOf(props.tile)}>
                 {(name) => (
                     <View
                         class="absolute"
@@ -207,6 +211,9 @@ function Full(props: {
                 {(big) => (
                     <Text
                         class="text-[34px] leading-[38px] font-extrabold text-foreground"
+                        // 系统的字调大时放不下，就写小一些，几点总看得全
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.4}
                         style={{ numberOfLines: 1, fontVariant: ['tabular-nums'] }}
                     >
                         {big()}
@@ -221,7 +228,8 @@ function Full(props: {
                                 ? 'text-[13px] leading-[19px] font-medium'
                                 : 'text-[15px] leading-[22px] font-semibold group-hover:underline'
                         } ${toneOf(props.tile)}`}
-                        style={{ numberOfLines: 1 }}
+                        // 小格窄，系统的字调大时一行写不下几个字
+                        style={{ numberOfLines: props.low && fontScale() > 1 ? 2 : 1 }}
                     >
                         {line()}
                     </Text>

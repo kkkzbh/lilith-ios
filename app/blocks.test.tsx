@@ -315,6 +315,23 @@ test('提问写着还剩多久，交了马上换成结果，填的地方收起�
     expect(acted(app)).toEqual([{ act: 'login', values: ['2024', ' 空格也算 ', ''] }]);
 });
 
+for (const [how, ahead] of [
+    ['快', -15],
+    ['慢', 15],
+] as const) {
+    test(`剩多久照 Bot 的钟算，这台设备的钟${how}了也一样`, async () => {
+        const there = Date.now() + ahead * 60_000;
+        const card = ask([text('要登录才能查成绩')], { until: there + 9.5 * 60_000 });
+        const app = await paired({
+            [`GET ${API}/stream*`]: {
+                body: frame({ ...FIRST, clock: there, items: [...FIRST.items!, card] }),
+                open: true,
+            },
+        });
+        await app.waitFor('text:等你回应 · 还剩 10 分钟');
+    });
+}
+
 test('不想做的，点一下那行小字就退出去', async () => {
     const cancel: AppBlock = {
         kind: 'buttons',
@@ -374,11 +391,11 @@ test('她做的网页没下载下来时说明原因，能再试', async () => {
         ...NOTHING,
         kind: 'card',
         card: {
-            kind: 'html',
+            kind: 'page',
             title: '倒计时',
             blocks: [],
             html: '/api/app/v1/cards/3',
-        } as AppCard,
+        },
     });
     const app = await paired({
         [`GET ${API}/stream*`]: showing(page),

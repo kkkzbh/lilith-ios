@@ -116,6 +116,29 @@ test('Bot 要看一眼时马上交一段；关掉游戏就告诉它，她接着�
     expect(ended!.play).not.toBe('');
 });
 
+test('看着看着断了，过一会儿接着看；一直断就说为什么，不再试', async () => {
+    const app = await playing();
+    await quiet(app);
+    const ends = () => asked(app, '/watch/end').length;
+    await app.fake('senses', 'fail', ['看游戏的程序自己停了']);
+    await app.clock!.runFor(1_000);
+    expect(ends()).toBe(1);
+    await app.clock!.runFor(2_000);
+    // 没有再说一遍一起玩，看到的照样交给 Bot
+    expect(told(app)).toBe('');
+    await tell(app, seen(1));
+    await app.clock!.runFor(1_000);
+    expect(asked(app, '/watch/looks')).toHaveLength(1);
+
+    await quiet(app);
+    for (let time = 2; time <= 3; time += 1) {
+        await app.fake('senses', 'fail', ['看游戏的程序自己停了']);
+        await app.clock!.runFor(4_000);
+        expect(ends()).toBe(time);
+    }
+    expect(told(app)).toBe('看不到游戏了：看游戏的程序自己停了');
+});
+
 test('她看着游戏说的，对话里也有，不再念一遍', async () => {
     const app = await standing([says(9, LINE, { spoken: true })]);
     await app.window('main').pressClose();

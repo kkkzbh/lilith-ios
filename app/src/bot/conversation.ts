@@ -5,13 +5,15 @@ import type { AppItem, AppPage, AppUpdate } from '../../../src/host/app/contract
 export interface Conversation {
     /** 收到哪里；还没收过时为 null。 */
     readonly cursor: string | null;
+    /** 消息的 `seq` 是从哪里编起的，见约定的 `AppUpdate.origin`；还没收过时为 null。 */
+    readonly origin: string | null;
     /** 按先后排，中间没有缺的。 */
     readonly items: readonly AppItem[];
     /** 更早的还有没有。 */
     readonly more: boolean;
 }
 
-export const EMPTY: Conversation = { cursor: null, items: [], more: false };
+export const EMPTY: Conversation = { cursor: null, origin: null, items: [], more: false };
 
 /**
  * 收下一帧推送。
@@ -19,9 +21,9 @@ export const EMPTY: Conversation = { cursor: null, items: [], more: false };
  * @returns 新的对话。比存着的最早一条还早的不收，否则中间会缺一段；往前翻时自然会拿到。
  */
 export function received(before: Conversation, update: AppUpdate): Conversation {
-    const { cursor, reset, items = [] } = update;
-    if (reset) return { cursor, items, more: reset.more };
-    return { ...placed(before, items), cursor };
+    const { cursor, origin = before.origin, reset, items = [] } = update;
+    if (reset) return { cursor, origin, items, more: reset.more };
+    return { ...placed(before, items), cursor, origin };
 }
 
 /** 放进新的和有变化的几条；收到哪里不变。比存着的最早一条还早的不收，理由同 {@link received}。 */

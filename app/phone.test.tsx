@@ -149,6 +149,35 @@ test('更早的没读到，自己再读几次；都没有就在最上面说明�
     expect(app.shows('text:很早的一句')).toBe(true);
 });
 
+test('更早的没读到，之后对话整个换过、没有更早的了，那一行就不写着了', async () => {
+    const many = Array.from({ length: 30 }, (_, index) =>
+        item(50 + index, { text: index === 29 ? '在呢' : `第 ${index} 句` }),
+    );
+    let connected = 0;
+    const app = await opened(
+        {
+            [`GET ${API}/stream*`]: () => {
+                connected += 1;
+                return connected === 1
+                    ? { body: frame({ ...FIRST, reset: { more: true }, items: many }), open: true }
+                    : { body: frame({ ...FIRST, cursor: 'f.1', boot: 'b2' }), open: true };
+            },
+            [`GET ${API}/items*`]: { error: 'offline' },
+        },
+        { clock: {} },
+    );
+    await app.wheel('id:messages', { y: -20_000 });
+    await app.clock!.runFor(20_000);
+    await app.wheel('id:messages', { y: -20_000 });
+    await app.clock!.runFor(500);
+    expect(app.shows('text:再试一次')).toBe(true);
+    await app.setNetworkState({ kind: 'wifi' });
+    await app.clock!.runFor(1_000);
+    expect(connected).toBe(2);
+    expect(app.shows('text:早')).toBe(true);
+    expect(app.shows('text:再试一次')).toBe(false);
+});
+
 test('点开一个文件，下载好了交给系统看；等不及又点了一下就不打开', async () => {
     const seen: string[] = [];
     const film = { ...PLAN, id: 'p2', name: '录像.mov', url: '/api/app/v1/files/p2' };

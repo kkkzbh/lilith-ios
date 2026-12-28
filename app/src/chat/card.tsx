@@ -18,6 +18,7 @@ import { Outdated, Stack } from '../blocks/blocks';
 import { type BlockHost, type Desk, deskOf } from '../blocks/desk';
 import { Failure } from '../blocks/failure';
 import { act } from '../bot/chat';
+import { botNow } from '../bot/clock';
 import { openInline, openPage, openScreen } from '../routes';
 import { Bubble } from '../ui/bubble';
 import { IconButton } from '../ui/button';
@@ -53,6 +54,7 @@ function stateOf(id: string): CardState {
             const { next } = await act(what, values);
             turns.update((count) => count + 1);
             if (next) openInline(next, null);
+            return true;
         },
         open: (title, inside) => {
             const { blocks, path } = state.seen();
@@ -215,11 +217,13 @@ function Ask(props: { id: string; card: () => AppCard; row: RowOf }) {
     let view: ViewRef | undefined;
     const { desk, turns } = stateOf(untracked(() => props.id));
     useTurns(props.id, turns, () => view, props.row);
-    const now = signal(Date.now());
+    const ticks = signal(0);
+    // 刚连上时，Bot 那里是几点晚一点才知道
+    const now = computed(() => (ticks(), botNow()));
     const waiting = () => props.card().until !== undefined;
     effect(() => {
         if (!waiting()) return;
-        const timer = setInterval(() => now.set(Date.now()), TICK_MS);
+        const timer = setInterval(() => ticks.update((times) => times + 1), TICK_MS);
         return () => clearInterval(timer);
     });
     const minutes = () => Math.ceil(((props.card().until ?? 0) - now()) / 60_000);

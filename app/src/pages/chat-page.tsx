@@ -30,7 +30,7 @@ import { PeekFigure } from '../chat/peek-figure';
 import { SelectText } from '../chat/select-text';
 import { followTurns } from '../chat/turns';
 import { look } from '../place';
-import { chatShown, topPage } from '../routes';
+import { chatShown, latestWanted, topPage } from '../routes';
 import { Halftone } from '../ui/halftone';
 import { Icon } from '../ui/icon';
 import { FADE, makeRoom } from '../ui/motion';
@@ -54,6 +54,9 @@ export function ChatPage() {
     // 自己发了一条，不管翻到哪里都回到底部
     effect(() => {
         if (lastSent()) list?.scrollToEnd({ animated: true });
+    });
+    effect(() => {
+        if (latestWanted() > 0) list?.scrollToEnd({ animated: true });
     });
     // 让出一条时高度直接到位，停在底部的对话再从原来的地方滑过来；翻上去看时留在原处
     const slide = createMotion();
@@ -199,10 +202,12 @@ export function ChatPage() {
                             <>
                                 <If when={row() === rows()[0] ? missedEarlier() : null}>
                                     {(why) => (
-                                        <Missed
-                                            problem={why()}
-                                            onRetry={() => void loadEarlier()}
-                                        />
+                                        <View class={COLUMN}>
+                                            <Missed
+                                                problem={`更早的没读到：${why()}`}
+                                                onRetry={() => void loadEarlier()}
+                                            />
+                                        </View>
                                     )}
                                 </If>
                                 <Message row={row} />

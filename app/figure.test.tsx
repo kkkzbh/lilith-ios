@@ -15,23 +15,37 @@ test('放在窗口的上沿就坐上去，窗口动了跟着走，关了就站�
     await app.press('text:放在 300,505');
     expect([at(app, 'foot'), at(app, 'seat')]).toEqual(['300,500 600', '坐着']);
 
-    await app.fake('desk', 'windows', [[{ ...back, x: 150, y: 420 }]]);
-    await app.waitFor('text:350,420 600');
+    await app.fake('desk', 'windows', [[{ ...back, x: 150, y: 460 }]]);
+    await app.waitFor('text:350,460 600');
     await app.fake('desk', 'windows', [[]]);
     await app.waitFor('text:站着');
-    expect(at(app, 'foot')).toBe('350,420 600');
+    expect(at(app, 'foot')).toBe('350,460 600');
 });
 
-test('坐在顶着屏幕上边的窗口上，坐得稳', async () => {
+test('坐着的窗口最大化了，先站到屏幕下边，还原了再坐回去', async () => {
+    const app = await open('./standing-probe.tsx', DESKTOP);
+    await app.press('text:画好了');
+    await app.fake('desk', 'windows', [[back]]);
+    await app.press('text:拎起来');
+    await app.press('text:放在 300,505');
+    await app.press('text:坐下');
+    await app.press('text:换好了');
+    expect([at(app, 'foot'), at(app, 'seat')]).toEqual(['300,500 600', '坐着']);
+    await app.fake('desk', 'windows', [[{ ...back, x: 0, y: 0, width: 900, height: 700 }]]);
+    await app.waitFor('text:300,1056 600');
+    expect(at(app, 'seat')).toBe('站着');
+    await app.fake('desk', 'windows', [[back]]);
+    await app.waitFor('text:300,500 600');
+    expect(at(app, 'seat')).toBe('坐着');
+});
+
+test('窗口顶着屏幕上边，坐不下，放上去就站在那里，头露在屏幕里', async () => {
     const app = await open('./standing-probe.tsx', DESKTOP);
     await app.press('text:画好了');
     await app.fake('desk', 'windows', [[{ ...back, y: 60 }]]);
     await app.press('text:拎起来');
     await app.press('text:放在 300,60');
-    expect(at(app, 'seat')).toBe('坐着');
-    await app.press('text:坐下');
-    await app.press('text:换好了');
-    expect([at(app, 'foot'), at(app, 'seat')]).toEqual(['300,60 600', '坐着']);
+    expect([at(app, 'foot'), at(app, 'seat')]).toEqual(['300,450 600', '站着']);
 });
 
 test('重新打开时还坐在那个窗口上，窗口挪过也跟得上；没了就站起来', async () => {
@@ -51,6 +65,19 @@ test('重新打开时还坐在那个窗口上，窗口挪过也跟得上；没�
     await again.waitFor('text:站着');
 });
 
+test('存着的位置坏了，就当作没放过，站到屏幕的右下角', async () => {
+    const app = await open('./standing-probe.tsx', DESKTOP);
+    await app.press('text:画好了');
+    const fresh = at(app, 'foot');
+    for (const kept of ['{"out":tr', '{"out":true}']) {
+        const storage = { ...app.storage(), figure: kept };
+        const again = await open('./standing-probe.tsx', { ...DESKTOP, storage });
+        await again.press('text:画好了');
+        expect(at(again, 'foot')).toBe(fresh);
+        expect(again.storage()['figure-broken']).toBe(kept);
+    }
+});
+
 test('拎在手里时滚轮不改大小，窗口不会从手里跳开', async () => {
     const app = await open('./standing-probe.tsx', DESKTOP);
     await app.press('text:画好了');
@@ -59,8 +86,9 @@ test('拎在手里时滚轮不改大小，窗口不会从手里跳开', async ()
     await app.press('text:变大');
     expect(at(app, 'foot')).toBe(before);
     await app.press('text:放在 300,505');
+    // 变大了头要出屏幕的，往下挪一点
     await app.press('text:变大');
-    expect(at(app, 'foot')).toBe('300,505 1080');
+    expect(at(app, 'foot')).toBe('300,612 1080');
 });
 
 test('看不见了才躲到屏幕边上，回来时还在原来的地方', async () => {
@@ -102,11 +130,11 @@ test('拖出屏幕的拉回来一点，下次打开还在那里、还是那么�
     expect(at(app, 'foot')).toBe('30,505 600');
     // 比原大还大时，窗口一次放到最大
     await app.press('text:变大');
-    expect(at(app, 'foot')).toBe('30,505 1080');
+    expect(at(app, 'foot')).toBe('30,612 1080');
 
     const again = await open('./standing-probe.tsx', { ...DESKTOP, storage: app.storage() });
     await again.press('text:画好了');
-    expect(at(again, 'foot')).toBe('30,505 1080');
+    expect(at(again, 'foot')).toBe('30,612 1080');
 });
 
 const skin = '/api/agent/v1/portrait/v1/app/';

@@ -10,12 +10,15 @@
  *
  * - `POST /pair` `{ code, name }`：拿二维码里的配对码换这台设备的密钥，返回 {@link AppPaired}。不用
  *   密钥就能调的只有这一个。
+ * - `DELETE /device`：去掉自己这台设备，密钥从此作废。App 配好对又用不上时调，例如密钥没能存下来。
  * - `GET /stream?cursor=`：SSE，每帧是一个 {@link AppUpdate}。第一帧补上 `cursor` 之后错过的一切，之后
  *   有变化就推。每 25 秒有一行注释，久等不到就是断了。
  * - `GET /items?before=<seq>&limit=`：往前翻，返回 {@link AppPage}。
- * - `GET /news?after=<seq>&sent=&wait=`：App 看不见时问有什么要提醒对方的，返回 {@link AppNews}。`after` 是 App 离开前对话
- *   到哪一条了，`sent` 是那时还在送的消息的编号，用逗号隔开。`wait` 是等到有几句要提醒的再回答，做着的事都做完了、
- *   一直没有新的话时也回答；等的时候每隔一阵有一个空行，回答在最后一行。
+ * - `GET /find?words=&before=<seq>`：更早的里面哪几条写着这段字，返回 {@link AppFound}。
+ * - `GET /news?origin=&after=<seq>&sent=&wait=`：App 看不见时问有什么要提醒对方的，返回 {@link AppNews}。`after` 是 App
+ *   离开前对话到哪一条了，`origin` 是那时的 {@link AppUpdate.origin}，和现在的不一样时从头算；`sent` 是那时还在送的
+ *   消息的编号，用逗号隔开。`wait` 是等到有几句要提醒的再回答，做着的事都做完了、一直没有新的话时也回答；等的时候每隔
+ *   一阵有一个空行，回答在最后一行。
  * - `POST /messages` `{ id, text, files, said? }`：发消息，`id` 由 App 生成，重发不会重复，返回 202 {@link AppAccepted}。
  *   `text` 最长 {@link MESSAGE_CHARS}，再长的当文本文件带上。`said` 是她刚才在 App 里随口说的几句（见 {@link AppScript}），智能体自己还不知道。
  * - `POST /stop`：停下正在回的这一次。
@@ -44,8 +47,8 @@
  * - `POST /watch/end` `{ play }`：游戏关掉了，`play` 见 {@link AppWatched}。
  * - `POST /files`：上传，请求体是文件内容，`content-type` 是类型，`x-file-name` 是 URL 编码的文件名，返回
  *   201 `{ file }`。
- * - `POST /pieces/<编号>?at=&size=`：大文件分几次传，断了能接着传。编号由 App 生成；`at` 是这一段从第几个字节开始，要接在
- *   已经收到的后面，接不上返回 `wrong_place`（409）；`size` 是整份多大。别的和 `POST /files` 一样，返回
+ * - `POST /pieces/<编号>?at=&size=`：大文件分几次传，断了能接着传。编号由 App 生成；`at` 是这一段从第几个字节开始，和
+ *   已经收到的重叠的部分跳过去，中间缺一段返回 `wrong_place`（409）；`size` 是整份多大。别的和 `POST /files` 一样，返回
  *   {@link AppPieces}。`GET /pieces/<编号>` 问收到哪里了。
  * - `GET /files/<id>`、`GET /files/<id>/preview`：原文件，和缩到适合手机看的图片；内容不会变。认得
  *   `Range`，一次要一段。
@@ -80,6 +83,10 @@ export interface AppUpdate {
     readonly cursor: string;
     /** Bot 这一次启动的编号，只在第一帧里有；`POST /act` 再问时要用。 */
     readonly boot?: string;
+    /** Bot 那里现在的时刻，只在第一帧里有：两边的钟不一定一样，到期还有多久要照 Bot 的算。 */
+    readonly clock?: number;
+    /** 消息的 `seq` 是从哪里编起的，只在第一帧里有：Bot 换了数据库就换一个，以前记着的 `seq` 不能再用。 */
+    readonly origin?: string;
     /** 本地存的对话接不上了，全部换成 `items`；`more` 是更早的还有没有。 */
     readonly reset?: { readonly more: boolean };
     /** 新的和有变化的消息，按 `seq` 从小到大。 */
@@ -99,6 +106,12 @@ export interface AppPage {
     readonly items: readonly AppItem[];
     /** 更早的还有没有。 */
     readonly more: boolean;
+}
+
+/** 在更早的对话里找一段字。 */
+export interface AppFound {
+    /** 写着它的消息，从晚到早；不分大小写，只看画成文字的，卡片、图片和文件名不算。 */
+    readonly seqs: readonly number[];
 }
 
 /** 一条消息最长多少个字。 */
@@ -121,8 +134,8 @@ export interface AppNews {
     readonly name: string;
     /** 对话到哪一条了，下次从这里往后问。 */
     readonly seq: number;
-    /** Bot 的消息重新从头编号了，`after` 是以前的：App 记着的那个数不能再用，这里给的都是它没见过的。 */
-    readonly restarted?: true;
+    /** 见 {@link AppUpdate.origin}；和问的时候带的不一样时，这里给的都是 App 没见过的。 */
+    readonly origin: string;
     /** 对方还没看到的，从早到晚。 */
     readonly notices: readonly AppNotice[];
     /** 正在回话，或者有任务在做，多半一会儿还有。 */
@@ -761,6 +774,13 @@ export type AppStep =
           readonly label: string;
           readonly act: string;
           readonly fields: readonly AppInput[];
+          /**
+           * 改的是同一份东西的都一样；`act` 里带着版本，每改一次就变。有它时，填到一半的按它留着，原来的内容变了也接着填，
+           * 照填的时候那个 `act` 交，变没变由 Bot 核对。没有时按 `act` 留着，原来的内容变了就不留。
+           */
+          readonly keep?: string;
+          /** 里面写着的是对方填的，还没存上：没有再动也留着。 */
+          readonly unsaved?: true;
       };
 
 /** 一个文件。 */

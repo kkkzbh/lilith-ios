@@ -30,7 +30,7 @@ use objc2_background_tasks::{BGAppRefreshTaskRequest, BGTask, BGTaskScheduler};
 use objc2_foundation::{
     NSArray, NSData, NSDate, NSError, NSHTTPURLResponse, NSMutableURLRequest, NSNotification,
     NSNotificationCenter, NSNotificationName, NSNumber, NSString, NSURL, NSURLErrorCancelled,
-    NSURLResponse, NSURLSession, NSURLSessionConfiguration, NSURLSessionDelegate,
+    NSURLRequest, NSURLResponse, NSURLSession, NSURLSessionConfiguration, NSURLSessionDelegate,
     NSURLSessionDownloadDelegate, NSURLSessionDownloadTask, NSURLSessionTask,
     NSURLSessionTaskDelegate,
 };
@@ -49,7 +49,7 @@ use tokio::sync::Notify;
 
 use self::island::{Look, Pose};
 use super::{AtWork, Kept, Known, News, Notice, OVER, PRESSED, Ring};
-use crate::{net, vault::Vault};
+use crate::{net, vault};
 
 /// 系统替 App 等着的几个请求，第几个就等到第几句。每个单独一份：一份里的都答了，系统才叫醒 App。
 const WATCHES: [&str; 3] = ["lilith.news.1", "lilith.news.2", "lilith.news.3"];
@@ -343,10 +343,14 @@ struct Account {
 
 /// 问有什么要提醒的，`wait` 是等到第几句才回答，0 是马上。没连着 Bot 时为 `None`。
 fn asking(wait: usize) -> Option<Retained<NSMutableURLRequest>> {
-    let account = Vault::read("account".into()).ok()??;
+    let account = vault::read("account").ok()??;
     let Account { base, key } = serde_json::from_str(&account).ok()?;
-    let (after, sent) = with(|kept| (kept.after(), kept.known.sending.join(",")));
-    let url = format!("{base}/api/app/v1/news?after={after}&sent={sent}&wait={wait}");
+    let (origin, after, sent) = with(|kept| {
+        let origin = kept.known.origin.clone().unwrap_or_default();
+        (origin, kept.after(), kept.known.sending.join(","))
+    });
+    let url =
+        format!("{base}/api/app/v1/news?origin={origin}&after={after}&sent={sent}&wait={wait}");
     let url = NSURL::URLWithString(&NSString::from_str(&url))?;
     let request = NSMutableURLRequest::requestWithURL(&url);
     request.setValue_forHTTPHeaderField(
@@ -420,8 +424,7 @@ fn hear(news: &News) {
     // 她在灵动岛上就在那里说，通知不再另外响一声
     let last = fresh.last().map(|notice| notice.text.clone());
     let (name, next) = (news.name.clone(), news.next);
-    // 离开时没送完的还在路上，也是还有事
-    let busy = news.busy || news.arriving;
+    let busy = news.going();
     DispatchQueue::main().exec_async(move || {
         let there = speak(&name, last.as_deref(), busy);
         for notice in &fresh {
@@ -463,17 +466,16 @@ fn watch() {
     let round = now_ms() as u64;
     line().exec_async(move || {
         for index in 0..WATCHES.len() {
-            wait(index, round, 0);
+            if let Some(request) = asking(index + 1) {
+                wait(&request, index, round, 0);
+            }
         }
     });
 }
 
 /// 请系统等第 `index` 个；`tries` 是前面几次没等到像样的回答，要隔一会儿再去。
-fn wait(index: usize, round: u64, tries: usize) {
-    let Some(request) = asking(index + 1) else {
-        return;
-    };
-    let task = session(WATCHES[index]).downloadTaskWithRequest(&request);
+fn wait(request: &NSURLRequest, index: usize, round: u64, tries: usize) {
+    let task = session(WATCHES[index]).downloadTaskWithRequest(request);
     if let Some(pause) = tries.checked_sub(1).and_then(|before| AGAIN_S.get(before)) {
         task.setEarliestBeginDate(Some(&NSDate::dateWithTimeIntervalSinceNow(*pause)));
     }
@@ -486,6 +488,18 @@ fn mark(task: &NSURLSessionTask) -> Option<(u64, usize)> {
     let text = task.taskDescription()?.to_string();
     let (round, tries) = text.split_once('/')?;
     Some((round.parse().ok()?, tries.parse().ok()?))
+}
+
+/// 问过的一个请求，换一个线程原样再问。
+struct Asked(Retained<NSURLRequest>);
+
+// SAFETY: 系统记着的是抄下来的一份，不会再变。
+unsafe impl Send for Asked {}
+
+impl Asked {
+    fn again(&self) -> &NSURLRequest {
+        &self.0
+    }
 }
 
 /// 没等到像样的回答，还不知道她做得怎么样了：再等，除非对方回来了。
@@ -501,7 +515,12 @@ fn lost(session: &NSURLSession, task: &NSURLSessionTask) {
     if active() || tries >= AGAIN_S.len() {
         return;
     }
-    line().exec_async(move || wait(index, round, tries + 1));
+    // 原样再问：等到第几句是从那时的 `after` 数起的，换成现在的就要多等几句
+    let Some(request) = task.originalRequest() else {
+        return;
+    };
+    let asked = Asked(request);
+    line().exec_async(move || wait(asked.again(), index, round, tries + 1));
 }
 
 /// 看得见了，自己连着，不用再等。App 被系统关掉过的话，这次启动之前交出去的也还在等。
@@ -607,7 +626,7 @@ define_class!(
             let name = session.configuration().identifier();
             let last = name.is_some_and(|name| name.to_string() == WATCHES[WATCHES.len() - 1]);
             // 几个都等到了，事还没做完，接着等；系统可能会拖一拖
-            if last && news.busy && !ACTIVE.load(Ordering::Relaxed) {
+            if last && news.going() && !ACTIVE.load(Ordering::Relaxed) {
                 watch();
             }
         }

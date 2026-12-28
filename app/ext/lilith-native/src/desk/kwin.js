@@ -1,5 +1,5 @@
 // 在 KWin 里运行：把鼠标位置、窗口的位置和叠放次序、对方用着哪个窗口告诉 App。`%1` 换成它的 D-Bus 名字，`%2` 换成它的
-// 进程号。
+// 进程号，`%3` 换成脚本在 KWin 里的名字。
 const tell = (method, ...values) => callDBus('%1', '/desk', 'bot.lilith.Desk', method, ...values);
 
 // 鼠标一直在动时隔一会儿说一次，停下的地方一定说到。
@@ -60,6 +60,19 @@ function turned() {
     const { x, y, width, height } = window.frameGeometry;
     tell('turnTo', window.desktopFileName, String(window.internalId), Math.round(x + width / 2), Math.round(y + height / 2));
 }
+
+// App 被强行结束时来不及撤掉脚本：它的窗口没了，过一会儿问问它还在不在，不在就自己撤掉。
+const check = new QTimer();
+check.interval = 2000;
+check.singleShot = true;
+check.timeout.connect(() => {
+    callDBus('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'NameHasOwner', '%1', (there) => {
+        if (!there) callDBus('org.kde.KWin', '/Scripting', 'org.kde.kwin.Scripting', 'unloadScript', '%3');
+    });
+});
+workspace.windowRemoved.connect((window) => {
+    if (window.pid === %2) check.start();
+});
 
 workspace.windowList().forEach(watch);
 workspace.windowAdded.connect((window) => {

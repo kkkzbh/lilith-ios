@@ -9,9 +9,10 @@ import { type Accessor, batch, computed, effect, signal, Storage, untracked } fr
 import { Window } from 'nsh/desktop';
 import { Desk, type Doing, Ears, Files } from 'lilith-native';
 import type { AppItem, AppLife, AppMoment, AppSpeech } from '../../../src/host/app/contract';
-import { unseenOnes } from '../../../src/host/app/notices';
+import { Unseen } from '../../../src/host/app/notices';
 import { agent, connected, lastSent, link, onNews, replying } from '../bot/chat';
 import { download, picture } from '../bot/downloads';
+import { recall } from '../bot/kept';
 import { besides, wordsIn } from '../bot/words';
 import { away, beside, muted, noteSaid, onDesktop, prefetch, takeSaid } from '../portrait/live';
 import { place } from '../place';
@@ -72,6 +73,10 @@ const told = computed(() => {
     return read !== null && read.src === lifeSrc() ? read.told : null;
 });
 /** 对方能点着和她说的话，和她能戴的配饰。 */
+/** 对方在开会，来的话她先收着。 */
+const discreetNow = signal(false);
+export const discreet = () => discreetNow();
+
 export const topics = () => told()?.topics ?? [];
 export const wardrobe = () => told()?.trinkets ?? {};
 
@@ -117,13 +122,8 @@ const ready = computed(() => here() && sized() && (told() !== null || late()));
 /** 从打开 App 起一直跟着走，在界面的入口里叫一次。 */
 export function startHer(): void {
     void Desk.doing().then((read) => doing.set(read));
-    void Storage.getItem(DIARY).then((stored) =>
-        diary.set({
-            trinkets: {},
-            seenAt: null,
-            days: {},
-            ...(stored === null ? {} : (JSON.parse(stored) as Diary)),
-        }),
+    void recall<Diary>(DIARY, (kept) =>
+        diary.set({ trinkets: {}, seenAt: null, days: {}, ...kept }),
     );
     effect(() => {
         const src = lifeSrc();
@@ -173,30 +173,31 @@ export function startHer(): void {
         here,
         free: () => !mouth?.busy,
         audible: () => !doingNow().watching && !doingNow().meeting,
-        onBegin(game) {
+        onBegin(game, again) {
             life?.setPlaying(true);
             warmUp();
-            tell({ from: 'notice', text: `一起玩《${game}》` });
+            if (!again) tell({ from: 'notice', text: `一起玩《${game}》` });
         },
         onEnd: () => life?.setPlaying(false),
         onSay: ({ id, text }) => tell({ from: 'aside', text, offer: id }),
         onBurst: () => life?.startle(),
         onProblem: (text) => tell({ from: 'notice', text }),
     });
+    const apart = new Unseen();
     let sent = untracked(lastSent);
     effect(() => {
         const id = lastSent();
         if (id === null || id === sent) return;
         sent = id;
+        apart.saidHere();
         untracked(() => addressed(id === toHer));
     });
     effect(() => {
         // 开会时声音会被对面听见
         if (muted() || doingNow().meeting) speaker.silence();
     });
-    const unseenIn = unseenOnes();
     onNews((items, missed) => {
-        const unseen = unseenIn(items);
+        const unseen = apart.among(items);
         if (!missed) return items.forEach(heard);
         const typed = items.findLast(({ side }) => side === 'mine');
         // 都是 Bot 记的时间，只互相比
@@ -232,6 +233,7 @@ function begin(): () => void {
         told: () => told() ?? SILENT,
         pose,
         act: (name) => actNow.set({ name }),
+        onDiscreet: (on) => discreetNow.set(on),
         onExchange,
         onMoment: (moment) => quietly('/moments', moment satisfies AppMoment),
         days,
@@ -251,6 +253,7 @@ function begin(): () => void {
         speaker.hush();
         life = mouth = null;
         actNow.set(null);
+        discreetNow.set(false);
         // 下次出来先站着，不从躲着的地方开始
         pose('stand');
     };

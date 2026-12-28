@@ -32,6 +32,7 @@ export function addressSheet(route: AddressRoute): Sheet {
             const why = await (address.code === null ? move(address.base) : join(address));
             if (why) throw new Error(why.text);
             closePages(...openPages().filter((one) => one === route));
+            return true;
         },
         open() {},
         go() {},

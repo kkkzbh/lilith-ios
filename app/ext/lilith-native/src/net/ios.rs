@@ -50,7 +50,7 @@ struct Job {
     /// 本机的文件没写下。
     broken: Option<std::io::Error>,
     passed: Arc<AtomicU64>,
-    /// 这一次开始以前，前面几段已经传过的。
+    /// 见 [`Sent::before`]。
     before: u64,
     tell: Sender<Result<Reply, Broken>>,
 }
@@ -60,12 +60,15 @@ struct Sent {
     path: PathBuf,
     size: u64,
     passed: Arc<AtomicU64>,
+    /// 前面几段已经传过的；换一份连接重传这一段时，也从这里数起。
+    before: u64,
     copied: bool,
 }
 
 impl Sent {
     async fn of(from: Upload) -> Result<Self, Broken> {
         let (size, passed) = (from.part.end - from.part.start, from.passed.clone());
+        let before = passed.load(Ordering::Relaxed);
         let copied = size != from.file.metadata()?.len();
         let mut path = from.path.clone();
         if copied {
@@ -82,6 +85,7 @@ impl Sent {
             path,
             size,
             passed,
+            before,
             copied,
         })
     }
@@ -181,7 +185,7 @@ fn begin(
         into,
         reply: Reply::default(),
         broken: None,
-        before: passed.load(Ordering::Relaxed),
+        before: from.map_or(0, |from| from.before),
         passed,
         tell,
     };
@@ -214,7 +218,7 @@ fn background() -> &'static Line {
     })
 }
 
-/// 以前打开 App 时交给系统、已经没人等结果的，停下。留着的话系统还会替它们重试，和现在传的抢。
+/// 以前打开 App 时交给系统、已经没人等结果的，停下。留着的话系统还会替它们重试，和现在传的抢，不发了的也会送出去。
 pub async fn alone() {
     let (tell, asked) = oneshot::channel();
     {

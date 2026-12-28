@@ -1,18 +1,30 @@
 /**
  * 对方没在看时，新到的话和到点的提醒发系统通知。
  *
- * 电脑上一直连着，自己发：她站在桌面上时由她自己说，不发；只占一条通知，又来了就换成新的，写着没看到的最后几句，回到窗口就
- * 收走；对方已经在别处看到的不再提醒，见 `unseenOnes`。
+ * 电脑上一直连着，自己发：她站在桌面上时由她自己说，不发；开会时她先收着，照样发，正在共享屏幕的话系统自己会压下来。只占一条
+ * 通知，又来了就换成新的，写着没看到的最后几句，回到窗口、或者由她说了就收走；对方已经在别处看到的不再提醒，见 `Unseen`。
  *
  * 手机上看不见以后 App 就停下了，由系统帮忙，见原生部分的 `away.rs`；这里只告诉它现在到哪一条了、有没有事在做。
  */
 import { announce, computed, effect, lifecycle, Notifications, platform, untracked } from 'nsh';
 import { Away } from 'lilith-native';
-import { noticeOf, unseenOnes } from '../../../src/host/app/notices';
+import { noticeOf, Unseen } from '../../../src/host/app/notices';
 import { out } from '../figure/desktop';
-import { backToChat } from '../routes';
+import { discreet } from '../figure/her';
+import { seeLatest } from '../routes';
 import { account } from './account';
-import { agent, lastSent, latest, loaded, now, onChanged, onNews, owed, unsent } from './chat';
+import {
+    agent,
+    lastSent,
+    latest,
+    loaded,
+    now,
+    onChanged,
+    onNews,
+    origin,
+    owed,
+    unsent,
+} from './chat';
 
 const NOTICE = 'chat';
 /** 通知里最多写这么多句。 */
@@ -26,20 +38,29 @@ export function startNotices(): void {
 
 function fromHere(): void {
     const watching = () => lifecycle() === 'active';
+    /** 由她来说。 */
+    const hers = () => out() && !discreet();
     let unseen: readonly string[] = [];
-    const unseenIn = unseenOnes();
+    const apart = new Unseen();
     onNews((items) => {
-        const missed = unseenIn(items).map(noticeOf);
-        if (watching() || out() || missed.length === 0) return;
+        const missed = apart
+            .among(items)
+            // 到点的提醒，开会时她也说
+            .filter(({ kind }) => !(out() && kind === 'reminder'))
+            .map(noticeOf);
+        if (watching() || hers() || missed.length === 0) return;
         unseen = [...unseen, ...missed].slice(-LINES);
         void show(unseen.join('\n'));
     });
     effect(() => {
-        if (!watching() && !out() && account() !== null) return;
+        if (!watching() && !hers() && account() !== null) return;
         unseen = [];
         void Notifications.close(NOTICE).catch(() => {});
     });
-    Notifications.on('press', backToChat);
+    effect(() => {
+        if (lastSent() !== null) apart.saidHere();
+    });
+    Notifications.on('press', seeLatest);
     ask();
 }
 
@@ -49,6 +70,7 @@ function fromSystem(): void {
         if (!account() || !loaded() || lifecycle() !== 'active') return;
         const { doing, tasks } = now();
         Away.know({
+            origin: origin(),
             seq: latest(),
             sending: [...unsent()],
             busy: doing !== null || tasks.length > 0 || owed(),
@@ -73,7 +95,7 @@ function fromSystem(): void {
     });
     void Away.pressed().then((pressed) =>
         effect(() => {
-            if (pressed() > 0) untracked(backToChat);
+            if (pressed() > 0) untracked(seeLatest);
         }),
     );
     // 第一次说话以后再问：这时才有话要等

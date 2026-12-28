@@ -8,6 +8,7 @@ import { bringLocal, trouble } from '../chat/bring';
 import { FigureBubble } from './bubble';
 import {
     arrived,
+    cramped,
     feet,
     figureSrc,
     grow,
@@ -41,6 +42,7 @@ const Desktop = gpuView<
         posture: string;
         arrived: number;
         held: boolean;
+        cramped: boolean;
         rubbing: boolean;
         poked: number;
         noticed: number;
@@ -70,6 +72,7 @@ const Desktop = gpuView<
         'posture',
         'arrived',
         'held',
+        'cramped',
         'rubbing',
         'poked',
         'noticed',
@@ -156,6 +159,7 @@ function Her(props: { src: string; onWindow: () => void }) {
                 posture={posture()}
                 arrived={arrived()}
                 held={held()}
+                cramped={cramped()}
                 rubbing={touch.rubbing()}
                 poked={touch.poked()}
                 noticed={touch.noticed()}

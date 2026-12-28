@@ -10,7 +10,7 @@ use nsh_gpu::{GpuFrame, wgpu};
 
 use super::{
     body::Body,
-    data::{Figure, Picture, Pixels},
+    data::{Blend, Figure, Picture, Pixels},
     portrait::Manners,
 };
 
@@ -123,12 +123,12 @@ struct Run {
 
 #[derive(Clone, Copy, PartialEq)]
 enum How {
-    Plain,
+    Plain(Blend),
     /// 围出遮罩，和用完擦掉。
     Fence,
     Clear,
     /// 只画在遮罩里面。
-    Fenced,
+    Fenced(Blend),
 }
 
 /// 骨骼坐标怎么换到画面上：原点在哪个像素，一个单位多少像素。
@@ -165,10 +165,11 @@ struct Canvas {
 }
 
 pub struct Painter {
-    plain: wgpu::RenderPipeline,
+    /// 每种叠法各一个，照 [`Blend`] 的次序。
+    plain: [wgpu::RenderPipeline; 2],
     fence: wgpu::RenderPipeline,
     clear: wgpu::RenderPipeline,
-    fenced: wgpu::RenderPipeline,
+    fenced: [wgpu::RenderPipeline; 2],
     sheet: wgpu::BindGroup,
     vertices: wgpu::Buffer,
     corners: wgpu::Buffer,
@@ -236,6 +237,8 @@ impl Painter {
         // 几种画法用同一份贴图和位置
         let (parts, drawn) = (shader(device, PARTS), shared(&drawing));
         let pipeline = |how| parts_pipeline(device, &drawn, &parts, how);
+        let blends =
+            |how: fn(Blend) -> How| [Blend::Over, Blend::Screen].map(|blend| pipeline(how(blend)));
         let compose = shader(device, COMPOSE);
 
         let stride = (size_of::<Strip>() as u32)
@@ -285,10 +288,10 @@ impl Painter {
             }
         });
         Ok(Self {
-            plain: pipeline(How::Plain),
+            plain: blends(How::Plain),
             fence: pipeline(How::Fence),
             clear: pipeline(How::Clear),
-            fenced: pipeline(How::Fenced),
+            fenced: blends(How::Fenced),
             sheet: bind(
                 device,
                 &drawing,
@@ -464,10 +467,10 @@ impl Painter {
                 pass.set_stencil_reference(1);
                 for Run { how, corners } in runs {
                     pass.set_pipeline(match how {
-                        How::Plain => &self.plain,
+                        How::Plain(blend) => &self.plain[*blend as usize],
                         How::Fence => &self.fence,
                         How::Clear => &self.clear,
-                        How::Fenced => &self.fenced,
+                        How::Fenced(blend) => &self.fenced[*blend as usize],
                     });
                     pass.draw_indexed(corners.clone(), 0, 0..1);
                 }
@@ -648,7 +651,7 @@ fn runs(
         corners.extend(more);
         let to = corners.len() as u32;
         match runs.last_mut() {
-            Some(last) if last.how == how && matches!(how, How::Plain | How::Fenced) => {
+            Some(last) if last.how == how && matches!(how, How::Plain(_) | How::Fenced(_)) => {
                 last.corners.end = to;
             }
             _ => runs.push(Run {
@@ -690,9 +693,9 @@ fn runs(
             } else if wanted(slot) {
                 points();
                 let how = if fence.is_some() {
-                    How::Fenced
+                    How::Fenced(part.blend)
                 } else {
-                    How::Plain
+                    How::Plain(part.blend)
                 };
                 let mine = &figure.shape.triangles[place.triangles.clone()];
                 push(
@@ -755,10 +758,13 @@ fn parts_pipeline(
     module: &wgpu::ShaderModule,
     how: How,
 ) -> wgpu::RenderPipeline {
-    let colored = matches!(how, How::Plain | How::Fenced);
+    let blend = match how {
+        How::Plain(blend) | How::Fenced(blend) => Some(blend),
+        How::Fence | How::Clear => None,
+    };
     let face = wgpu::StencilFaceState {
         compare: match how {
-            How::Fenced => wgpu::CompareFunction::Equal,
+            How::Fenced(_) => wgpu::CompareFunction::Equal,
             _ => wgpu::CompareFunction::Always,
         },
         pass_op: match how {
@@ -804,8 +810,17 @@ fn parts_pipeline(
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: COLOR,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: if colored {
+                blend: Some(match blend {
+                    Some(Blend::Screen) => wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            dst_factor: wgpu::BlendFactor::OneMinusSrc,
+                            ..wgpu::BlendComponent::OVER
+                        },
+                        alpha: wgpu::BlendComponent::OVER,
+                    },
+                    _ => wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+                }),
+                write_mask: if blend.is_some() {
                     wgpu::ColorWrites::ALL
                 } else {
                     wgpu::ColorWrites::empty()

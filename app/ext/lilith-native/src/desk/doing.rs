@@ -36,11 +36,22 @@ impl Doing {
         meeting: false,
     };
 
-    /// `app` 是用着的程序的分类，`players` 是在放的各个播放器的分类。
-    pub fn read(app: &[String], players: &[Vec<String>], meeting: bool) -> Self {
+    /// `app` 是用着的程序的分类，`players` 是在放的各个播放器的分类，`sounding` 是正在出声的各个程序的。
+    ///
+    /// 有的播放器不告诉桌面自己在放（mpv 就是），看它出没出声；浏览器出声的可能是别的标签页，不这样看。
+    pub fn read(
+        app: &[String],
+        players: &[Vec<String>],
+        sounding: &[Vec<String>],
+        meeting: bool,
+    ) -> Self {
         let activity = Activity::of(app);
-        let watching = matches!(activity, Some(Activity::Video | Activity::Browsing))
-            && players.iter().any(|one| Activity::of(one) == activity);
+        let same = |one: &Vec<String>| Activity::of(one) == activity;
+        let watching = match activity {
+            Some(Activity::Video) => players.iter().chain(sounding).any(same),
+            Some(Activity::Browsing) => players.iter().any(same),
+            _ => false,
+        };
         Self {
             activity,
             music: players.iter().any(|one| plays_music(one)),
@@ -108,7 +119,7 @@ mod tests {
             ("Game", None),
         ] {
             assert_eq!(
-                Doing::read(&kinds(categories), &[], false).activity,
+                Doing::read(&kinds(categories), &[], &[], false).activity,
                 expected,
                 "{categories}"
             );
@@ -123,7 +134,7 @@ mod tests {
             ("Network;WebBrowser", false),
         ] {
             assert_eq!(
-                Doing::read(&[], &[kinds(player)], false).music,
+                Doing::read(&[], &[kinds(player)], &[], false).music,
                 music,
                 "{player}"
             );
@@ -133,11 +144,20 @@ mod tests {
     #[test]
     fn watching_takes_the_program_in_use_to_be_the_one_playing() {
         let (browser, mpv) = (kinds("Network;WebBrowser"), kinds("AudioVideo;Video"));
-        let watching =
-            |app: &Vec<String>, players: &[Vec<String>]| Doing::read(app, players, false).watching;
+        let watching = |app: &Vec<String>, players: &[Vec<String>]| {
+            Doing::read(app, players, &[], false).watching
+        };
         assert!(watching(&browser, std::slice::from_ref(&browser)));
         assert!(watching(&mpv, &[browser.clone(), mpv.clone()]));
         assert!(!watching(&browser, std::slice::from_ref(&mpv)));
-        assert!(!watching(&kinds("Development"), &[browser]));
+        assert!(!watching(
+            &kinds("Development"),
+            std::slice::from_ref(&browser)
+        ));
+        // 不说自己在放的播放器，出声就是在放；浏览器不算
+        let heard =
+            |app: &Vec<String>| Doing::read(app, &[], std::slice::from_ref(app), false).watching;
+        assert!(heard(&mpv));
+        assert!(!heard(&browser));
     }
 }

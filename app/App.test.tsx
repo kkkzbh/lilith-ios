@@ -460,6 +460,45 @@ test('选了一个选项就发出去', async () => {
     expect(app.enabled('text:周六')).toBe(false);
 });
 
+test('点了选项的回答比推送晚到，以推送的为准', async () => {
+    const choice = item(3, {
+        kind: 'choice',
+        text: '哪天去？',
+        choice: {
+            kind: 'pick',
+            label: '哪天去？',
+            act: 'choices/3',
+            style: 'chips',
+            options: [{ value: '1', label: '周日' }],
+            picked: [],
+        },
+    });
+    const mine = item(4, { side: 'mine', text: '就周日' });
+    const app = await paired({
+        [`GET ${API}/stream*`]: {
+            body: frame({ ...FIRST, items: [...FIRST.items!, choice] }),
+            parts: [
+                {
+                    delay: 1_500,
+                    body: frame({ cursor: 'e.5', items: [mine, item(5, { text: '好' })] }),
+                },
+            ],
+            open: true,
+        },
+        [`POST ${API}/act`]: {
+            // 收下那一刻她还没读到
+            body: { items: [{ ...mine, state: 'unread' }] } satisfies AppActed,
+            delay: 2_500,
+        },
+    });
+    await app.press('text:周日');
+    await app.waitFor('text:好');
+    await app.waitUntil(() => app.requests().some(({ url }) => url === `${API}/act`));
+    await app.wait(2_500);
+    expect(app.shows('text:就周日')).toBe(true);
+    expect(app.shows('text:/未读/')).toBe(false);
+});
+
 test('在 Bot 那边断开了这台设备，就回到扫码', async () => {
     const app = await paired({
         [`GET ${API}/stream*`]: (() => {

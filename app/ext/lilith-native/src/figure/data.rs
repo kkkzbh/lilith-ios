@@ -56,6 +56,19 @@ pub struct Part {
     ways: usize,
     /// 是遮罩时，从它的槽到这个槽，只画在它围起来的地方里面。
     pub mask: Option<usize>,
+    #[serde(default)]
+    pub blend: Blend,
+}
+
+/// 和底下已经画好的怎么叠。
+#[derive(Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Blend {
+    /// 盖住。
+    #[default]
+    Over,
+    /// 只加亮：红、绿、蓝各画一份，叠起来才是本来的颜色。
+    Screen,
 }
 
 #[derive(Deserialize)]

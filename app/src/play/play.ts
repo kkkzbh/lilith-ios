@@ -59,8 +59,8 @@ export interface Play {
     finished(): void;
     /** Bot 要现在的画面。 */
     show(): void;
-    /** 看完、也告诉 Bot 之后完成。 */
-    readonly done: Promise<void>;
+    /** 看完、也告诉 Bot 之后完成；没能好好看完时是为什么，好好看完的是 null。 */
+    readonly done: Promise<string | null>;
 }
 
 /** 开始一次。 */
@@ -106,7 +106,8 @@ export function startPlay(options: PlayOptions): Play {
         aside.drop();
     };
 
-    async function run(): Promise<void> {
+    async function run(): Promise<string | null> {
+        let broken: string | null = null;
         try {
             for (;;) {
                 const line = await eyes.next();
@@ -123,7 +124,7 @@ export function startPlay(options: PlayOptions): Play {
                 else hush();
             }
         } catch (error) {
-            options.onProblem(`看不到游戏了：${String(error)}`);
+            broken = error instanceof Error ? error.message : String(error);
         }
         hush();
         await Promise.all(looks);
@@ -132,6 +133,7 @@ export function startPlay(options: PlayOptions): Play {
         } catch {
             // Bot 没开、这台设备刚被断开时不要紧，它自己也会发现不看了
         }
+        return broken;
     }
 
     return {

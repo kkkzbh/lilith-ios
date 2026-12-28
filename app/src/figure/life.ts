@@ -83,6 +83,8 @@ export interface LifeOptions {
     readonly mouth: Mouth;
     /** 她会不会这种姿势。 */
     readonly can: (posture: string) => boolean;
+    /** 对方在开会，来的话先收着不说（`true`），或者不用收着了；常常叫，不一定变了。 */
+    readonly onDiscreet: (on: boolean) => void;
     /** 平时说的话。 */
     readonly told: () => Pick<AppLife, 'looks' | 'lines' | 'topics'>;
     /** 换成一个姿势。 */
@@ -395,13 +397,15 @@ export class Life {
     private settle(): void {
         const answering = this.now() - this.talkedAt < ANSWERING;
         // 玩游戏时常用手柄、开语音，这两样都不说明不方便
-        const inconvenient =
-            !this.playing && (this.around.away || (this.around.meeting && !answering));
+        const meeting = !this.playing && this.around.meeting && !answering;
+        const inconvenient = meeting || (!this.playing && this.around.away);
         const released = this.options.mouth.hold(!this.shown || inconvenient);
+        this.options.onDiscreet(meeting);
         if (released) this.asleep = false;
-        if (this.lifted || !this.shown) return;
+        if (this.lifted) return;
         const wanted = this.wanted();
-        const posture = this.options.can(wanted) ? wanted : 'stand';
+        // 还没画出来时不知道做不做得到，先照该有的来：夜里一出来就穿着睡衣，不当着面换
+        const posture = !this.shown || this.options.can(wanted) ? wanted : 'stand';
         if (posture === this.posture) return;
         this.posture = posture;
         this.options.pose(posture);

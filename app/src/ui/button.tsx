@@ -81,7 +81,7 @@ export function Button(props: {
             }`}
         >
             <Text
-                class={`text-[16px] font-semibold ${props.quiet ? 'text-primary' : 'text-primary-foreground'}`}
+                class={`text-center text-[16px] font-semibold ${props.quiet ? 'text-primary' : 'text-primary-foreground'}`}
             >
                 {props.label}
             </Text>

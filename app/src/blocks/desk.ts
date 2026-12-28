@@ -9,8 +9,8 @@ import { feel } from '../ui/feel';
 
 /** 点了之后交给谁做。同一串内容一直用同一个对象，填着的内容按它存。 */
 export interface BlockHost {
-    /** 做一件事；没做成时抛出，消息可以直接给人看。 */
-    act(act: string, values: readonly string[]): Promise<void>;
+    /** 做一件事，返回做成了没有；没做成、而且有地方说时抛出，消息可以直接给人看。 */
+    act(act: string, values: readonly string[]): Promise<boolean>;
     /** 就地打开按钮里带的内容，或者一份太长的列表。 */
     open(title: string, blocks: readonly AppBlock[]): void;
     /** 打开一页。 */
@@ -101,9 +101,9 @@ export class Desk {
         });
         const timer = setTimeout(() => this.late.set(true), SLOW_MS);
         try {
-            await this.host.act(act, await values());
-            feel.done();
-            return true;
+            const done = await this.host.act(act, await values());
+            if (done) feel.done();
+            return done;
         } catch (error) {
             this.failed.set({ block, which, page, why: (error as Error).message });
             feel.failed();

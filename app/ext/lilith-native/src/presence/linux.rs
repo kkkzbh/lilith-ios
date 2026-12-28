@@ -23,7 +23,7 @@ const AWAY_AFTER: u32 = 60_000;
 /// 一直听着，对方离开和回来时叫 `tell`；桌面不支持，或者连接断了，就是说不上来。
 pub fn follow(tell: impl Fn(Whereabouts) + Send + 'static) {
     thread::spawn(move || {
-        let desk = Desk(Box::new(tell));
+        let desk = Desk::new(tell);
         let error = match Connection::connect_to_env() {
             Ok(connection) => listen(&connection, desk),
             Err(error) => error.to_string(),
@@ -35,7 +35,7 @@ pub fn follow(tell: impl Fn(Whereabouts) + Send + 'static) {
 /// 听到连接断了为止，返回原因。
 fn listen(connection: &Connection, mut desk: Desk) -> String {
     let Err(error) = hear(connection, &mut desk);
-    (desk.0)(Whereabouts::Unsupported);
+    desk.now(Whereabouts::Unsupported);
     error.to_string()
 }
 
@@ -46,28 +46,72 @@ fn hear(
     let (globals, mut queue) = registry_queue_init::<Desk>(connection)?;
     let handle = queue.handle();
     let seat: WlSeat = globals.bind(&handle, 1..=1, ())?;
-    let notifier: ExtIdleNotifierV1 = globals.bind(&handle, 1..=1, ())?;
-    notifier.get_idle_notification(AWAY_AFTER, &seat, &handle, ());
-    (desk.0)(Whereabouts::Here);
+    let notifier: ExtIdleNotifierV1 = globals.bind(&handle, 1..=2, ())?;
+    let ask = || notifier.get_idle_notification(AWAY_AFTER, &seat, &handle, Told::Idle);
+    let mut idle = ask();
+    if notifier.version() >= 2 {
+        notifier.get_input_idle_notification(AWAY_AFTER, &seat, &handle, Told::Input);
+    }
+    desk.now(Whereabouts::Here);
     loop {
         queue.blocking_dispatch(desk)?;
+        // 离开以后才有程序不让桌面算空闲的，那一份通知就不再说人回来了：重新要一份
+        if std::mem::take(&mut desk.stuck) {
+            idle.destroy();
+            idle = ask();
+        }
     }
 }
 
-struct Desk(Box<dyn Fn(Whereabouts)>);
+/// 桌面说的两种停下来：`Idle` 在放视频、开会时（有程序不让桌面算空闲）不算；`Input` 只看键盘鼠标。
+#[derive(Clone, Copy)]
+enum Told {
+    Idle,
+    Input,
+}
 
-impl Dispatch<ExtIdleNotificationV1, ()> for Desk {
+struct Desk {
+    tell: Box<dyn Fn(Whereabouts)>,
+    away: bool,
+    /// 键盘鼠标又动了，桌面却还没说人回来了。
+    stuck: bool,
+}
+
+impl Desk {
+    fn new(tell: impl Fn(Whereabouts) + 'static) -> Self {
+        Self {
+            tell: Box::new(tell),
+            away: false,
+            stuck: false,
+        }
+    }
+
+    fn now(&mut self, whereabouts: Whereabouts) {
+        self.away = whereabouts == Whereabouts::Away;
+        (self.tell)(whereabouts);
+    }
+}
+
+impl Dispatch<ExtIdleNotificationV1, Told> for Desk {
     fn event(
         desk: &mut Self,
         _: &ExtIdleNotificationV1,
         event: <ExtIdleNotificationV1 as Proxy>::Event,
-        _: &(),
+        told: &Told,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        match event {
-            ext_idle_notification_v1::Event::Idled => (desk.0)(Whereabouts::Away),
-            ext_idle_notification_v1::Event::Resumed => (desk.0)(Whereabouts::Here),
+        use ext_idle_notification_v1::Event::{Idled, Resumed};
+        match (told, event) {
+            (Told::Idle, Idled) => desk.now(Whereabouts::Away),
+            (Told::Idle, Resumed) if desk.away => {
+                desk.stuck = false;
+                desk.now(Whereabouts::Here);
+            }
+            (Told::Input, Resumed) if desk.away => {
+                desk.stuck = true;
+                desk.now(Whereabouts::Here);
+            }
             _ => {}
         }
     }
@@ -107,9 +151,12 @@ mod tests {
 
     use super::*;
 
-    /// 假的桌面，记下谁要听、停多久算离开。
+    /// 假的桌面，记下要听哪些、停多久算离开。
     #[derive(Default)]
-    struct Fake(Option<(Notification, u32)>);
+    struct Fake {
+        idle: Vec<(Notification, u32)>,
+        input: Option<Notification>,
+    }
 
     impl<R: Resource + 'static> GlobalDispatch<R, ()> for Fake
     where
@@ -137,8 +184,14 @@ mod tests {
             _: &DisplayHandle,
             init: &mut DataInit<'_, Self>,
         ) {
-            if let notifier::Request::GetIdleNotification { id, timeout, .. } = request {
-                fake.0 = Some((init.init(id, ()), timeout));
+            match request {
+                notifier::Request::GetIdleNotification { id, timeout, .. } => {
+                    fake.idle.push((init.init(id, ()), timeout));
+                }
+                notifier::Request::GetInputIdleNotification { id, .. } => {
+                    fake.input = Some(init.init(id, ()));
+                }
+                _ => {}
             }
         }
     }
@@ -173,7 +226,7 @@ mod tests {
         let (told, telling) = channel();
         thread::spawn(move || {
             let connection = Connection::from_socket(ours).unwrap();
-            let desk = Desk(Box::new(move |now| told.send(now).unwrap()));
+            let desk = Desk::new(move |now| told.send(now).unwrap());
             listen(&connection, desk);
         });
         let next = move || telling.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -203,8 +256,9 @@ mod tests {
         let (mut display, next) = connect();
         display.handle().create_global::<Fake, Seat, ()>(1, ());
         display.handle().create_global::<Fake, Notifier, ()>(1, ());
-        let (notification, after) =
-            serve(&mut display, &mut Fake::default(), |fake| fake.0.clone());
+        let (notification, after) = serve(&mut display, &mut Fake::default(), |fake| {
+            fake.idle.first().cloned()
+        });
         assert_eq!(after, AWAY_AFTER);
         assert_eq!(next(), Whereabouts::Here);
         notification.idled();
@@ -215,6 +269,33 @@ mod tests {
         assert_eq!(next(), Whereabouts::Here);
         drop((notification, display));
         assert_eq!(next(), Whereabouts::Unsupported, "桌面没了");
+    }
+
+    /// 离开以后有视频开始放，桌面就不再说人回来了；键盘鼠标一动还是知道，之后也还知道又离开了。
+    #[test]
+    fn coming_back_is_noticed_while_a_video_keeps_the_desktop_from_idling() {
+        let (mut display, next) = connect();
+        display.handle().create_global::<Fake, Seat, ()>(1, ());
+        display.handle().create_global::<Fake, Notifier, ()>(2, ());
+        let mut fake = Fake::default();
+        let (idle, input) = serve(&mut display, &mut fake, |fake| {
+            Some((fake.idle.first()?.0.clone(), fake.input.clone()?))
+        });
+        assert_eq!(next(), Whereabouts::Here);
+        idle.idled();
+        input.idled();
+        display.flush_clients().unwrap();
+        assert_eq!(next(), Whereabouts::Away);
+        input.resumed();
+        display.flush_clients().unwrap();
+        assert_eq!(next(), Whereabouts::Here);
+        let again = serve(&mut display, &mut fake, |fake| {
+            fake.idle.get(1).map(|(again, _)| again.clone())
+        });
+        assert!(!idle.is_alive(), "旧的那份不要了");
+        again.idled();
+        display.flush_clients().unwrap();
+        assert_eq!(next(), Whereabouts::Away);
     }
 
     #[test]

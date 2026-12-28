@@ -79,6 +79,7 @@ const play = played.startPlay({
     onBurst: () => say('吓一跳'),
     onProblem: (problem) => say(`！${problem}`),
 });
-await play.done;
+const broken = await play.done;
+if (broken) say(`！看不到了：${broken}`);
 await ask(`${devices}/${device.id}`, null, null, 'DELETE');
 process.exit();

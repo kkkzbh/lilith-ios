@@ -3045,6 +3045,21 @@ index 8deab48ba..c54eaace2 100644
  }
  
  impl WindowState {
+diff --git a/crates/nsh-core/src/element/ambient.rs b/crates/nsh-core/src/element/ambient.rs
+index 1cd986ec2..ee065b9df 100644
+--- a/crates/nsh-core/src/element/ambient.rs
++++ b/crates/nsh-core/src/element/ambient.rs
+@@ -545,8 +545,8 @@ pub fn wake_count() -> u32 {
+ /// [`CellularData::Restricted`](crate::platform::CellularData::Restricted)
+ /// points the user to the system's settings instead of retrying. iOS and
+ /// macOS follow the system's path monitor, Android its default network,
+-/// the web `navigator.onLine` and `navigator.connection`; elsewhere it
+-/// stays [`NetworkKind::Unknown`](crate::platform::NetworkKind::Unknown),
++/// Linux NetworkManager's primary connection, the web `navigator.onLine`
++/// and `navigator.connection`; elsewhere it stays [`NetworkKind::Unknown`](crate::platform::NetworkKind::Unknown),
+ /// which counts as online.
+ pub fn network() -> Network {
+     env(|e| e.network)
 diff --git a/crates/nsh-core/src/element/desktop.rs b/crates/nsh-core/src/element/desktop.rs
 index 3d582310e..22649f6ce 100644
 --- a/crates/nsh-core/src/element/desktop.rs
@@ -7346,6 +7361,19 @@ index 93bb7254c..4e0acd33a 100644
  }
  
  /** A hidden title bar's area, in points. */
+diff --git a/crates/nsh-js/src/env.rs b/crates/nsh-js/src/env.rs
+index 78e7c203d..561e07b67 100644
+--- a/crates/nsh-js/src/env.rs
++++ b/crates/nsh-js/src/env.rs
+@@ -1419,7 +1419,7 @@ pub(crate) const DEVICE_EXPORTS: &[Item] = &[
+         "network",
+         Export::Value(|cx| accessor(cx, Part::Network)),
+         Ts::value(
+-            "How the device reaches the network now (reactive): whether it is\n`online`, the `kind` of link its default route takes, whether that link\nis `expensive` or `constrained` (Low Data Mode, Data Saver), and on iOS\nwhether the user lets the app use cellular data (`cellularData`). An\neffect that reads it runs again when the route changes: a request that\nfailed offline waits for `online` and tries again at once, one refused\nwhile `cellularData` is `\"restricted\"` points the user to the system's\nsettings. iOS and macOS follow the system's path monitor, Android its\ndefault network, the web `navigator.onLine` and `navigator.connection`;\nelsewhere `kind` stays `\"unknown\"`, which counts as online.",
++            "How the device reaches the network now (reactive): whether it is\n`online`, the `kind` of link its default route takes, whether that link\nis `expensive` or `constrained` (Low Data Mode, Data Saver), and on iOS\nwhether the user lets the app use cellular data (`cellularData`). An\neffect that reads it runs again when the route changes: a request that\nfailed offline waits for `online` and tries again at once, one refused\nwhile `cellularData` is `\"restricted\"` points the user to the system's\nsettings. iOS and macOS follow the system's path monitor, Android its\ndefault network, Linux NetworkManager's primary connection, the web\n`navigator.onLine` and `navigator.connection`; elsewhere `kind` stays `\"unknown\"`, which counts as online.",
+             "Accessor<NetworkState>",
+         ),
+     ),
 diff --git a/crates/nsh-js/src/window.rs b/crates/nsh-js/src/window.rs
 index 131e461c7..5779f3759 100644
 --- a/crates/nsh-js/src/window.rs
@@ -10846,10 +10874,10 @@ index c451d84b1..bbcef8e3f 100644
 +    }
  }
 diff --git a/crates/nsh-platform-linux/src/app.rs b/crates/nsh-platform-linux/src/app.rs
-index fa955526d..f33c61948 100644
+index fa955526d..3cbc05ab1 100644
 --- a/crates/nsh-platform-linux/src/app.rs
 +++ b/crates/nsh-platform-linux/src/app.rs
-@@ -644,8 +644,8 @@ fn quit_application(app: &gtk::Application) {
+@@ -644,13 +644,17 @@ fn quit_application(app: &gtk::Application) {
  pub fn run_app(source: AppSource, mut options: AppOptions) -> glib::ExitCode {
      let dev_host = source.is_dev_server();
      options.notifications = true;
@@ -10859,7 +10887,16 @@ index fa955526d..f33c61948 100644
      skip_idle_portal();
      // X11's WM_CLASS comes from the program name: the app's id, as the
      // `StartupWMClass` of the `.desktop` file `nsh package` writes (Wayland's
-@@ -884,6 +884,9 @@ pub fn run_app(source: AppSource, mut options: AppOptions) -> glib::ExitCode {
+     // app id is the application id).
+     glib::set_prgname(Some(&options.app_id));
++    // What the system's volume mixer calls its sound: the id otherwise.
++    if !options.title.is_empty() {
++        glib::set_application_name(&options.title);
++    }
+     // An app that opens URLs runs once: a second launch hands its URL to
+     // the first (GApplication's `open`) and ends.
+     let links = !options.schemes.is_empty() || !options.file_types.is_empty();
+@@ -884,6 +888,9 @@ pub fn run_app(source: AppSource, mut options: AppOptions) -> glib::ExitCode {
          if !held && !present {
              crate::window::launch_hidden(&view.surface);
          }
@@ -10869,7 +10906,7 @@ index fa955526d..f33c61948 100644
          match app_of {
              Ok(app) => view.load(app),
              #[cfg(feature = "dev")]
-@@ -896,7 +899,7 @@ pub fn run_app(source: AppSource, mut options: AppOptions) -> glib::ExitCode {
+@@ -896,7 +903,7 @@ pub fn run_app(source: AppSource, mut options: AppOptions) -> glib::ExitCode {
          // installing GTK style sheets, environment watchers, and the GPU
          // renderer in parallel with the engine's first commit.
          crate::system::finish_watch_environment(&view.surface);
@@ -10878,7 +10915,7 @@ index fa955526d..f33c61948 100644
              prepare_renderer();
          }
          install_shortcuts(app, &window, &view.surface);
-@@ -938,26 +941,35 @@ thread_local! {
+@@ -938,26 +945,35 @@ thread_local! {
  /// GPU device (Vulkan's instance and device, or EGL's display) is the
  /// costliest part of realizing a window, ~15 ms of a cold start, and GDK
  /// keeps it per display, so the first window then realizes in ~2 ms. The
@@ -10923,7 +10960,7 @@ index fa955526d..f33c61948 100644
          _ => &[],
      };
      for &vulkan in candidates {
-@@ -973,11 +985,22 @@ fn prepare_renderer() {
+@@ -973,11 +989,22 @@ fn prepare_renderer() {
          let Ok(renderer) = glib::Object::with_type(ty).downcast::<gtk::gsk::Renderer>() else {
              continue;
          };
@@ -10949,7 +10986,7 @@ index fa955526d..f33c61948 100644
  }
  
  /// Lets go of [`prepare_renderer`]'s surfaceless renderer once the first real
-@@ -990,23 +1013,6 @@ pub(crate) fn release_prepared_renderer() {
+@@ -990,23 +1017,6 @@ pub(crate) fn release_prepared_renderer() {
      }
  }
  
@@ -10973,7 +11010,7 @@ index fa955526d..f33c61948 100644
  /// Keeps GTK off the desktop portal for the run when none runs at start.
  /// GTK asks the portal synchronously while it starts (its settings, the
  /// version of the interfaces it registers the app id with and watches the
-@@ -1089,7 +1095,7 @@ fn fill_data_dirs() {
+@@ -1089,7 +1099,7 @@ fn fill_data_dirs() {
      };
      // SAFETY: called before GTK starts, while this thread is the process'
      // only one reading the environment (the engine and the dev client start
@@ -10982,7 +11019,7 @@ index fa955526d..f33c61948 100644
      unsafe { std::env::set_var("XDG_DATA_DIRS", dirs) };
  }
  
-@@ -1319,6 +1325,58 @@ mount(() => {
+@@ -1319,6 +1329,58 @@ mount(() => {
          });
      }
  
@@ -11042,7 +11079,7 @@ index fa955526d..f33c61948 100644
      fn only_dev_server_sources_count_as_dev_hosts() {
          assert!(!AppSource::Bundle(Bundle::source(String::new())).is_dev_server());
 diff --git a/crates/nsh-platform-linux/src/audio.rs b/crates/nsh-platform-linux/src/audio.rs
-index d3cd13aa0..8774cd730 100644
+index d3cd13aa0..62d08d9a5 100644
 --- a/crates/nsh-platform-linux/src/audio.rs
 +++ b/crates/nsh-platform-linux/src/audio.rs
 @@ -1,17 +1,16 @@
@@ -11122,7 +11159,7 @@ index d3cd13aa0..8774cd730 100644
  impl Speaker {
      /// Decodes `bytes` off the main thread, then keeps the sound and
      /// reports its load, unless it was unloaded (or the surface closed) in
-@@ -219,20 +207,26 @@ struct Player {
+@@ -219,22 +207,32 @@ struct Player {
      id: u32,
      file: Option<gio::File>,
      /// Whether the source is an `http(s)` URL (its failures are the
@@ -11148,14 +11185,20 @@ index d3cd13aa0..8774cd730 100644
      loaded: Cell<bool>,
      failed: Cell<bool>,
      buffering: Cell<bool>,
++    /// The source has too little data to play on, or to begin.
++    short: Cell<bool>,
      /// A play waits for the load.
      wants_play: Cell<bool>,
 -    /// A seek waits for the load: GTK seeks only a prepared stream.
 +    /// A seek waits for the load.
      seek_to: Cell<Option<Duration>>,
      playing: Cell<bool>,
++    /// It plays once it has the data to begin: that is not reported yet.
++    silent: Cell<bool>,
  }
-@@ -254,9 +248,11 @@ impl Player {
+ 
+ impl Player {
+@@ -254,15 +252,19 @@ impl Player {
              file,
              control,
              settings: Cell::new(settings),
@@ -11170,7 +11213,15 @@ index d3cd13aa0..8774cd730 100644
              loaded: Cell::new(false),
              failed: Cell::new(false),
              buffering: Cell::new(false),
-@@ -281,6 +277,7 @@ impl Player {
++            short: Cell::new(false),
+             wants_play: Cell::new(false),
+             seek_to: Cell::new(None),
+             playing: Cell::new(false),
++            silent: Cell::new(false),
+         });
+         if player.file.is_none() {
+             player.fail(
+@@ -281,6 +283,7 @@ impl Player {
          if self.failed.replace(true) {
              return;
          }
@@ -11178,7 +11229,7 @@ index d3cd13aa0..8774cd730 100644
          self.playing.set(false);
          self.wants_play.set(false);
          self.set_buffering(false);
-@@ -293,142 +290,199 @@ impl Player {
+@@ -293,142 +296,212 @@ impl Player {
          }
      }
  
@@ -11220,7 +11271,14 @@ index d3cd13aa0..8774cd730 100644
 -                if let Some(this) = weak.upgrade() {
 -                    this.prepared();
 -                }
--            }
++        let Some(file) = &self.file else { return };
++        let (uri, path) = (file.uri(), file.path());
++        let opened = gio::spawn_blocking(move || {
++            // GStreamer says of a file it cannot open only that it failed.
++            if let Some(path) = path {
++                std::fs::File::open(&path)
++                    .map_err(|e| (AudioError::Decode, format!("{}: {e}", path.display())))?;
+             }
 -        }));
 -        handlers.push(stream.connect_ended_notify({
 -            let weak = weak.clone();
@@ -11245,14 +11303,7 @@ index d3cd13aa0..8774cd730 100644
 -                    stream.set_playing(false);
 -                    this.fail(kind, &media_error(err.message()));
 -                }
-+        let Some(file) = &self.file else { return };
-+        let (uri, path) = (file.uri(), file.path());
-+        let opened = gio::spawn_blocking(move || {
-+            // GStreamer says of a file it cannot open only that it failed.
-+            if let Some(path) = path {
-+                std::fs::File::open(&path)
-+                    .map_err(|e| (AudioError::Decode, format!("{}: {e}", path.display())))?;
-             }
+-            }
 -        }));
 -        *self.handlers.borrow_mut() = handlers;
 -        *self.stream.borrow_mut() = Some(stream.clone());
@@ -11327,6 +11378,12 @@ index d3cd13aa0..8774cd730 100644
 -        // plug-in for them; the error follows.
 -        if !stream.has_audio() {
 -            return;
++        if let Event::Buffering(short) = event {
++            // A file is there.
++            self.short.set(short && self.network);
+         }
+-        self.loaded.set(true);
+-        self.set_buffering(false);
 +        let known = match event {
 +            // GStreamer tells of a source without streams when it has no
 +            // plug-in for them; the error follows.
@@ -11341,8 +11398,7 @@ index d3cd13aa0..8774cd730 100644
 +        };
 +        if known && !self.loaded.replace(true) {
 +            self.loaded();
-         }
--        self.loaded.set(true);
++        }
 +        match event {
 +            Event::Info(_) => {}
 +            Event::Position(position) => {
@@ -11351,10 +11407,12 @@ index d3cd13aa0..8774cd730 100644
 +                    self.report(AudioEvent::Progress { position, duration });
 +                }
 +            }
-+            // A file is there.
-+            Event::Buffering(buffering) => {
-+                if self.network && self.playing.get() {
-+                    self.set_buffering(buffering);
++            Event::Buffering(_) => {
++                if self.playing.get() {
++                    self.set_buffering(self.short.get());
++                    if !self.short.get() && self.silent.replace(false) {
++                        self.report(AudioEvent::Playing);
++                    }
 +                }
 +            }
 +            Event::Ended => self.ended(),
@@ -11372,7 +11430,8 @@ index d3cd13aa0..8774cd730 100644
 +    /// The source loaded: a seek and a play that waited for it.
 +    fn loaded(&self) {
 +        self.stop_waiting();
-         self.set_buffering(false);
++        let plays = self.wants_play.replace(false);
++        self.set_buffering(plays && self.short.get());
          self.report(AudioEvent::Load {
 -            duration: micros(stream.duration()),
 +            duration: self.duration(),
@@ -11385,8 +11444,9 @@ index d3cd13aa0..8774cd730 100644
 -            self.seek(&stream, position);
 +            self.seek(position);
          }
-         if self.wants_play.replace(false) {
+-        if self.wants_play.replace(false) {
 -            self.start(&stream);
++        if plays {
 +            self.start();
          }
      }
@@ -11432,19 +11492,26 @@ index d3cd13aa0..8774cd730 100644
 +        }
 +    }
 +
-+    /// Plays a loaded source, from its start when it had ended.
++    /// Plays a loaded source, from its start when it had ended; one that has
++    /// too little data yet as soon as it has.
 +    fn start(&self) {
 +        self.with_play(Play::play);
          self.playing.set(true);
-         self.report(AudioEvent::Playing);
+-        self.report(AudioEvent::Playing);
++        self.silent.set(self.short.get());
++        if self.short.get() {
++            self.set_buffering(true);
++        } else {
++            self.report(AudioEvent::Playing);
++        }
      }
  
 -    /// A stream that does not loop reached its end.
      fn ended(&self) {
 -        if self.settings.get().looped || !self.playing.replace(false) {
 +        if !self.playing.get() {
-+            return;
-+        }
+             return;
+         }
 +        // From the start a seek, which keeps the rate; a source that cannot
 +        // seek is loaded once more to play again.
 +        let seekable = self.seekable();
@@ -11456,8 +11523,8 @@ index d3cd13aa0..8774cd730 100644
 +                    play.play();
 +                }
 +            });
-             return;
-         }
++            return;
++        }
 +        if seekable {
 +            // It lets go of the output, and a seek stays silent: the end left
 +            // it playing. Back at its start, where the rate is the normal one.
@@ -11473,7 +11540,7 @@ index d3cd13aa0..8774cd730 100644
          if let Some(duration) = self.duration() {
              self.report(AudioEvent::Progress {
                  position: duration,
-@@ -440,77 +494,76 @@ impl Player {
+@@ -440,77 +513,78 @@ impl Player {
  
      fn apply(self: &Rc<Self>, command: &AudioCommand) {
          match command {
@@ -11571,7 +11638,9 @@ index d3cd13aa0..8774cd730 100644
 +        drop(self.play.take());
 +        self.info.set(None);
 +        self.loaded.set(false);
++        self.short.set(false);
          self.playing.set(false);
++        self.silent.set(false);
          self.wants_play.set(false);
          self.seek_to.set(None);
      }
@@ -11584,7 +11653,7 @@ index d3cd13aa0..8774cd730 100644
  /// Where `src` is (`asset:/` URIs against `base`).
  fn locate(src: &str, base: Option<&AssetBase>) -> Option<gio::File> {
      if let Some(path) = src.strip_prefix("asset:/") {
-@@ -546,13 +599,476 @@ fn media_error(message: &str) -> String {
+@@ -546,13 +620,513 @@ fn media_error(message: &str) -> String {
  
  #[cfg(test)]
  mod tests {
@@ -11865,15 +11934,21 @@ index d3cd13aa0..8774cd730 100644
 +        });
 +    }
 +
-+    #[test]
-+    fn a_live_stream_plays_on_at_another_rate() {
++    /// The samples a second of [`silence`].
++    const RATE: f32 = 8000.0;
++
++    /// Serves the first `now` of [`silence`] at once and the rest as fast as
++    /// it plays times `pace`, without an end. Returns where.
++    fn live(name: &str, now: Duration, pace: f32) -> String {
 +        use std::io::{Read as _, Write as _};
 +
 +        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
 +        let url = format!("http://{}/live.wav", server.local_addr().unwrap());
-+        let clip = silence("live");
-+        let bytes = std::fs::read(&clip).unwrap();
++        let clip = silence(name);
++        let mut bytes = std::fs::read(&clip).unwrap();
 +        let _ = std::fs::remove_file(clip);
++        // One byte is a sample.
++        bytes.truncate(44 + (now.as_secs_f32() * RATE) as usize);
 +        std::thread::spawn(move || {
 +            for stream in server.incoming() {
 +                let Ok(mut stream) = stream else { return };
@@ -11884,14 +11959,45 @@ index d3cd13aa0..8774cd730 100644
 +                        Accept-Ranges: none\r\nConnection: close\r\n\r\n";
 +                    let _ = stream.write_all(head.as_bytes());
 +                    let _ = stream.write_all(&bytes);
-+                    // It never ends.
-+                    let more = [128; 800];
++                    let every = Duration::from_millis(50);
++                    let more = vec![128; (every.as_secs_f32() * RATE * pace) as usize];
 +                    while stream.write_all(&more).is_ok() {
-+                        std::thread::sleep(Duration::from_millis(50));
++                        std::thread::sleep(every);
 +                    }
 +                });
 +            }
 +        });
++        url
++    }
++
++    #[test]
++    fn a_stream_plays_from_the_moment_it_is_heard() {
++        // Half a second comes in a quarter of one.
++        let url = live("begins", Duration::ZERO, 2.0);
++        run(move || {
++            let (surface, control) = engine();
++            let speaker = Speaker::default();
++            let player = opened(&speaker, &control, url);
++            let tell = |c: AudioCommand| command(&speaker, &control, &c, None);
++            tell(AudioCommand::Resume { id: 1 });
++            let began = std::time::Instant::now();
++            assert!(wait_for(LONG, || player.playing.get()));
++            assert!(player.silent.get() && player.buffering.get());
++            assert!(wait_for(LONG, || !player.silent.get()));
++            assert!(!player.buffering.get());
++            let took = began.elapsed();
++            assert!(took < Duration::from_millis(1_500), "{took:?}");
++            assert!(at(&player) < Some(Duration::from_millis(100)));
++            assert!(wait_for(Duration::from_secs(2), || at(&player)
++                > Some(Duration::from_millis(300))));
++            tell(AudioCommand::Close { id: 1 });
++            surface.stop();
++        });
++    }
++
++    #[test]
++    fn a_live_stream_plays_on_at_another_rate() {
++        let url = live("live", Duration::from_secs(5), 2.0);
 +        run(move || {
 +            let (surface, control) = engine();
 +            let speaker = Speaker::default();
@@ -11911,12 +12017,8 @@ index d3cd13aa0..8774cd730 100644
 +            surface.stop();
 +        });
 +    }
- 
-     #[test]
--    fn microseconds_are_durations_when_known() {
--        assert_eq!(micros(0), None);
--        assert_eq!(micros(-1), None);
--        assert_eq!(micros(1_500_000), Some(Duration::from_millis(1500)));
++
++    #[test]
 +    fn a_player_fails_where_its_file_is_missing() {
 +        run(|| {
 +            let (surface, control) = engine();
@@ -11928,8 +12030,12 @@ index d3cd13aa0..8774cd730 100644
 +            surface.stop();
 +        });
 +    }
-+
-+    #[test]
+ 
+     #[test]
+-    fn microseconds_are_durations_when_known() {
+-        assert_eq!(micros(0), None);
+-        assert_eq!(micros(-1), None);
+-        assert_eq!(micros(1_500_000), Some(Duration::from_millis(1500)));
 +    fn a_player_plays_again_from_its_start() {
 +        let nearly = Duration::from_millis(4600);
 +        playing(
@@ -12093,7 +12199,7 @@ index e0766d4c5..ffe0b389d 100644
 +    }
  }
 diff --git a/crates/nsh-platform-linux/src/chrome.rs b/crates/nsh-platform-linux/src/chrome.rs
-index e0311029f..c2f7768fc 100644
+index e0311029f..cd88fc37f 100644
 --- a/crates/nsh-platform-linux/src/chrome.rs
 +++ b/crates/nsh-platform-linux/src/chrome.rs
 @@ -523,9 +523,7 @@ fn update_area(surface: &Surface) {
@@ -12147,6 +12253,17 @@ index e0311029f..c2f7768fc 100644
          return;
      };
      surface.chrome.last_press.set(None);
+@@ -1220,7 +1238,9 @@ pub(crate) fn choose(surface: &Rc<Surface>, id: u32, role: Option<MenuRole>) {
+                 if crate::keymap::menu_command(&surface, role) {
+                     return;
+                 }
+-                if let Some(focus) = window(&surface).and_then(|w| GtkWindowExt::focus(&w)) {
++                // In the window the keys go to: the app's own have fields too.
++                let window = crate::window::key_window(&surface);
++                if let Some(focus) = window.and_then(|w| GtkWindowExt::focus(&w)) {
+                     let _ = focus.activate_action(name, None);
+                 }
+             });
 diff --git a/crates/nsh-platform-linux/src/dmabuf.rs b/crates/nsh-platform-linux/src/dmabuf.rs
 new file mode 100644
 index 000000000..1a9756601
@@ -12386,6 +12503,31 @@ index 000000000..1a9756601
 +        });
 +    }
 +}
+diff --git a/crates/nsh-platform-linux/src/file_requests.rs b/crates/nsh-platform-linux/src/file_requests.rs
+index 362f34f20..6a8107dc2 100644
+--- a/crates/nsh-platform-linux/src/file_requests.rs
++++ b/crates/nsh-platform-linux/src/file_requests.rs
+@@ -60,8 +60,10 @@ pub(crate) fn request(surface: &Rc<Surface>, id: u32, request: &FileRequest) {
+     });
+ }
+ 
++/// What was opened or moved, or why it failed. Turning down the portal's
++/// choice of a program is the user's answer, not a failure.
+ fn done(id: u32, result: Result<(), glib::Error>) -> EventPayload {
+-    answer(id, result.map(|()| Vec::new()))
++    answer(id, dismissed_is_none(result.map(|()| Vec::new())))
+ }
+ 
+ /// A dialog's answer: the paths (none when dismissed), or why it failed.
+@@ -209,7 +211,7 @@ fn dismissed_is_none(
+             Ok(Vec::new())
+         }
+         Err(err) => {
+-            log::warn!("linux: the file dialog failed: {err}");
++            log::warn!("linux: the file request failed: {err}");
+             Err(err)
+         }
+         ok => ok,
 diff --git a/crates/nsh-platform-linux/src/gpu.rs b/crates/nsh-platform-linux/src/gpu.rs
 index fa1c70710..d18974e14 100644
 --- a/crates/nsh-platform-linux/src/gpu.rs
@@ -14205,7 +14347,7 @@ index 18286e652..a37f016e4 100644
      fn jpeg_of(w: u16, h: u16, before: &[u8]) -> Vec<u8> {
          let mut bytes = vec![0xff, 0xd8];
 diff --git a/crates/nsh-platform-linux/src/input.rs b/crates/nsh-platform-linux/src/input.rs
-index 92456fee8..0ad183ac5 100644
+index 92456fee8..e5c1bf487 100644
 --- a/crates/nsh-platform-linux/src/input.rs
 +++ b/crates/nsh-platform-linux/src/input.rs
 @@ -77,7 +77,7 @@ use nsh_core::{
@@ -14237,7 +14379,17 @@ index 92456fee8..0ad183ac5 100644
      /// The `onPinch` listener a touchpad pinch went to, to its end, and the
      /// scale it was at (GDK's is the gesture's own, from 1).
      pinch_listener: RefCell<WheelLatch<NshView>>,
-@@ -245,6 +251,9 @@ struct Pointer {
+@@ -180,6 +186,9 @@ pub(crate) struct Input {
+     /// Where the pointer last was (root coordinates), for events GTK
+     /// gives no position (wheels, touchpad gestures).
+     last: Cell<Option<(f32, f32)>>,
++    /// How far the app has moved the window under the pointer since the
++    /// pointer last told where it is ([`window_moved`]).
++    drift: Cell<(f32, f32)>,
+     /// The modifier and button state of the last pointer or modifier key
+     /// event, for the mouse events of views the pointer comes over or
+     /// leaves.
+@@ -245,6 +254,9 @@ struct Pointer {
      /// Views that track `PRESSED` and are pressed by it.
      pressed: Vec<NshView>,
      mode: Mode,
@@ -14247,7 +14399,7 @@ index 92456fee8..0ad183ac5 100644
      /// It moved (a JS responder granted now took it from a native press).
      moved: bool,
      /// The modifier keys held when it went down (for JS touches).
-@@ -288,6 +297,22 @@ pub(crate) fn install_on(surface: &Rc<Surface>, root: &NshView, window: Option<&
+@@ -288,6 +300,22 @@ pub(crate) fn install_on(surface: &Rc<Surface>, root: &NshView, window: Option<&
      });
      root.add_controller(legacy);
  
@@ -14270,7 +14422,57 @@ index 92456fee8..0ad183ac5 100644
      // Crossing events do not reach legacy controllers.
      let motion = gtk::EventControllerMotion::new();
      let weak = Rc::downgrade(surface);
-@@ -421,6 +446,7 @@ pub(crate) fn reset(surface: &Surface) {
+@@ -314,6 +342,13 @@ pub(crate) fn popup_event(
+         // or presses, and hosted widgets do not see it either.
+         return glib::Propagation::Stop;
+     }
++    if made_up(event)
++        && let Some(device) = event.device()
++        && device.surface_at_position().0 != event.surface()
++    {
++        // The pointer has left: nothing of the window is under it.
++        return glib::Propagation::Stop;
++    }
+     *surface.input.window_root.borrow_mut() = window.cloned();
+     let propagation = handle(surface, event);
+     if gives_input(event.event_type())
+@@ -353,6 +388,13 @@ pub(crate) fn popup_event(
+     glib::Propagation::Stop
+ }
+ 
++/// Whether `event` is the motion GTK makes up after a layout, to see what is
++/// under the pointer now: where the pointer last was in the window, wherever
++/// the app has moved the window since, and even once the pointer has left it.
++fn made_up(event: &gdk::Event) -> bool {
++    event.event_type() == gdk::EventType::MotionNotify && event.time() == gdk::CURRENT_TIME
++}
++
+ /// Whether an event of `ty` is the user's input, whose answer the frame
+ /// after it waits for ([`Surface::input_given`]).
+ fn gives_input(ty: gdk::EventType) -> bool {
+@@ -384,6 +426,21 @@ pub(crate) fn pointer_left(surface: &Surface) {
+     hover_link(surface, None, x, y);
+ }
+ 
++/// The app moved its window `id` by `by`. A pointer resting over it is
++/// somewhere else in it now, and no event says so: the next turn of the
++/// wheel, which carries no position ([`dispatch`]), would miss what is under
++/// the pointer.
++pub(crate) fn window_moved(surface: &Surface, id: NodeId, by: Point<Points>) {
++    let window = surface.input.window_root.borrow();
++    if window.as_ref().is_some_and(|root| root.state().id == id)
++        && let Some((x, y)) = surface.input.last.get()
++    {
++        surface.input.last.set(Some((x - by.x.0, y - by.y.0)));
++        let (dx, dy) = surface.input.drift.get();
++        surface.input.drift.set((dx - by.x.0, dy - by.y.0));
++    }
++}
++
+ /// Whether events of type `ty` come from a real pointing device (mouse,
+ /// touchpad, touchscreen), which a test ignores ([`Surface::testing`]).
+ fn real_pointer(ty: gdk::EventType) -> bool {
+@@ -421,6 +478,7 @@ pub(crate) fn reset(surface: &Surface) {
      input.wheel.borrow_mut().take();
      input.latch.borrow_mut().take();
      input.wheel_listener.borrow_mut().clear();
@@ -14278,7 +14480,7 @@ index 92456fee8..0ad183ac5 100644
      input.pinch_listener.borrow_mut().clear();
      input.hover_tracked.borrow_mut().clear();
      input.mouse_tracked.borrow_mut().clear();
-@@ -517,8 +543,11 @@ pub(crate) fn events_changed(surface: &Rc<Surface>, view: &NshView) {
+@@ -517,8 +575,11 @@ pub(crate) fn events_changed(surface: &Rc<Surface>, view: &NshView) {
  }
  
  /// The view's props changed.
@@ -14291,7 +14493,7 @@ index 92456fee8..0ad183ac5 100644
  }
  
  /// The view's style changed (cursor).
-@@ -613,6 +642,15 @@ fn update_cursor(view: &NshView) {
+@@ -613,6 +674,15 @@ fn update_cursor(view: &NshView) {
      set_cursor(view, false);
  }
  
@@ -14307,7 +14509,7 @@ index 92456fee8..0ad183ac5 100644
  /// The cursor name of `view`, `over_link` when the mouse is on one of its
  /// pressable link spans.
  fn cursor_of(view: &NshView, over_link: bool) -> Option<&'static str> {
-@@ -620,7 +658,7 @@ fn cursor_of(view: &NshView, over_link: bool) -> Option<&'static str> {
+@@ -620,7 +690,7 @@ fn cursor_of(view: &NshView, over_link: bool) -> Option<&'static str> {
          let s = view.state();
          (
              s.style.cursor,
@@ -14316,7 +14518,7 @@ index 92456fee8..0ad183ac5 100644
              s.text.is_some(),
          )
      };
-@@ -762,6 +800,12 @@ fn dispatch(surface: &Rc<Surface>, event: &gdk::Event, hit: Option<Hit>) -> glib
+@@ -762,6 +832,12 @@ fn dispatch(surface: &Rc<Surface>, event: &gdk::Event, hit: Option<Hit>) -> glib
      let ty = event.event_type();
      if matches!(ty, T::ButtonPress | T::TouchBegin) {
          pointer_input(surface);
@@ -14329,7 +14531,21 @@ index 92456fee8..0ad183ac5 100644
      }
      match ty {
          T::ButtonPress
-@@ -875,6 +919,12 @@ fn dispatch(surface: &Rc<Surface>, event: &gdk::Event, hit: Option<Hit>) -> glib
+@@ -789,7 +865,12 @@ fn dispatch(surface: &Rc<Surface>, event: &gdk::Event, hit: Option<Hit>) -> glib
+     // Scroll and touchpad gesture events carry no position in GTK 4: they
+     // happen where the pointer is.
+     let point = match root_point(&event_root(surface), event) {
+-        Some(p) => {
++        Some((x, y)) => {
++            if !made_up(event) {
++                surface.input.drift.set((0.0, 0.0));
++            }
++            let (dx, dy) = surface.input.drift.get();
++            let p = (x + dx, y + dy);
+             surface.input.last.set(Some(p));
+             Some(p)
+         }
+@@ -875,6 +956,12 @@ fn dispatch(surface: &Rc<Surface>, event: &gdk::Event, hit: Option<Hit>) -> glib
                  aux_click_down(surface, x, y, aux);
              }
          }
@@ -14342,7 +14558,7 @@ index 92456fee8..0ad183ac5 100644
          T::ButtonRelease if button() == Some(gdk::BUTTON_PRIMARY) => {
              mouse_up(surface, x, y, event.modifier_state(), MouseButton::Left);
              let pending = surface.input.window_press.borrow_mut().take();
-@@ -1100,6 +1150,12 @@ fn context_menu(surface: &Rc<Surface>, x: f32, y: f32, state: gdk::ModifierType)
+@@ -1100,6 +1187,12 @@ fn context_menu(surface: &Rc<Surface>, x: f32, y: f32, state: gdk::ModifierType)
              );
              SecondaryMenu::Taken
          }
@@ -14355,7 +14571,7 @@ index 92456fee8..0ad183ac5 100644
          Some(ContextMenuTarget::Field(_)) => SecondaryMenu::NativeField,
          None => SecondaryMenu::Unused,
      }
-@@ -1139,6 +1195,14 @@ fn wheel_event(
+@@ -1139,6 +1232,14 @@ fn wheel_event(
          return false;
      }
      let input = &surface.input;
@@ -14370,7 +14586,7 @@ index 92456fee8..0ad183ac5 100644
      let scrolling = input.wheel.borrow().as_ref().is_some_and(|w| !w.held)
          || match step {
              WheelStep::Discrete {
-@@ -1159,25 +1223,15 @@ fn wheel_event(
+@@ -1159,25 +1260,15 @@ fn wheel_event(
          |view| view.is_mapped() && view.state().events.contains(EventKind::Wheel),
          || {
              let hit = pick(&event_root(surface), x, y)?;
@@ -14400,7 +14616,7 @@ index 92456fee8..0ad183ac5 100644
          },
      );
      let Some((view, takes)) = routed else {
-@@ -1211,6 +1265,27 @@ fn wheel_event(
+@@ -1211,6 +1302,27 @@ fn wheel_event(
      takes
  }
  
@@ -14428,7 +14644,7 @@ index 92456fee8..0ad183ac5 100644
  /// The edit menu of selectable text or a selectable view `target` (Copy,
  /// Select All, GTK's own labels), at `(x, y)` (root coordinates). Its
  /// items run the `clipboard.copy` / `selection.select-all` actions the
-@@ -1525,6 +1600,18 @@ enum WheelInput {
+@@ -1525,6 +1637,18 @@ enum WheelInput {
      Stop,
  }
  
@@ -14447,7 +14663,7 @@ index 92456fee8..0ad183ac5 100644
  /// A wheel event's notches along each axis (positive: down / right).
  /// High-resolution wheels (on Wayland, `value120`) report a fraction of a
  /// notch as an event in the direction with that fraction as its deltas:
-@@ -1554,17 +1641,36 @@ fn scroll_event(
+@@ -1554,17 +1678,36 @@ fn scroll_event(
      y: f32,
      time: f64,
  ) -> glib::Propagation {
@@ -14486,7 +14702,7 @@ index 92456fee8..0ad183ac5 100644
              let kind = if event.is_stop() {
                  WheelInput::Stop
              } else if event.unit() == gdk::ScrollUnit::Wheel {
-@@ -1608,10 +1714,54 @@ fn scroll_event(
+@@ -1608,10 +1751,54 @@ fn scroll_event(
      if shifted {
          (dx, dy) = (dy, dx);
      }
@@ -14545,7 +14761,7 @@ index 92456fee8..0ad183ac5 100644
      }
  }
  
-@@ -1659,6 +1809,19 @@ fn pointer_input(surface: &Surface) {
+@@ -1659,6 +1846,19 @@ fn pointer_input(surface: &Surface) {
      surface.control(|c| c.set_input_modality(nsh_core::platform::InputModality::Pointer));
  }
  
@@ -14565,7 +14781,7 @@ index 92456fee8..0ad183ac5 100644
  /// When `event` happened, in milliseconds: the clock of the touches' and
  /// keys' timestamps. GDK's event time is the display's milliseconds in a
  /// `u32`, which wraps after 49.7 days. The first is placed where those low
-@@ -1773,8 +1936,14 @@ pub(crate) fn simulate(surface: &Rc<Surface>, action: Simulated) {
+@@ -1773,8 +1973,14 @@ pub(crate) fn simulate(surface: &Rc<Surface>, action: Simulated) {
                  time,
              };
              if !wheel_event(surface, x, y, false, dx, dy, held, step) {
@@ -14582,7 +14798,7 @@ index 92456fee8..0ad183ac5 100644
              }
          }
          Simulated::Hover(x, y) => {
-@@ -2325,6 +2494,7 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
+@@ -2325,6 +2531,7 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
              pinch: None,
              pressed: Vec::new(),
              mode: Mode::Thumb(view.clone(), (x, y)),
@@ -14590,7 +14806,7 @@ index 92456fee8..0ad183ac5 100644
              moved: false,
              modifiers: self::modifiers(modifiers),
          };
-@@ -2333,6 +2503,10 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
+@@ -2333,6 +2540,10 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
          put(surface, p);
          return;
      }
@@ -14601,7 +14817,7 @@ index 92456fee8..0ad183ac5 100644
      // A press clears a selection anywhere else, except on a control, which
      // may act on it; the mouse selects in the selectable view it presses in
      // (`selectable_view.rs`).
-@@ -2355,17 +2529,10 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
+@@ -2355,17 +2566,10 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
          crate::text_input::blur_in(event_root(surface).upcast_ref());
      } else if !native {
          crate::text_input::flush_in(event_root(surface).upcast_ref());
@@ -14623,7 +14839,7 @@ index 92456fee8..0ad183ac5 100644
          }
      }
      // The gate follows the first pointer only, as on the other platforms.
-@@ -2406,11 +2573,11 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
+@@ -2406,11 +2610,11 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
      // `Input` itself hears them as a press, after the focus GTK gives it
      // (a combobox opens its list), but no view around it does.
      let input_view = hit.view.state().kind == ViewKind::Input;
@@ -14637,7 +14853,7 @@ index 92456fee8..0ad183ac5 100644
          let pressable = if input_view {
              std::slice::from_ref(&hit.view)
          } else {
-@@ -2448,7 +2615,7 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
+@@ -2448,7 +2652,7 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
          start_time: time,
          time,
          velocity: VelocityTracker::default(),
@@ -14646,7 +14862,7 @@ index 92456fee8..0ad183ac5 100644
          reporting: !path.is_empty(),
          path,
          press,
-@@ -2457,6 +2624,7 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
+@@ -2457,6 +2661,7 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
          pinch,
          pressed,
          mode: Mode::Idle,
@@ -14654,7 +14870,7 @@ index 92456fee8..0ad183ac5 100644
          moved: false,
          modifiers: self::modifiers(modifiers),
      };
-@@ -2498,6 +2666,15 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
+@@ -2498,6 +2703,15 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
              });
          }
      }
@@ -14670,7 +14886,7 @@ index 92456fee8..0ad183ac5 100644
      put(surface, p);
  }
  
-@@ -2518,6 +2695,10 @@ fn motion(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64) {
+@@ -2518,6 +2732,10 @@ fn motion(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64) {
          cancel_press(surface, &mut p);
          release_pressed(surface, &mut p);
      }
@@ -14681,7 +14897,7 @@ index 92456fee8..0ad183ac5 100644
      let (tx, ty) = (x - p.start.0, y - p.start.1);
      let activated = Gate::step(&mut p.gate, &mut p.candidates, Points(tx), Points(ty));
      // The view's JS responder takes the drag over: nothing native starts
-@@ -2613,6 +2794,9 @@ fn finish(surface: &Rc<Surface>, mut p: Pointer, cancelled: bool) {
+@@ -2613,6 +2831,9 @@ fn finish(surface: &Rc<Surface>, mut p: Pointer, cancelled: bool) {
      if p.key == Key::Mouse {
          crate::selectable_view::released(surface);
      }
@@ -14691,7 +14907,7 @@ index 92456fee8..0ad183ac5 100644
      let mode = std::mem::replace(&mut p.mode, Mode::Free);
      match mode {
          Mode::TwoFinger => end_two_finger(surface),
-@@ -3636,6 +3820,7 @@ pub(crate) fn removed(surface: &Rc<Surface>, view: &NshView) {
+@@ -3636,6 +3857,7 @@ pub(crate) fn removed(surface: &Rc<Surface>, view: &NshView) {
      if input.wheel_listener.borrow().taker().is_some_and(inside) {
          input.wheel_listener.borrow_mut().clear();
      }
@@ -14699,7 +14915,7 @@ index 92456fee8..0ad183ac5 100644
      if input.pinch_listener.borrow().taker().is_some_and(inside) {
          input.pinch_listener.borrow_mut().clear();
      }
-@@ -3995,19 +4180,51 @@ fn scrolls_itself(widget: &gtk::Widget) -> bool {
+@@ -3995,19 +4217,51 @@ fn scrolls_itself(widget: &gtk::Widget) -> bool {
      false
  }
  
@@ -14722,10 +14938,10 @@ index 92456fee8..0ad183ac5 100644
 +fn keeps_wheel(surface: &Surface, hit: &Hit, dy: f32, step: WheelStep) -> bool {
 +    if !hit.native.as_ref().is_some_and(scrolls_itself) {
 +        return false;
-+    }
+     }
 +    if surface.input.offered.has(&hit.view, step) {
 +        return true;
-     }
++    }
 +    let across = matches!(
 +        step,
 +        WheelStep::Discrete {
@@ -14762,7 +14978,7 @@ index 92456fee8..0ad183ac5 100644
          Points(dx),
          Points(dy),
          |v| v.state().scroll.as_ref().map(|s| s.horizontal),
-@@ -4015,20 +4232,15 @@ fn scroll_target(surface: &Surface, x: f32, y: f32, dx: f32, dy: f32) -> Option<
+@@ -4015,20 +4269,15 @@ fn scroll_target(surface: &Surface, x: f32, y: f32, dx: f32, dy: f32) -> Option<
      )
  }
  
@@ -14788,7 +15004,7 @@ index 92456fee8..0ad183ac5 100644
      let axis = |v: &NshView| v.state().scroll.as_ref().map(|s| s.horizontal);
      let takes = |v: &NshView| takes_delta(v, delta);
      let target = input::scroll_target(views.clone(), delta.x, delta.y, axis, takes);
-@@ -4046,17 +4258,18 @@ fn notch(extent: f32) -> f32 {
+@@ -4046,17 +4295,18 @@ fn notch(extent: f32) -> f32 {
      extent.max(1.0).powf(2.0 / 3.0)
  }
  
@@ -14814,7 +15030,7 @@ index 92456fee8..0ad183ac5 100644
      match kind {
          WheelInput::Step { notches } => {
              if dx == 0.0 && dy == 0.0 {
-@@ -4074,7 +4287,7 @@ fn wheel_input(
+@@ -4074,7 +4324,7 @@ fn wheel_input(
                  }
                  _ => None,
              };
@@ -14823,7 +15039,7 @@ index 92456fee8..0ad183ac5 100644
                  input.latch.borrow_mut().take();
                  return false;
              };
-@@ -4115,7 +4328,7 @@ fn wheel_input(
+@@ -4115,7 +4365,7 @@ fn wheel_input(
                  _ => None,
              };
              if let Some(held) = held {
@@ -14832,7 +15048,7 @@ index 92456fee8..0ad183ac5 100644
                      Some((view, cross)) if view == held => {
                          *input.wheel.borrow_mut() = Some(new_wheel(held, cross, time));
                      }
-@@ -4126,7 +4339,8 @@ fn wheel_input(
+@@ -4126,7 +4376,8 @@ fn wheel_input(
                  }
              }
              if input.wheel.borrow().is_none() {
@@ -14842,7 +15058,7 @@ index 92456fee8..0ad183ac5 100644
                      return false;
                  };
                  *input.wheel.borrow_mut() = Some(new_wheel(view.clone(), cross, time));
-@@ -4211,7 +4425,9 @@ fn pans_freely(view: &NshView) -> bool {
+@@ -4211,7 +4462,9 @@ fn pans_freely(view: &NshView) -> bool {
  }
  
  /// Fingers resting on the touchpad stop the glides under them, both of a
@@ -14853,7 +15069,7 @@ index 92456fee8..0ad183ac5 100644
  fn touchpad_hold(surface: &Rc<Surface>, phase: gdk::TouchpadGesturePhase, x: f32, y: f32) -> bool {
      let input = &surface.input;
      if phase == gdk::TouchpadGesturePhase::Begin {
-@@ -4221,9 +4437,10 @@ fn touchpad_hold(surface: &Rc<Surface>, phase: gdk::TouchpadGesturePhase, x: f32
+@@ -4221,9 +4474,10 @@ fn touchpad_hold(surface: &Rc<Surface>, phase: gdk::TouchpadGesturePhase, x: f32
          let Some(hit) = pick(&event_root(surface), x, y) else {
              return false;
          };
@@ -14867,7 +15083,7 @@ index 92456fee8..0ad183ac5 100644
          let Some(view) = scrolls.next() else {
              return false;
          };
-@@ -4688,8 +4905,15 @@ mod tests {
+@@ -4688,8 +4942,15 @@ mod tests {
                  }
                  let (rows, columns) = (view(&surface, 2), view(&surface, 4));
                  columns.state_mut().scroll.as_mut().unwrap().horizontal = true;
@@ -14885,7 +15101,7 @@ index 92456fee8..0ad183ac5 100644
                  };
                  for i in 0..10 {
                      let time = 1000.0 + 10.0 * f64::from(i);
-@@ -4706,6 +4930,44 @@ mod tests {
+@@ -4706,6 +4967,44 @@ mod tests {
          });
      }
  
@@ -14930,7 +15146,7 @@ index 92456fee8..0ad183ac5 100644
      /// A mouse move picks what is under it once: its hover, the scroll
      /// views' thumbs and the link of a text under it share the pick, and
      /// one the event's handling made already ([`shields_page`]) is not
-@@ -5419,6 +5681,151 @@ mod tests {
+@@ -5419,6 +5718,151 @@ mod tests {
          });
      }
  
@@ -15083,10 +15299,32 @@ index 92456fee8..0ad183ac5 100644
      fn release_suppresses_press_when_target_becomes_disabled_hidden_non_interactive_or_detached() {
          use nsh_core::MountItem;
 diff --git a/crates/nsh-platform-linux/src/key_focus.rs b/crates/nsh-platform-linux/src/key_focus.rs
-index 491eed314..51a779f34 100644
+index 491eed314..96e7264b7 100644
 --- a/crates/nsh-platform-linux/src/key_focus.rs
 +++ b/crates/nsh-platform-linux/src/key_focus.rs
-@@ -182,7 +182,7 @@ fn holds_placed_overlay(view: &NshView) -> bool {
+@@ -66,6 +66,21 @@ pub(crate) fn tab_with<R>(f: impl FnOnce() -> R) -> R {
+     res
+ }
+ 
++/// Whether GTK is moving the focus on from a web page beside `view`, past the
++/// page's end: the page answers a Tab after the key's own turn, so nothing
++/// says any more that a Tab moves it.
++pub(crate) fn page_tabs_on(view: &NshView, direction: gtk::DirectionType) -> bool {
++    use gtk::DirectionType::{TabBackward, TabForward};
++    !TABBING.get()
++        && matches!(direction, TabForward | TabBackward)
++        && view
++            .root()
++            .and_then(|root| root.focus())
++            .and_then(|focus| focus.ancestor(NshView::static_type()))
++            .and_downcast::<NshView>()
++            .is_some_and(|host| host.kind() == ViewKind::WebView)
++}
++
+ /// Lets a view take part in the Tab GTK is moving the focus for
+ /// (`GtkWidget::focus`): only stops do, only then.
+ pub(crate) fn offer(view: &NshView) {
+@@ -182,7 +197,7 @@ fn holds_placed_overlay(view: &NshView) -> bool {
  
  /// Whether Tab goes on into the mapped `view`: GTK's own conditions, and ours.
  fn tab_enters(view: &NshView) -> bool {
@@ -15095,7 +15333,7 @@ index 491eed314..51a779f34 100644
  }
  
  /// Whether `view` hosts GTK widgets with stops of their own, which GTK's
-@@ -228,11 +228,13 @@ fn has_area(view: &NshView) -> bool {
+@@ -228,11 +243,13 @@ fn has_area(view: &NshView) -> bool {
  }
  
  /// Whether GTK's focus traversal passes over `view` and everything in it
@@ -15113,7 +15351,7 @@ index 491eed314..51a779f34 100644
  }
  
  /// Whether GTK's focus traversal (Tab, Shift+Tab, the focus GTK hands out
-@@ -477,10 +479,13 @@ pub(crate) fn watch(surface: &Rc<Surface>, window: &gtk::Window) {
+@@ -477,10 +494,13 @@ pub(crate) fn watch(surface: &Rc<Surface>, window: &gtk::Window) {
      // it (a focus move inside it does not).
      let inactive = Rc::downgrade(surface);
      window.connect_is_active_notify(move |window| {
@@ -15129,7 +15367,7 @@ index 491eed314..51a779f34 100644
              return;
          }
          // GTK's native popovers can briefly deactivate and reactivate the
-@@ -505,6 +510,7 @@ pub(crate) fn watch(surface: &Rc<Surface>, window: &gtk::Window) {
+@@ -505,6 +525,7 @@ pub(crate) fn watch(surface: &Rc<Surface>, window: &gtk::Window) {
              crate::access::clear_reader_focus(&surface);
              crate::selectable_view::focus_moved(&surface, window);
              moved(&surface, window, &current);
@@ -15137,7 +15375,7 @@ index 491eed314..51a779f34 100644
              crate::native::focus_moved(&surface);
              // A focus inside a widget a view hosts (WebKit focuses a page
              // pressed into): that view's.
-@@ -565,6 +571,14 @@ pub(crate) fn popup_menu(surface: &Surface, menu: &gtk::PopoverMenu) {
+@@ -565,6 +586,14 @@ pub(crate) fn popup_menu(surface: &Surface, menu: &gtk::PopoverMenu) {
      crate::popup::popup_menu(surface, menu.upcast_ref());
  }
  
@@ -15152,7 +15390,7 @@ index 491eed314..51a779f34 100644
  /// `from`, a closing menu or alert, gives the focus back to `previous`,
  /// which had it as `from` opened, or to no widget if that takes it no more.
  /// A focus that went elsewhere meanwhile stays there.
-@@ -580,8 +594,7 @@ pub(crate) fn give_back(from: &gtk::Widget, previous: Option<gtk::Widget>) {
+@@ -580,8 +609,7 @@ pub(crate) fn give_back(from: &gtk::Widget, previous: Option<gtk::Widget>) {
          && previous.root().as_ref() == Some(&root)
          && previous.is_sensitive()
          // Not under a dialog shown meanwhile.
@@ -15162,7 +15400,7 @@ index 491eed314..51a779f34 100644
      {
          // The user may have scrolled it out of view.
          crate::scroll::in_place(|| {
-@@ -621,13 +634,16 @@ fn focused_stop(surface: &Surface, focus: Option<gtk::Widget>) -> Option<NshView
+@@ -621,13 +649,16 @@ fn focused_stop(surface: &Surface, focus: Option<gtk::Widget>) -> Option<NshView
  /// no focused view any more.
  pub(crate) fn focused_view(surface: &Surface, window: &gtk::Window) -> Option<NshView> {
      let focus = GtkWindowExt::focus(window);
@@ -15184,7 +15422,7 @@ index 491eed314..51a779f34 100644
      surface: &Surface,
      window: &gtk::Window,
      focus: Option<&gtk::Widget>,
-@@ -636,7 +652,14 @@ fn unfocused_root(
+@@ -636,7 +667,14 @@ fn unfocused_root(
      match focus {
          None => Some(root),
          Some(focus) if focus == root.upcast_ref::<gtk::Widget>() => Some(root),
@@ -15200,7 +15438,7 @@ index 491eed314..51a779f34 100644
      }
  }
  
-@@ -791,6 +814,7 @@ pub(crate) fn press(
+@@ -791,6 +829,7 @@ pub(crate) fn press(
      if !modifier && !crate::input::modifiers(modifiers).holds_shortcut() {
          surface.control(|c| c.set_input_modality(nsh_core::platform::InputModality::Keyboard));
      }
@@ -15208,7 +15446,7 @@ index 491eed314..51a779f34 100644
      // A binding a previous press's raw dispatch reported must not leave its
      // shortcut's action silent (`keymap::raw`).
      crate::keymap::forget(surface);
-@@ -811,15 +835,16 @@ pub(crate) fn press(
+@@ -811,15 +850,16 @@ pub(crate) fn press(
      // The application menu's shortcut, where a view leaves the key to it.
      let menu_shortcut = || event.is_some_and(|event| crate::chrome::menu_shortcut(surface, event));
      // No focus at all: the window's root hears the raw keys (a browser's
@@ -15228,7 +15466,7 @@ index 491eed314..51a779f34 100644
              .filter(|root| crate::keyboard::listens(surface, root))
              .map(|root| (root, true)),
      };
-@@ -913,13 +938,10 @@ pub(crate) fn press(
+@@ -913,13 +953,10 @@ pub(crate) fn press(
      let typed_into = !captured
          && types_text(keyval, modifiers)
          && crate::keyboard::text_target(surface, &view).is_some_and(|input| {
@@ -15245,7 +15483,7 @@ index 491eed314..51a779f34 100644
              }
              moved
          });
-@@ -937,8 +959,8 @@ pub(crate) fn press(
+@@ -937,8 +974,8 @@ pub(crate) fn press(
          return true;
      }
      if at_root {
@@ -15256,7 +15494,7 @@ index 491eed314..51a779f34 100644
          if is_tab(keyval) {
              arm_tab();
          }
-@@ -949,6 +971,14 @@ pub(crate) fn press(
+@@ -949,6 +986,14 @@ pub(crate) fn press(
      defaults(surface, &view, keyval, modifiers, repeat)
  }
  
@@ -15271,7 +15509,7 @@ index 491eed314..51a779f34 100644
  /// Whether a key types text into an input (`captureKeys="text"`): a
  /// printable character or a dead key, with no Control, Alt or Super held.
  /// An input method composes from these same keys. Space stays: it
-@@ -1427,6 +1457,7 @@ mod tests {
+@@ -1427,6 +1472,7 @@ mod tests {
      fn batch(surface: &Rc<Surface>, items: &[MountItem]) {
          apply(surface, items);
          surface.mounter.borrow_mut().end_batch(surface);
@@ -15279,7 +15517,7 @@ index 491eed314..51a779f34 100644
      }
  
      /// A focused stop or field in a pane gives the focus up as the batch
-@@ -2963,8 +2994,20 @@ mod tests {
+@@ -2963,8 +3009,20 @@ mod tests {
              assert!(in_field(&window));
              assert!(TYPE_INTO.take().is_some());
  
@@ -15301,7 +15539,7 @@ index 491eed314..51a779f34 100644
              props(&surface, 4, |props| {
                  props.accessibility.state.disabled = true
              });
-@@ -2974,6 +3017,208 @@ mod tests {
+@@ -2974,6 +3032,208 @@ mod tests {
          });
      }
  
@@ -15510,7 +15748,7 @@ index 491eed314..51a779f34 100644
      /// The issue's layout: a stop (2), a disabled panel (3) with a field (4)
      /// and a stop (5) in it, then a stop (6). Tab and Shift+Tab pass over
      /// the panel while it is disabled and enter it again once it is not.
-@@ -3587,6 +3832,421 @@ mod tests {
+@@ -3587,6 +3847,421 @@ mod tests {
              }
          }
  
@@ -16203,10 +16441,10 @@ index c1bac24b2..cf212bfc0 100644
  pub(crate) fn held_binding(surface: &Surface) -> Option<u32> {
 diff --git a/crates/nsh-platform-linux/src/layer.rs b/crates/nsh-platform-linux/src/layer.rs
 new file mode 100644
-index 000000000..d2cdbe1c9
+index 000000000..c59a90619
 --- /dev/null
 +++ b/crates/nsh-platform-linux/src/layer.rs
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,467 @@
 +//! Overlay windows (`kind: "overlay"`) where the compositor has a layer
 +//! shell (`zwlr_layer_shell_v1`: KWin, Sway, Hyprland, COSMIC, ...): a
 +//! surface of a layer above the windows or below them instead of a toplevel,
@@ -16230,6 +16468,7 @@ index 000000000..d2cdbe1c9
 +use std::{
 +    cell::{Cell, RefCell},
 +    rc::{Rc, Weak},
++    time::Duration,
 +};
 +
 +use gtk4::{self as gtk, gdk, glib, prelude::*};
@@ -16253,6 +16492,7 @@ index 000000000..d2cdbe1c9
 +    unsafe extern "C" {
 +        pub(super) fn gtk_layer_is_supported() -> gboolean;
 +        pub(super) fn gtk_layer_init_for_window(window: *mut gtk4::ffi::GtkWindow);
++        pub(super) fn gtk_layer_is_layer_window(window: *mut gtk4::ffi::GtkWindow) -> gboolean;
 +        pub(super) fn gtk_layer_set_namespace(
 +            window: *mut gtk4::ffi::GtkWindow,
 +            namespace: *const c_char,
@@ -16295,6 +16535,12 @@ index 000000000..d2cdbe1c9
 +    }
 +}
 +
++/// Whether `window` is a layer surface.
++pub(crate) fn is_one(window: &gtk::Window) -> bool {
++    // SAFETY: a live window, on GTK's thread.
++    unsafe { ffi::gtk_layer_is_layer_window(window.as_ptr()) != glib::ffi::GFALSE }
++}
++
 +/// A window shown as a layer surface.
 +pub(crate) struct Layer {
 +    window: gtk::Window,
@@ -16302,9 +16548,27 @@ index 000000000..d2cdbe1c9
 +    output: RefCell<gdk::Monitor>,
 +    /// Its top left corner on the desktop.
 +    origin: Cell<(i32, i32)>,
++    /// It gets another size: the margins wait for the frame that has it
++    /// ([`Layer::place_resized`]).
++    resizing: RefCell<Option<Resizing>>,
 +    /// The user moves it.
 +    drag: RefCell<Option<Drag>>,
 +}
++
++/// A change of size on its way.
++struct Resizing {
++    surface: gdk::Surface,
++    layout: glib::SignalHandlerId,
++    late: glib::SourceId,
++}
++
++/// How long a new size may take. A compositor that gives the window another
++/// one, or none, does not leave it where it was.
++const RESIZED_WITHIN: Duration = Duration::from_millis(500);
++
++/// How long the margins stay a point off after the displays changed
++/// ([`Layer::displays_changed`]): a few frames, to be seen by the compositor.
++const ARRANGED_WITHIN: Duration = Duration::from_millis(100);
 +
 +/// A move by the user.
 +struct Drag {
@@ -16344,6 +16608,7 @@ index 000000000..d2cdbe1c9
 +            window: window.clone(),
 +            output: RefCell::new(output),
 +            origin: Cell::new(origin),
++            resizing: RefCell::new(None),
 +            drag: RefCell::new(None),
 +        });
 +        layer.set_margins();
@@ -16382,8 +16647,64 @@ index 000000000..d2cdbe1c9
 +        }
 +    }
 +
++    /// As [`place`](Self::place), for a window about to get the size
++    /// `width` × `height`: it moves with the first frame of that size. The
++    /// margins apply with the surface's next commit, the size only once the
++    /// compositor has answered, so for some frames its old picture would be
++    /// where the new one belongs.
++    pub(crate) fn place_resized(
++        self: &Rc<Self>,
++        origin: Point<Points>,
++        width: Option<Points>,
++        height: Option<Points>,
++    ) {
++        let now = (self.window.width(), self.window.height());
++        let other = |to: Option<Points>, now: i32| to.is_some_and(|to| to.0.round() as i32 != now);
++        let surface = self.window.surface().filter(|surface| surface.is_mapped());
++        let Some(surface) =
++            surface.filter(|_| !self.moving() && (other(width, now.0) || other(height, now.1)))
++        else {
++            return self.place(origin);
++        };
++        self.resized();
++        self.origin.set(whole(origin));
++        let weak = Rc::downgrade(self);
++        let layout = surface.connect_layout(move |_, width, height| {
++            if (width, height) != now
++                && let Some(layer) = weak.upgrade()
++            {
++                // In the frame's layout, before it is painted and committed.
++                layer.resized();
++            }
++        });
++        let weak = Rc::downgrade(self);
++        let late = glib::timeout_add_local_once(RESIZED_WITHIN, move || {
++            if let Some(layer) = weak.upgrade() {
++                // It is running: nothing to remove.
++                if let Some(resizing) = layer.resizing.take() {
++                    resizing.surface.disconnect(resizing.layout);
++                }
++                layer.set_margins();
++            }
++        });
++        self.resizing.replace(Some(Resizing {
++            surface,
++            layout,
++            late,
++        }));
++    }
++
++    /// The window has its new size, or gets another one: its margins catch up.
++    fn resized(&self) {
++        if let Some(resizing) = self.resizing.take() {
++            resizing.surface.disconnect(resizing.layout);
++            resizing.late.remove();
++            self.set_margins();
++        }
++    }
++
 +    fn put(&self, origin: (i32, i32)) {
-+        if self.origin.replace(origin) != origin {
++        if self.origin.replace(origin) != origin && self.resizing.borrow().is_none() {
 +            self.set_margins();
 +        }
 +    }
@@ -16391,11 +16712,15 @@ index 000000000..d2cdbe1c9
 +    fn set_margins(&self) {
 +        let area = self.output.borrow().geometry();
 +        let (x, y) = self.origin.get();
++        self.margins(x - area.x(), y - area.y());
++    }
++
++    fn margins(&self, left: i32, top: i32) {
 +        let raw = self.window.as_ptr();
 +        // SAFETY: a live window [`Layer::new`] made a layer surface.
 +        unsafe {
-+            ffi::gtk_layer_set_margin(raw, LEFT, x - area.x());
-+            ffi::gtk_layer_set_margin(raw, TOP, y - area.y());
++            ffi::gtk_layer_set_margin(raw, LEFT, left);
++            ffi::gtk_layer_set_margin(raw, TOP, top);
 +        }
 +        // The margins apply with the surface's next commit.
 +        self.window.queue_draw();
@@ -16403,7 +16728,11 @@ index 000000000..d2cdbe1c9
 +
 +    /// The displays changed: a surface on an output that is gone is made
 +    /// again on the one nearest to it, a moved output's margins follow.
-+    pub(crate) fn displays_changed(&self) {
++    ///
++    /// KWin also puts a window back where it last was under a display
++    /// configuration it knows, and arranges a layer surface again only when
++    /// its margins change: they do, by a point for a moment.
++    pub(crate) fn displays_changed(self: &Rc<Self>) {
 +        let valid = self.output.borrow().is_valid();
 +        if !valid {
 +            let Some(output) = output_at(self.origin.get()) else {
@@ -16414,7 +16743,17 @@ index 000000000..d2cdbe1c9
 +            unsafe { ffi::gtk_layer_set_monitor(self.window.as_ptr(), output.as_ptr()) };
 +            self.output.replace(output);
 +        }
-+        self.set_margins();
++        let area = self.output.borrow().geometry();
++        self.margins(
++            self.origin.get().0 - area.x() + 1,
++            self.origin.get().1 - area.y(),
++        );
++        let weak = Rc::downgrade(self);
++        glib::timeout_add_local_once(ARRANGED_WITHIN, move || {
++            if let Some(layer) = weak.upgrade() {
++                layer.set_margins();
++            }
++        });
 +    }
 +
 +    /// Whether the user moves it.
@@ -16929,10 +17268,10 @@ index 000000000..08b354502
 +}
 diff --git a/crates/nsh-platform-linux/src/layer_off.rs b/crates/nsh-platform-linux/src/layer_off.rs
 new file mode 100644
-index 000000000..41202d513
+index 000000000..57d59e2ad
 --- /dev/null
 +++ b/crates/nsh-platform-linux/src/layer_off.rs
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,79 @@
 +//! Overlay windows without the feature `layer-shell`: toplevels, as on a
 +//! compositor without a layer shell. The same names as [`crate::layer`]'s.
 +
@@ -16942,6 +17281,11 @@ index 000000000..41202d513
 +use nsh_core::{Bounds, NodeId, Point, Points, Size, desktop::WindowAttributes, geometry::point};
 +
 +use crate::surface::Surface;
++
++/// No window is one.
++pub(crate) fn is_one(_: &gtk::Window) -> bool {
++    false
++}
 +
 +/// No window is one.
 +pub(crate) enum Layer {}
@@ -16963,8 +17307,17 @@ index 000000000..41202d513
 +        match *self {}
 +    }
 +
-+    pub(crate) fn displays_changed(&self) {
-+        match *self {}
++    pub(crate) fn place_resized(
++        self: &Rc<Self>,
++        _: Point<Points>,
++        _: Option<Points>,
++        _: Option<Points>,
++    ) {
++        match **self {}
++    }
++
++    pub(crate) fn displays_changed(self: &Rc<Self>) {
++        match **self {}
 +    }
 +
 +    pub(crate) fn moving(&self) -> bool {
@@ -16999,7 +17352,7 @@ index 000000000..41202d513
 +    None
 +}
 diff --git a/crates/nsh-platform-linux/src/lib.rs b/crates/nsh-platform-linux/src/lib.rs
-index 51884261a..a36e6f9fa 100644
+index 51884261a..89e4c85f1 100644
 --- a/crates/nsh-platform-linux/src/lib.rs
 +++ b/crates/nsh-platform-linux/src/lib.rs
 @@ -27,11 +27,13 @@ mod decor;
@@ -17016,7 +17369,7 @@ index 51884261a..a36e6f9fa 100644
  #[cfg(test)]
  mod gtk_test;
  mod image;
-@@ -39,20 +41,26 @@ mod input;
+@@ -39,20 +41,27 @@ mod input;
  mod key_focus;
  mod keyboard;
  mod keymap;
@@ -17031,6 +17384,7 @@ index 51884261a..a36e6f9fa 100644
  mod mount;
  mod native;
  mod navigation;
++mod network;
  mod notifications;
 +mod play;
  mod popup;
@@ -17043,7 +17397,7 @@ index 51884261a..a36e6f9fa 100644
  mod shader;
  // Without GStreamer (the feature `sound`), a stand-in whose loads fail
  // as not supported.
-@@ -69,6 +77,7 @@ mod text_input;
+@@ -69,6 +78,7 @@ mod text_input;
  mod transition;
  mod tray;
  mod view;
@@ -17051,6 +17405,170 @@ index 51884261a..a36e6f9fa 100644
  mod window;
  #[cfg(feature = "dev")]
  mod xtest;
+diff --git a/crates/nsh-platform-linux/src/links.rs b/crates/nsh-platform-linux/src/links.rs
+index edef74f3e..cfdc66b88 100644
+--- a/crates/nsh-platform-linux/src/links.rs
++++ b/crates/nsh-platform-linux/src/links.rs
+@@ -8,6 +8,12 @@
+ //! - none there: it writes its own, which it marks as NSH's, and rewrites
+ //!   whenever it differs (the executable may move, and a package unpacked
+ //!   anywhere still opens its links);
++//! - none there, but a package installed one for all users
++//!   (`$XDG_DATA_DIRS`, `/usr/share/applications`) that starts this
++//!   executable and lists the types: that one opens them. NSH writes none
++//!   of its own, which would come before it and lack what the package gave
++//!   it (its icon, categories, translations), and removes the one it wrote
++//!   before the package was there;
+ //! - one an installer or the user wrote whose `Exec` starts this executable
+ //!   (by path, or by name on the `PATH`): the types it lacks are added to
+ //!   its `MimeType`, and a URL field code to its `Exec` when it has none,
+@@ -128,7 +134,9 @@ pub(crate) fn register(app_id: &str, name: &str, schemes: &[String], mime_types:
+     let plan = if development && installed(current.as_deref(), app_id, starts_this) {
+         Plan::Foreign
+     } else {
+-        plan(current.as_deref(), &ours, app_id, &types, starts_this)
++        let packaged = packaged(&file);
++        let texts = (current.as_deref(), packaged.as_deref());
++        plan(texts, &ours, app_id, &types, starts_this)
+     };
+     if plan == Plan::Foreign {
+         log::info!(
+@@ -145,8 +153,13 @@ pub(crate) fn register(app_id: &str, name: &str, schemes: &[String], mime_types:
+         .map(String::as_str)
+         .filter(|kind| !handled(kind))
+         .collect();
+-    if let Plan::Write(text) = plan {
+-        if let Err(e) = write_atomically(&dir, &path, &text) {
++    let changed = match plan {
++        Plan::Write(text) => Some(write_atomically(&dir, &path, &text)),
++        Plan::Remove => Some(std::fs::remove_file(&path)),
++        Plan::Current | Plan::Foreign => None,
++    };
++    if let Some(changed) = changed {
++        if let Err(e) = changed {
+             log::warn!("nsh: cannot register the app's URL schemes: {e}");
+             return;
+         }
+@@ -174,6 +187,14 @@ pub(crate) fn register(app_id: &str, name: &str, schemes: &[String], mime_types:
+     }
+ }
+ 
++/// The entry `file` a package installed for all users, as the desktop finds
++/// it: the first of `$XDG_DATA_DIRS`.
++fn packaged(file: &str) -> Option<String> {
++    glib::system_data_dirs()
++        .iter()
++        .find_map(|dir| read(&dir.join("applications").join(file)).ok().flatten())
++}
++
+ /// Whether an application handles `kind` already: GIO's default, which
+ /// falls back to any application listing it, else `xdg-mime`'s, which
+ /// asks the desktop's own (KDE's, say).
+@@ -240,6 +261,8 @@ enum Plan {
+     Current,
+     /// This text opens them.
+     Write(String),
++    /// NSH wrote it, and a package's opens them without it.
++    Remove,
+     /// It starts another executable: left alone.
+     Foreign,
+ }
+@@ -258,31 +281,41 @@ fn installed(current: Option<&str>, app_id: &str, starts_this: impl Fn(&str) ->
+     })
+ }
+ 
+-/// What the entry `current` (`None`: there is none) needs: NSH's own, `ours`,
+-/// where there is none or NSH wrote it; else, when its `Exec` starts this
+-/// executable (`starts_this` of its program), the missing `types` and a URL
+-/// field code.
++/// What the user's entry `current` (`None`: there is none) needs: nothing of
++/// NSH's where the entry `packaged` for all users opens the `types` with this
++/// executable (`starts_this` of its program); else NSH's own, `ours`, where
++/// there is none or NSH wrote it; else, when its `Exec` starts this
++/// executable, the missing `types` and a URL field code.
+ fn plan(
+-    current: Option<&str>,
++    (current, packaged): (Option<&str>, Option<&str>),
+     ours: &str,
+     app_id: &str,
+     types: &Types,
+     starts_this: impl Fn(&str) -> bool,
+ ) -> Plan {
++    let ours_to_start = |text: &str| {
++        value(text, "Exec")
++            .and_then(|exec| program(&exec))
++            .is_some_and(|program| starts_this(&program))
++    };
++    let packaged = packaged.is_some_and(|text| ours_to_start(text) && merge(text, types).is_none());
+     let Some(current) = current else {
+-        return Plan::Write(ours.to_owned());
++        return if packaged {
++            Plan::Current
++        } else {
++            Plan::Write(ours.to_owned())
++        };
+     };
+     if written_by_nsh(current, app_id) {
+-        return if current == ours {
++        return if packaged {
++            Plan::Remove
++        } else if current == ours {
+             Plan::Current
+         } else {
+             Plan::Write(ours.to_owned())
+         };
+     }
+-    if !value(current, "Exec")
+-        .and_then(|exec| program(&exec))
+-        .is_some_and(|program| starts_this(&program))
+-    {
++    if !ours_to_start(current) {
+         return Plan::Foreign;
+     }
+     match merge(current, types) {
+@@ -709,8 +742,14 @@ mod tests {
+     /// `plan` for the app `com.a.b`, whose executable is `/opt/b/b` (also
+     /// found as `b` on the `PATH`).
+     fn plan_for(current: Option<&str>, types: &Types) -> Plan {
++        plan_beside(current, None, types)
++    }
++
++    /// [`plan_for`] where a package installed the entry `packaged` for all
++    /// users.
++    fn plan_beside(current: Option<&str>, packaged: Option<&str>, types: &Types) -> Plan {
+         let ours = entry("com.a.b", "B", Path::new("/opt/b/b"), &[], types, None);
+-        plan(current, &ours, "com.a.b", types, |program| {
++        plan((current, packaged), &ours, "com.a.b", types, |program| {
+             program == "/opt/b/b" || program == "b"
+         })
+     }
+@@ -830,6 +869,26 @@ mod tests {
+         );
+     }
+ 
++    /// The entry NSH wrote hid the icon and the categories of the package's.
++    #[test]
++    fn a_packages_entry_for_all_users_needs_none_of_nshs() {
++        let types = types(&["b"], &[]);
++        let ours = entry("com.a.b", "B", Path::new("/opt/b/b"), &[], &types, None);
++        let beside = |current, packaged: &str| plan_beside(current, Some(packaged), &types);
++        assert_eq!(beside(None, INSTALLED), Plan::Current);
++        assert_eq!(beside(Some(&ours), INSTALLED), Plan::Remove);
++        // The user's own comes first, and stays.
++        let own = INSTALLED.replace("Name=B\n", "Name=My B\n");
++        assert_eq!(beside(Some(&own), INSTALLED), Plan::Current);
++        // One that lacks a type, or starts another copy, does not open the
++        // links with this one.
++        let lacking = INSTALLED.replace("MimeType=x-scheme-handler/b;\n", "");
++        assert_eq!(beside(None, &lacking), Plan::Write(ours.clone()));
++        let other = INSTALLED.replace("Exec=b %u", "Exec=/elsewhere/b %u");
++        assert_eq!(beside(None, &other), Plan::Write(ours.clone()));
++        assert_eq!(beside(Some(&ours), &other), Plan::Current);
++    }
++
+     #[test]
+     fn missing_types_are_added_to_an_installed_entry() {
+         let plan = plan_for(Some(INSTALLED), &types(&["b", "bb"], &["video/mp4"]));
 diff --git a/crates/nsh-platform-linux/src/media.rs b/crates/nsh-platform-linux/src/media.rs
 new file mode 100644
 index 000000000..fe396d478
@@ -17190,10 +17708,10 @@ index 000000000..fe396d478
 +        .expect("GStreamer did not start yet");
 +}
 diff --git a/crates/nsh-platform-linux/src/menu_style.rs b/crates/nsh-platform-linux/src/menu_style.rs
-index 03515b62d..e1c64985c 100644
+index 03515b62d..d8a6fae3c 100644
 --- a/crates/nsh-platform-linux/src/menu_style.rs
 +++ b/crates/nsh-platform-linux/src/menu_style.rs
-@@ -10,9 +10,17 @@
+@@ -10,9 +10,21 @@
  //! and `accent-foreground` (the item under the pointer or the keyboard),
  //! `muted-foreground` (shortcuts, disabled items) and `border` (the menu's
  //! edge, separators). A token the app does not have takes the default
@@ -17211,10 +17729,14 @@ index 03515b62d..e1c64985c 100644
 +//! which plain GTK does not have: over these menus it would take their
 +//! ground away. So the parts of a menu start from nothing in this sheet, and
 +//! no property a theme sets on one shows beside NSH's.
++//!
++//! The list a web view opens for a page's `<select>` is a popover of
++//! WebKit's own, a tree view in a scrolled window: it takes the menus'
++//! colors, and none of the theme's.
  //!
  //! The indicators are drawn by the style sheet itself rather than taken
  //! from the icon theme (Yaru's submenu arrow is a hairline glyph): a
-@@ -45,25 +53,15 @@ const DEFAULTS: [(&str, u32, u32); 8] = [
+@@ -45,25 +57,15 @@ const DEFAULTS: [(&str, u32, u32); 8] = [
      ("border", 0xe5e5e5, 0x262626),
  ];
  
@@ -17247,7 +17769,7 @@ index 03515b62d..e1c64985c 100644
          let controls = if dark {
              "windowcontrols.nsh-on-dark"
          } else {
-@@ -73,13 +71,6 @@ pub(crate) fn css(tokens: &Tokens) -> String {
+@@ -73,13 +75,6 @@ pub(crate) fn css(tokens: &Tokens) -> String {
              "
  {root_class} {{ background-color: {background}; }}
  window.nsh-transparent {root_class} {{ background: none; }}
@@ -17261,7 +17783,7 @@ index 03515b62d..e1c64985c 100644
  {controls} button {{ color: {text}; }}
  {controls} button:backdrop {{ color: {muted}; }}
  {controls} button:backdrop:disabled {{ background-color: transparent; background-image: none; border-color: transparent; box-shadow: none; }}
-@@ -90,42 +81,89 @@ window.nsh-transparent {root_class} {{ background: none; }}
+@@ -90,42 +85,95 @@ window.nsh-transparent {root_class} {{ background: none; }}
      out
  }
  
@@ -17286,6 +17808,10 @@ index 03515b62d..e1c64985c 100644
 +{root_class} text popover modelbutton:hover, {root_class} text popover modelbutton:selected, {root_class} textview popover modelbutton:hover, {root_class} textview popover modelbutton:selected {{ background-color: {accent}; color: {accent_foreground}; }}
 +{root_class} popover.menu modelbutton accelerator, {root_class} popover.menu modelbutton:disabled, {root_class} text popover modelbutton accelerator, {root_class} text popover modelbutton:disabled, {root_class} textview popover modelbutton accelerator, {root_class} textview popover modelbutton:disabled {{ color: {muted}; }}
 +{root_class} popover.menu separator, {root_class} text popover separator, {root_class} textview popover separator {{ background-color: {border}; }}
++{root_class} webkitwebview popover > contents {{ background-color: {popover}; color: {foreground}; border-color: {border}; }}
++{root_class} webkitwebview popover treeview.view {{ background-color: transparent; color: {foreground}; }}
++{root_class} webkitwebview popover treeview.view:selected {{ background-color: {accent}; color: {accent_foreground}; }}
++{root_class} webkitwebview popover treeview.view:disabled {{ color: {muted}; }}
 +"
 +        ));
 +    }
@@ -17320,10 +17846,13 @@ index 03515b62d..e1c64985c 100644
 +ROOT popover.menu separator, ROOT text popover separator, ROOT textview popover separator,
 +ROOT popover.menu modelbutton, ROOT text popover modelbutton, ROOT textview popover modelbutton,
 +ROOT popover.menu modelbutton *, ROOT text popover modelbutton *, ROOT textview popover modelbutton * { all: unset; }
-+ROOT popover.menu > contents, ROOT text popover > contents, ROOT textview popover > contents {
++ROOT webkitwebview popover { all: initial; }
++ROOT webkitwebview popover > contents { all: unset; }
++ROOT popover.menu > contents, ROOT text popover > contents, ROOT textview popover > contents, ROOT webkitwebview popover > contents {
 +  padding: 4px; border-radius: 8px; border-width: 1px; border-style: solid; background-clip: padding-box;
    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.08);
-   font-size: 13px;
+-  font-size: 13px;
++  font-size: 9.75pt;
  }
 -popover.menu modelbutton, .nsh-light text popover modelbutton, .nsh-dark text popover modelbutton, .nsh-light textview popover modelbutton, .nsh-dark textview popover modelbutton {
 -  min-height: 28px; padding: 0 8px; border-radius: 6px;
@@ -17373,7 +17902,7 @@ index 03515b62d..e1c64985c 100644
    min-width: 4px; min-height: 4px; -gtk-icon-size: 4px; margin: 4px 10px 4px 6px;
    border-width: 0 0 2px 2px; transform: rotate(45deg);
  }
-@@ -142,7 +180,8 @@ mod tests {
+@@ -142,7 +190,8 @@ mod tests {
      use gtk4::{self as gtk, gdk, gio, glib, prelude::*};
      use nsh_core::element::{AdaptiveColor, Tokens};
  
@@ -17383,7 +17912,7 @@ index 03515b62d..e1c64985c 100644
  
      /// The style sheet takes the app's colors, the default theme's where
      /// it has none, and GTK reads every rule of it (where a display can be
-@@ -151,14 +190,30 @@ mod tests {
+@@ -151,14 +200,30 @@ mod tests {
      fn menu_style_follows_the_tokens_and_parses() {
          let mut tokens = Tokens::default();
          tokens.set_color("accent", AdaptiveColor::rgb(0xff0000, 0x0000ff));
@@ -17418,7 +17947,7 @@ index 03515b62d..e1c64985c 100644
          crate::gtk_test::run(move || {
              let provider = gtk::CssProvider::new();
              let errors = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-@@ -524,6 +579,142 @@ mod tests {
+@@ -524,6 +589,142 @@ mod tests {
          });
      }
  
@@ -17561,7 +18090,7 @@ index 03515b62d..e1c64985c 100644
      /// A menu of one item is as tall as the item: the scrolled window
      /// around the items is not held taller by its vertical scrollbar.
      #[test]
-@@ -531,7 +722,7 @@ mod tests {
+@@ -531,7 +732,7 @@ mod tests {
          crate::gtk_test::run(|| {
              let display = gdk::Display::default().expect("a display");
              let provider = gtk::CssProvider::new();
@@ -17570,7 +18099,7 @@ index 03515b62d..e1c64985c 100644
              gtk::style_context_add_provider_for_display(
                  &display,
                  &provider,
-@@ -540,6 +731,8 @@ mod tests {
+@@ -540,6 +741,8 @@ mod tests {
              let model = gio::Menu::new();
              model.append(Some("New folder"), Some("app.new-folder"));
              let menu = gtk::PopoverMenu::from_model(Some(&model));
@@ -17579,7 +18108,7 @@ index 03515b62d..e1c64985c 100644
              let scrolled = scrolled_window(menu.upcast_ref()).expect("the menu's scrolled window");
              // The window takes its items' natural height
              // (`propagate-natural-height`), unless its scrollbar needs more.
-@@ -548,6 +741,7 @@ mod tests {
+@@ -548,6 +751,7 @@ mod tests {
                  .child()
                  .expect("the items")
                  .measure(gtk::Orientation::Vertical, -1);
@@ -17587,7 +18116,7 @@ index 03515b62d..e1c64985c 100644
              gtk::style_context_remove_provider_for_display(&display, &provider);
              assert_eq!(window, items);
          });
-@@ -562,7 +756,7 @@ mod tests {
+@@ -562,7 +766,7 @@ mod tests {
          crate::gtk_test::run(|| {
              let display = gdk::Display::default().expect("a display");
              let provider = gtk::CssProvider::new();
@@ -17596,7 +18125,7 @@ index 03515b62d..e1c64985c 100644
              gtk::style_context_add_provider_for_display(
                  &display,
                  &provider,
-@@ -588,9 +782,12 @@ mod tests {
+@@ -588,9 +792,12 @@ mod tests {
              model.append(Some("Not picked"), Some("t.pick::b"));
              model.append_submenu(Some("More"), &gio::Menu::new());
              let menu = gtk::PopoverMenu::from_model(Some(&model));
@@ -17609,7 +18138,7 @@ index 03515b62d..e1c64985c 100644
              gtk::style_context_remove_provider_for_display(&display, &provider);
              let names: Vec<_> = indicators.iter().map(|(name, ..)| name.as_str()).collect();
              // The submenu's arrow, and the arrow back on its page.
-@@ -616,7 +813,7 @@ mod tests {
+@@ -616,7 +823,7 @@ mod tests {
          tokens.set_color("accent", AdaptiveColor::rgb(0xe2e8f0, 0x263042));
          tokens.set_color("accent-foreground", AdaptiveColor::rgb(0x020617, 0xf8fafc));
          tokens.set_color("border", AdaptiveColor::rgb(0xcbd5e1, 0x303946));
@@ -17618,7 +18147,7 @@ index 03515b62d..e1c64985c 100644
          assert!(sheet.contains(".nsh-light { background-color: rgba(248, 250, 252, 1); }"));
          assert!(sheet.contains(".nsh-dark { background-color: rgba(16, 19, 24, 1); }"));
          assert!(sheet.contains(
-@@ -685,7 +882,7 @@ mod tests {
+@@ -685,7 +892,7 @@ mod tests {
      /// width when measuring them.
      #[test]
      fn separator_reports_non_negative_min_width() {
@@ -17627,7 +18156,7 @@ index 03515b62d..e1c64985c 100644
          assert!(sheet.contains(
              "popover.menu separator { min-height: 1px; min-width: 8px; margin: 4px -4px; }"
          ));
-@@ -726,7 +923,7 @@ mod tests {
+@@ -726,7 +933,7 @@ mod tests {
              let _guard = Guard;
              let display = gdk::Display::default().expect("a display");
              let provider = gtk::CssProvider::new();
@@ -17636,7 +18165,7 @@ index 03515b62d..e1c64985c 100644
              gtk::style_context_add_provider_for_display(
                  &display,
                  &provider,
-@@ -745,6 +942,7 @@ mod tests {
+@@ -745,6 +952,7 @@ mod tests {
              let window = gtk::Window::new();
              let menu = gtk::PopoverMenu::from_model(Some(&model));
              menu.insert_action_group("t", Some(&actions));
@@ -18221,9 +18750,18 @@ index c40b04f20..654dc32bc 100644
      /// inside it: a text input's own field reports its focus itself, and
      /// any other view hosting a widget is no component.
 diff --git a/crates/nsh-platform-linux/src/native/web.rs b/crates/nsh-platform-linux/src/native/web.rs
-index 10bc6fc6b..dad0596b3 100644
+index 10bc6fc6b..b427d139e 100644
 --- a/crates/nsh-platform-linux/src/native/web.rs
 +++ b/crates/nsh-platform-linux/src/native/web.rs
+@@ -80,7 +80,7 @@ use std::{
+     sync::Arc,
+ };
+ 
+-use gtk4::{self as gtk, gdk, glib, prelude::*};
++use gtk4::{self as gtk, gdk, gio, glib, prelude::*};
+ use nsh_core::{
+     Command, EventKind, EventPayload, JsonValue, PayloadValue, WebProps, WebSource,
+     web_resource::{AppPage, WebUrlScheme},
 @@ -93,6 +93,7 @@ use nsh_engine::{Access, EngineControl};
  
  use super::{
@@ -18241,7 +18779,16 @@ index 10bc6fc6b..dad0596b3 100644
      /// The core asked this view to hold downloads (`defer_downloads`);
      /// an app listener asks for the same.
      defer_downloads: Cell<bool>,
-@@ -287,6 +290,7 @@ impl WebHost {
+@@ -256,6 +259,8 @@ pub(super) struct WebHost {
+     download_started: Option<glib::SignalHandlerId>,
+     /// The script message handler, on `content`.
+     message: Option<glib::SignalHandlerId>,
++    /// See [`keep_focus_off_helpers`].
++    _children: gio::ListModel,
+     /// The props applied (`None` before the first).
+     props: Option<WebProps>,
+     /// WebKit's own background (white), for views without an opaque one.
+@@ -287,6 +292,7 @@ impl WebHost {
              live: Cell::new(true),
              access: surface.native.access.borrow().clone(),
              failed: Cell::new(false),
@@ -18249,7 +18796,15 @@ index 10bc6fc6b..dad0596b3 100644
              defer_downloads: Cell::new(p.defer_downloads),
              allow_origin: RefCell::new(p.allow_origin.clone()),
              allow_navigation: RefCell::new(p.allow_navigation.clone()),
-@@ -387,7 +391,9 @@ impl WebHost {
+@@ -342,6 +348,7 @@ impl WebHost {
+                 });
+             })
+         };
++        let children = keep_focus_off_helpers(&web);
+         let mut handlers = vec![
+             decide_policy(&web, &shared),
+             permission_request(&web, &shared),
+@@ -387,7 +394,9 @@ impl WebHost {
          }));
          history_keys(&web, surface);
          presses(&web, surface, view.id());
@@ -18259,7 +18814,15 @@ index 10bc6fc6b..dad0596b3 100644
          Ok(WebHost {
              web,
              content,
-@@ -453,14 +459,15 @@ impl WebHost {
+@@ -396,6 +405,7 @@ impl WebHost {
+             handlers,
+             download_started: Some(download_started),
+             message: Some(message),
++            _children: children,
+             pending,
+             props: None,
+             default_background,
+@@ -453,14 +463,15 @@ impl WebHost {
              settings.set_enable_javascript_markup(p.javascript_enabled);
              settings.set_enable_back_forward_navigation_gestures(p.back_forward_gestures);
          }
@@ -18281,7 +18844,7 @@ index 10bc6fc6b..dad0596b3 100644
          // Scripts apply to pages loaded from now on: load again.
          if first || p.source != old.source || scripts_changed {
              self.load(&p.source);
-@@ -477,6 +484,9 @@ impl WebHost {
+@@ -477,6 +488,9 @@ impl WebHost {
      /// later. Loaded once mapped, as WebKit's MiniBrowser does, it always
      /// shows.
      fn load(&self, source: &WebSource) {
@@ -18291,7 +18854,7 @@ index 10bc6fc6b..dad0596b3 100644
          if self.web.is_mapped() {
              self.pending.borrow_mut().take();
              load(&self.web, &self.shared, source);
-@@ -484,9 +494,18 @@ impl WebHost {
+@@ -484,9 +498,36 @@ impl WebHost {
              *self.pending.borrow_mut() = Some(source.clone());
          }
      }
@@ -18304,6 +18867,24 @@ index 10bc6fc6b..dad0596b3 100644
 +        let given = matches!(source, WebSource::Html { .. }) && !self.web.shows_history();
 +        given.then(|| source.clone())
 +    }
++}
++
++/// WebKitGTK keeps a text view of its own in the web view, to look up which
++/// keys edit text. GTK takes it for a stop: a Tab past the end of the page or
++/// a Shift+Tab into it focused it, and what was typed went there. Works while
++/// the list lives.
++fn keep_focus_off_helpers(web: &WebView) -> gio::ListModel {
++    let children = web.observe_children();
++    let quiet = |children: &gio::ListModel| {
++        for at in 0..children.n_items() {
++            if let Some(helper) = children.item(at).and_downcast::<gtk::TextView>() {
++                helper.set_focusable(false);
++            }
++        }
++    };
++    quiet(&children);
++    children.connect_items_changed(move |children, _, _, _| quiet(children));
++    children
  }
  
 -fn load(web: &WebView, shared: &Shared, source: &WebSource) {
@@ -18311,7 +18892,7 @@ index 10bc6fc6b..dad0596b3 100644
      // Without a source the page, which `load()` may have opened, stays.
      if *source != WebSource::None {
          *shared.app_page.borrow_mut() = AppPage::shown(source, &shared.url_schemes);
-@@ -556,6 +575,7 @@ pub(super) fn command(web: &WebView, shared: &Shared, command: &Command) {
+@@ -556,6 +597,7 @@ pub(super) fn command(web: &WebView, shared: &Shared, command: &Command) {
              let Ok(request) = URIRequest::new(&load.src) else {
                  return;
              };
@@ -18319,7 +18900,7 @@ index 10bc6fc6b..dad0596b3 100644
              if let Some(headers) = request.http_headers() {
                  for (name, value) in &load.headers {
                      headers.append(name, value);
-@@ -715,6 +735,7 @@ fn load_changed(web: &WebView, shared: &Rc<Shared>) -> glib::SignalHandlerId {
+@@ -715,6 +757,7 @@ fn load_changed(web: &WebView, shared: &Rc<Shared>) -> glib::SignalHandlerId {
                  navigation_state(web, true)
              });
          }
@@ -18327,7 +18908,17 @@ index 10bc6fc6b..dad0596b3 100644
          // A failed navigation finishes too: it was reported as an error.
          LoadEvent::Finished if !shared.failed.get() => {
              shared.emit(EventKind::Load, || navigation_state(web, false));
-@@ -1233,6 +1254,22 @@ fn presses(web: &WebView, surface: &Rc<Surface>, id: nsh_core::NodeId) {
+@@ -729,6 +772,9 @@ fn load_changed(web: &WebView, shared: &Rc<Shared>) -> glib::SignalHandlerId {
+ fn load_failed(web: &WebView, shared: &Rc<Shared>) -> glib::SignalHandlerId {
+     let shared = shared.clone();
+     web.connect_load_failed(move |err| {
++        if super::webkit::is_media_load(err) {
++            return true;
++        }
+         shared.failed.set(true);
+         // Stopped, replaced by another navigation, or a response refused
+         // above: not errors.
+@@ -1233,6 +1279,22 @@ fn presses(web: &WebView, surface: &Rc<Surface>, id: nsh_core::NodeId) {
      web.add_controller(presses);
  }
  
@@ -18350,6 +18941,135 @@ index 10bc6fc6b..dad0596b3 100644
  /// A JS string literal for `s`.
  fn js_string(s: &str) -> String {
      let mut out = String::with_capacity(s.len() + 2);
+@@ -1368,6 +1430,128 @@ mod tests {
+         });
+     }
+ 
++    /// Tab past the last thing in a page goes on to the app's next stop, and
++    /// the keys go on from there.
++    #[cfg(feature = "dev")]
++    #[test]
++    fn tab_goes_on_past_the_end_of_a_page() {
++        use nsh_core::{AccessibilityRole, MountItem, NativeProps, ROOT_ID, ViewKind, ViewProps};
++
++        use crate::{
++            gtk_test::{apply, frame, run, show, surface, view, wait_until},
++            xtest::{Xtest, key_keysym, modifier_keysym},
++        };
++        run(|| {
++            if let Err(err) = super::super::webkit::api() {
++                eprintln!("{err}: skipped");
++                return;
++            }
++            let surface = surface();
++            let button = |id, y| {
++                let mut accessibility = nsh_core::Accessibility::default();
++                accessibility.role = AccessibilityRole::Button;
++                [
++                    MountItem::Create {
++                        id,
++                        kind: ViewKind::View,
++                    },
++                    MountItem::ViewProps {
++                        id,
++                        props: Box::new(ViewProps {
++                            focusable: Some(true),
++                            accessibility,
++                            ..Default::default()
++                        }),
++                    },
++                    MountItem::Insert {
++                        parent: ROOT_ID,
++                        child: id,
++                        before: None,
++                    },
++                    MountItem::Frame {
++                        id,
++                        frame: frame(0.0, y, 100.0, 20.0),
++                    },
++                ]
++            };
++            let mut items: Vec<MountItem> = Vec::new();
++            items.extend(button(3, 0.0));
++            items.extend(button(4, 200.0));
++            items.extend([
++                MountItem::Create {
++                    id: 2,
++                    kind: ViewKind::WebView,
++                },
++                MountItem::Insert {
++                    parent: ROOT_ID,
++                    child: 2,
++                    before: None,
++                },
++                MountItem::Frame {
++                    id: 2,
++                    frame: frame(0.0, 40.0, 160.0, 120.0),
++                },
++                MountItem::NativeProps {
++                    id: 2,
++                    props: NativeProps::WebView(Box::new(WebProps {
++                        source: WebSource::Html {
++                            html: "<button>One</button><button>Two</button>".into(),
++                            base_url: None,
++                        },
++                        incognito: true,
++                        javascript_enabled: true,
++                        scrollable: true,
++                        ..Default::default()
++                    })),
++                },
++            ]);
++            apply(&surface, &items);
++            let window = show(&surface);
++            let (before, after) = (view(&surface, 3), view(&surface, 4));
++            let pause = |ms| {
++                let done = Rc::new(Cell::new(false));
++                let set = done.clone();
++                glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
++                    set.set(true);
++                });
++                wait_until(|| done.get());
++            };
++            Xtest::with(|x| {
++                assert!(wait_until(|| window.is_mapped()));
++                x.focus(&window);
++                assert!(wait_until(|| window.is_active()));
++                pause(1000);
++                let tab = key_keysym(nsh_core::keymap::Key::Tab);
++                let shift = modifier_keysym("shift").unwrap();
++                let place = || {
++                    let focus = GtkWindowExt::focus(&window);
++                    match focus {
++                        Some(w) if w == *before.upcast_ref::<gtk::Widget>() => "before",
++                        Some(w) if w == *after.upcast_ref::<gtk::Widget>() => "after",
++                        Some(w) if w.is_ancestor(&view(&surface, 2)) => "page",
++                        Some(_) => "other",
++                        None => "none",
++                    }
++                };
++                let mut seen = Vec::new();
++                // The page itself, and each of its two buttons; and back.
++                for held in [&[][..]; 5].into_iter().chain([&[shift][..]; 4]) {
++                    x.stroke(held, tab);
++                    pause(300);
++                    seen.push(place());
++                }
++                window.close();
++                assert_eq!(
++                    seen,
++                    [
++                        "before", "page", "page", "page", "after", "page", "page", "page", "before"
++                    ]
++                );
++            })
++            .expect("X11 tests require the XTest extension and libXtst");
++        });
++    }
++
+     #[test]
+     fn decides_navigations() {
+         let caps =
 diff --git a/crates/nsh-platform-linux/src/native/web_first_page.rs b/crates/nsh-platform-linux/src/native/web_first_page.rs
 new file mode 100644
 index 000000000..fdb9c7d06
@@ -18628,7 +19348,7 @@ index 000000000..fdb9c7d06
 +    }
 +}
 diff --git a/crates/nsh-platform-linux/src/native/webkit.rs b/crates/nsh-platform-linux/src/native/webkit.rs
-index fcc1cf1b6..8486f4eea 100644
+index fcc1cf1b6..023465813 100644
 --- a/crates/nsh-platform-linux/src/native/webkit.rs
 +++ b/crates/nsh-platform-linux/src/native/webkit.rs
 @@ -102,6 +102,8 @@ api! {
@@ -18640,7 +19360,15 @@ index fcc1cf1b6..8486f4eea 100644
      webkit_web_view_get_uri: fn(Ptr) -> *const c_char;
      webkit_web_view_get_title: fn(Ptr) -> *const c_char;
      webkit_web_view_get_settings: fn(Ptr) -> Ptr;
-@@ -377,6 +379,16 @@ impl WebView {
+@@ -169,6 +171,7 @@ api! {
+     webkit_uri_scheme_response_set_http_headers: fn(Ptr, Ptr);
+     webkit_network_error_quark: fn() -> u32;
+     webkit_policy_error_quark: fn() -> u32;
++    webkit_media_error_quark: fn() -> u32;
+     webkit_download_error_quark: fn() -> u32;
+     jsc_value_is_string: fn(Ptr) -> c_int;
+     jsc_value_to_string: fn(Ptr) -> *mut c_char;
+@@ -377,6 +380,16 @@ impl WebView {
          unsafe { (loaded().webkit_web_view_go_forward)(self.raw()) }
      }
  
@@ -18657,6 +19385,22 @@ index fcc1cf1b6..8486f4eea 100644
      pub(crate) fn can_go_back(&self) -> bool {
          // SAFETY: a live view.
          unsafe { (loaded().webkit_web_view_can_go_back)(self.raw()) != 0 }
+@@ -553,6 +566,15 @@ pub(crate) fn is_cancelled_load(err: &glib::Error) -> bool {
+     (domain == network && err_code(err) == 302) || (domain == policy && err_code(err) == 102)
+ }
+ 
++/// Whether `err` only says that WebKit's media player takes over: it plays
++/// what a page navigated to by a new load, which starts after it
++/// (`WEBKIT_MEDIA_ERROR_WILL_HANDLE_LOAD`).
++pub(crate) fn is_media_load(err: &glib::Error) -> bool {
++    // SAFETY: a plain getter.
++    let domain = unsafe { (loaded().webkit_media_error_quark)() };
++    err.domain().into_glib() == domain && err_code(err) == 204
++}
++
+ /// Whether `err` is a download cancelled (`WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER`).
+ pub(crate) fn is_cancelled_download(err: &glib::Error) -> bool {
+     // SAFETY: a plain getter.
 diff --git a/crates/nsh-platform-linux/src/navigation.rs b/crates/nsh-platform-linux/src/navigation.rs
 index 0d4cb9c05..41da4130e 100644
 --- a/crates/nsh-platform-linux/src/navigation.rs
@@ -19144,12 +19888,150 @@ index 0d4cb9c05..41da4130e 100644
      /// A page's shader goes with the page, at the end of the batch that
      /// deletes it: its leave in that batch (the stack reconciles at the
      /// end) still goes through it.
+diff --git a/crates/nsh-platform-linux/src/network.rs b/crates/nsh-platform-linux/src/network.rs
+new file mode 100644
+index 000000000..68a6bf97a
+--- /dev/null
++++ b/crates/nsh-platform-linux/src/network.rs
+@@ -0,0 +1,132 @@
++//! How the device reaches the network (`network()`): NetworkManager's
++//! primary connection, followed on the system bus.
++//!
++//! NetworkManager names the kind of the connection that has the default
++//! route (`PrimaryConnectionType`: under a VPN, the link the VPN runs over),
++//! which is none while the device has no network, and says whether that
++//! connection is metered. Each change comes as a property change. The bus is
++//! asked once startup has settled, with the other watchers of
++//! [`crate::system`]: until NetworkManager answers, and on systems without it
++//! (a server's `systemd-networkd`, a container), the kind stays
++//! [`NetworkKind::Unknown`], which counts as online.
++
++use std::cell::Cell;
++
++use gtk4::{gio, glib, prelude::*};
++use nsh_core::platform::{Network, NetworkKind};
++
++const NETWORK_MANAGER: &str = "org.freedesktop.NetworkManager";
++
++thread_local! {
++    /// What NetworkManager reported last.
++    static CURRENT: Cell<Network> = Cell::new(Network::default());
++}
++
++/// How the device reaches the network, as far as the system said.
++pub(crate) fn current() -> Network {
++    CURRENT.get()
++}
++
++/// Follows NetworkManager, calling `changed` when [`current`] changes.
++/// `keep` holds the proxy, whose signals end with it.
++pub(crate) fn watch(changed: fn(), keep: impl FnOnce(gio::DBusProxy) + 'static) {
++    let update = move |proxy: &gio::DBusProxy| {
++        let next = network(proxy);
++        if CURRENT.replace(next) != next {
++            changed();
++        }
++    };
++    gio::DBusProxy::for_bus(
++        gio::BusType::System,
++        gio::DBusProxyFlags::DO_NOT_AUTO_START,
++        None,
++        NETWORK_MANAGER,
++        "/org/freedesktop/NetworkManager",
++        NETWORK_MANAGER,
++        gio::Cancellable::NONE,
++        move |proxy| {
++            let proxy = match proxy {
++                Ok(proxy) => proxy,
++                Err(err) => return log::debug!("no NetworkManager: {err}"),
++            };
++            update(&proxy);
++            proxy.connect_g_properties_changed(move |proxy, _, _| update(proxy));
++            // It stopped, or started again: the proxy reads its properties
++            // anew before it says so.
++            proxy.connect_g_name_owner_notify(move |proxy| update(proxy));
++            keep(proxy);
++        },
++    );
++}
++
++/// The network as the `proxy` of NetworkManager has it now.
++fn network(proxy: &gio::DBusProxy) -> Network {
++    let kind = property::<String>(proxy, "PrimaryConnectionType");
++    let state = property::<u32>(proxy, "State");
++    let metered = property::<u32>(proxy, "Metered");
++    classify(kind.as_deref(), state, metered)
++}
++
++fn property<T: glib::variant::FromVariant>(proxy: &gio::DBusProxy, name: &str) -> Option<T> {
++    proxy.cached_property(name)?.get()
++}
++
++/// NetworkManager's `PrimaryConnectionType` (empty without a connection that
++/// has the default route), `State` (`NMState`) and `Metered` (`NMMetered`).
++fn classify(kind: Option<&str>, state: Option<u32>, metered: Option<u32>) -> Network {
++    /// `NM_STATE_ASLEEP` to `NM_STATE_CONNECTING`: no connection is up.
++    const OFFLINE: std::ops::RangeInclusive<u32> = 10..=40;
++    /// `NM_METERED_YES`, and `NM_METERED_GUESS_YES` (a phone's hotspot).
++    const METERED: [u32; 2] = [1, 3];
++    let kind = match kind.unwrap_or_default() {
++        // Connected only to its own link (`NM_STATE_CONNECTED_LOCAL`), or by
++        // a route NetworkManager does not manage: it cannot tell.
++        "" if state.is_none_or(|state| !OFFLINE.contains(&state)) => return Network::default(),
++        "" => return Network::new(NetworkKind::None),
++        "802-11-wireless" => NetworkKind::Wifi,
++        "802-3-ethernet" | "pppoe" => NetworkKind::Wired,
++        "gsm" | "cdma" => NetworkKind::Cellular,
++        _ => NetworkKind::Other,
++    };
++    let metered = metered.is_some_and(|metered| METERED.contains(&metered));
++    Network::new(kind).expensive(metered || kind == NetworkKind::Cellular)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_primary_connection_names_the_kind() {
++        let kind = |name| classify(Some(name), Some(70), Some(4)).kind;
++        assert_eq!(kind("802-11-wireless"), NetworkKind::Wifi);
++        assert_eq!(kind("802-3-ethernet"), NetworkKind::Wired);
++        assert_eq!(kind("gsm"), NetworkKind::Cellular);
++        assert_eq!(kind("bluetooth"), NetworkKind::Other);
++    }
++
++    #[test]
++    fn without_a_primary_connection_it_is_offline_only_when_no_connection_is_up() {
++        let without = |state| classify(Some(""), state, Some(0));
++        for asleep_disconnected_or_connecting in [10, 20, 30, 40] {
++            let network = without(Some(asleep_disconnected_or_connecting));
++            assert_eq!(network, Network::new(NetworkKind::None));
++        }
++        for unknown_or_connected in [Some(0), Some(50), Some(70), None] {
++            assert_eq!(without(unknown_or_connected), Network::default());
++        }
++        // NetworkManager is not there: a proxy without an owner has no
++        // properties.
++        assert_eq!(classify(None, None, None), Network::default());
++    }
++
++    #[test]
++    fn metered_and_cellular_links_are_expensive() {
++        let expensive = |kind, metered| classify(Some(kind), Some(70), Some(metered)).expensive;
++        assert!(expensive("802-11-wireless", 1));
++        assert!(expensive("802-11-wireless", 3));
++        assert!(!expensive("802-11-wireless", 0));
++        assert!(!expensive("802-11-wireless", 4));
++        assert!(expensive("gsm", 2));
++    }
++}
 diff --git a/crates/nsh-platform-linux/src/play.rs b/crates/nsh-platform-linux/src/play.rs
 new file mode 100644
-index 000000000..d7392ddff
+index 000000000..eba00e2b0
 --- /dev/null
 +++ b/crates/nsh-platform-linux/src/play.rs
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,445 @@
 +//! Plays one audio source, a file or a stream, with GStreamer's player
 +//! library (`libgstplay`, a part of what GTK's media support is made of).
 +//!
@@ -19167,7 +20049,7 @@ index 000000000..d7392ddff
 +
 +use std::{
 +    cell::Cell,
-+    ffi::{CString, c_char, c_int, c_uint, c_void},
++    ffi::{CStr, CString, c_char, c_int, c_uint, c_void},
 +    mem, ptr,
 +    rc::Rc,
 +    sync::OnceLock,
@@ -19357,10 +20239,55 @@ index 000000000..d7392ddff
 +                );
 +                (api.gst_object_unref)(pipeline);
 +            }
++            begin_early(play);
 +            (api.gst_play_set_uri)(play, uri.as_ptr());
 +            (api.gst_play_pause)(play);
 +        }
 +        Ok(source)
++    }
++}
++
++/// Has `play` begin, and go on after a wait, with half a second of a stream
++/// there. The element that reads one keeps five seconds ahead and waits for
++/// three of them.
++///
++/// # Safety
++///
++/// `play` is a live player.
++unsafe fn begin_early(play: Ptr) {
++    /// Of the five seconds.
++    const ENOUGH: f64 = 0.1;
++    unsafe extern "C" fn set_up(_pipeline: Ptr, element: Ptr, _data: Ptr) {
++        // SAFETY: an element just added, which nothing runs yet; the
++        // property is a double.
++        unsafe {
++            let name = gobject_ffi::g_type_name_from_instance(element.cast());
++            if CStr::from_ptr(name) == c"GstURISourceBin" {
++                gobject_ffi::g_object_set(
++                    element.cast(),
++                    c"high-watermark".as_ptr(),
++                    ENOUGH,
++                    ptr::null::<c_char>(),
++                );
++            }
++        }
++    }
++    // SAFETY: the pipeline is ours to release; the signal's signature is
++    // `set_up`'s, called on any thread, without data.
++    unsafe {
++        let pipeline = (loaded().gst_play_get_pipeline)(play);
++        gobject_ffi::g_signal_connect_data(
++            pipeline.cast(),
++            c"element-setup".as_ptr(),
++            Some(mem::transmute::<
++                unsafe extern "C" fn(Ptr, Ptr, Ptr),
++                unsafe extern "C" fn(),
++            >(set_up)),
++            ptr::null_mut(),
++            None,
++            0,
++        );
++        (loaded().gst_object_unref)(pipeline);
 +    }
 +}
 +
@@ -20725,10 +21652,19 @@ index 9a8982927..3b063badc 100644
          }
          None => log::warn!("test: no focused text field to type into"),
 diff --git a/crates/nsh-platform-linux/src/system.rs b/crates/nsh-platform-linux/src/system.rs
-index 2238267ba..376c2da02 100644
+index 2238267ba..fd5408de0 100644
 --- a/crates/nsh-platform-linux/src/system.rs
 +++ b/crates/nsh-platform-linux/src/system.rs
-@@ -115,9 +115,9 @@ const FADE_OUT: f64 = 120.0;
+@@ -54,6 +54,8 @@
+ //!   (`org.freedesktop.login1.Manager`'s `PrepareForSleep` with `false`,
+ //!   on the system bus); without it (a container, a CI's virtual display)
+ //!   nothing counts;
++//! - the network (`network()`): NetworkManager's primary connection, live
++//!   ([`crate::network`]);
+ //! - the time zone (`localeSettings()`'s): the process's own (the zone `TZ` names,
+ //!   `GMT` or `Europe/Berlin`, as the C library reads it:
+ //!   `TimeZone::posix`; its local times follow it), else the system's as
+@@ -115,9 +117,9 @@ const FADE_OUT: f64 = 120.0;
  /// user's `~/.config/gtk-4.0/gtk.css`, where many GTK themes are installed.
  /// Of two sheets GTK takes the one of the higher priority, however specific
  /// the other's selectors are, so a theme's `textview > text` or `.background`
@@ -20741,7 +21677,7 @@ index 2238267ba..376c2da02 100644
  ///
  /// Sheets that go over others take the next ones: [`UNCOMPOSITED_CSS`] and an
  /// input's own `+ 1`, its animated color and a popup's reset `+ 2`, a popup's
-@@ -127,6 +127,10 @@ pub(crate) const STYLE_PRIORITY: u32 = gtk::STYLE_PROVIDER_PRIORITY_USER + 1;
+@@ -127,6 +129,10 @@ pub(crate) const STYLE_PRIORITY: u32 = gtk::STYLE_PROVIDER_PRIORITY_USER + 1;
  const CSS: &str = "
  window.nsh-transparent { background: none; }
  window.nsh-no-shadow, window.nsh-no-shadow.csd { box-shadow: none; }
@@ -20752,7 +21688,7 @@ index 2238267ba..376c2da02 100644
  /* An alert sits over the window undimmed, as a macOS sheet does: its card's
     shadow sets it apart. An action sheet dims what is behind it. */
  .nsh-dialog-backdrop.sheet { background-color: rgba(0, 0, 0, 0.4); }
-@@ -256,8 +260,9 @@ struct System {
+@@ -256,8 +262,9 @@ struct System {
      /// GNOME's interface settings, kept for their signal.
      interface: Option<gio::Settings>,
      overlays: Vec<Overlay>,
@@ -20764,7 +21700,7 @@ index 2238267ba..376c2da02 100644
      /// Supplemental style sheet attached only while `!display.is_composited()`.
      uncomposited_style: Option<gtk::CssProvider>,
      uncomposited_active: bool,
-@@ -380,29 +385,35 @@ pub(crate) fn install() {
+@@ -380,29 +387,35 @@ pub(crate) fn install() {
      let Some(display) = gdk::Display::default() else {
          return;
      };
@@ -20808,7 +21744,17 @@ index 2238267ba..376c2da02 100644
  }
  
  /// Schedules the asynchronous D-Bus and GSettings live-change watchers once
-@@ -529,6 +540,9 @@ pub(crate) fn lifecycle_changed() {
+@@ -446,6 +459,9 @@ fn install_watchers() {
+     watch_time_zone();
+     watch_clock_format();
+     watch_sleep();
++    crate::network::watch(system_changed, |proxy| {
++        SYSTEM.with(|s| s.borrow_mut().proxies.push(proxy));
++    });
+ }
+ 
+ /// Whether the system is in dark mode (the portal's answer, or GTK's
+@@ -529,6 +545,9 @@ pub(crate) fn lifecycle_changed() {
          surface.set_environment(env);
      }
      trim(background);
@@ -20818,7 +21764,29 @@ index 2238267ba..376c2da02 100644
  }
  
  thread_local! {
-@@ -1167,14 +1181,16 @@ pub(crate) fn command(surface: &Rc<Surface>, id: NodeId, command: &Command) {
+@@ -566,6 +585,13 @@ pub(crate) fn not_hidden(native: &gtk::Native) -> bool {
+ /// Whether one of the app's windows has the focus.
+ pub(crate) fn app_focused() -> bool {
+     gtk::Window::list_toplevels().iter().any(|w| {
++        // A compositor activates no layer surface, and gtk4-layer-shell has
++        // GTK believe they all are, always: only the keyboard tells.
++        if let Some(window) = w.downcast_ref::<gtk::Window>()
++            && crate::layer::is_one(window)
++        {
++            return crate::window::is_focused(window);
++        }
+         w.downcast_ref::<gtk::Native>()
+             .and_then(toplevel_state)
+             .is_some_and(|s| s.contains(gdk::ToplevelState::FOCUSED))
+@@ -626,6 +652,7 @@ fn build_environment(surface: &Surface, appearance: Appearance) -> Environment {
+     env.pixel_ratio = crate::window::primary(surface)
+         .map_or_else(|| pixel_ratio(&surface.root), |(_, ratio)| ratio);
+     env.os_version = OS_VERSION.with(|v| *v);
++    env.network = crate::network::current();
+     env.safe_area = Edges::default();
+     env.keyboard_height = px(0.0);
+     env.lifecycle = lifecycle(surface);
+@@ -1167,14 +1194,16 @@ pub(crate) fn command(surface: &Rc<Surface>, id: NodeId, command: &Command) {
          Command::Desktop(command) => crate::chrome::command(surface, command),
          Command::SetClipboard(text) => {
              if let Some(display) = gdk::Display::default() {
@@ -20837,7 +21805,7 @@ index 2238267ba..376c2da02 100644
                  }
              }
          },
-@@ -1220,7 +1236,7 @@ pub(crate) fn command(surface: &Rc<Surface>, id: NodeId, command: &Command) {
+@@ -1220,7 +1249,7 @@ pub(crate) fn command(surface: &Rc<Surface>, id: NodeId, command: &Command) {
          }
          Command::Back => crate::navigation::default_back(surface, id),
          Command::Tokens(tokens) => {
@@ -20846,7 +21814,7 @@ index 2238267ba..376c2da02 100644
              surface
                  .nav
                  .borrow_mut()
-@@ -1246,14 +1262,14 @@ pub(crate) fn command(surface: &Rc<Surface>, id: NodeId, command: &Command) {
+@@ -1246,14 +1275,14 @@ pub(crate) fn command(surface: &Rc<Surface>, id: NodeId, command: &Command) {
      }
  }
  
@@ -20868,7 +21836,7 @@ index 2238267ba..376c2da02 100644
          }
      });
  }
-@@ -1352,19 +1368,22 @@ fn add_overlay(root: &NshView, widget: gtk::Widget, kind: OverlayKind, reduce_mo
+@@ -1352,19 +1381,22 @@ fn add_overlay(root: &NshView, widget: gtk::Widget, kind: OverlayKind, reduce_mo
      );
  }
  
@@ -20898,7 +21866,7 @@ index 2238267ba..376c2da02 100644
  }
  
  /// Animates `widget`'s opacity to `to` over `ms` on its frame clock, then
-@@ -1431,10 +1450,16 @@ impl DialogAnswer {
+@@ -1431,10 +1463,16 @@ impl DialogAnswer {
                  dialogs.retain(|d| !std::ptr::eq(&**d, self));
              }
          });
@@ -20916,7 +21884,7 @@ index 2238267ba..376c2da02 100644
      }
  }
  
-@@ -1481,8 +1506,9 @@ fn dialog_card(sheet: bool) -> gtk::Box {
+@@ -1481,8 +1519,9 @@ fn dialog_card(sheet: bool) -> gtk::Box {
  
  /// A dialog's title or message.
  fn dialog_label(text: &str, class: &str, sheet: bool) -> gtk::Label {
@@ -20927,7 +21895,7 @@ index 2238267ba..376c2da02 100644
          .wrap(true)
          .wrap_mode(gtk::pango::WrapMode::WordChar)
          // Wrapped labels ask for their whole text's width otherwise; the
-@@ -1565,8 +1591,9 @@ fn show_dialog(surface: &Rc<Surface>, dialog: &AlertDialogRequest) {
+@@ -1565,8 +1604,9 @@ fn show_dialog(surface: &Rc<Surface>, dialog: &AlertDialogRequest) {
      let order: Rc<RefCell<Vec<gtk::Button>>> = Rc::default();
      let make_button = |index: usize| {
          let b = &buttons[index];
@@ -20938,7 +21906,7 @@ index 2238267ba..376c2da02 100644
              .css_classes(["nsh-dialog-button"])
              .build();
          match b.style {
-@@ -1742,6 +1769,7 @@ fn show_dialog(surface: &Rc<Surface>, dialog: &AlertDialogRequest) {
+@@ -1742,6 +1782,7 @@ fn show_dialog(surface: &Rc<Surface>, dialog: &AlertDialogRequest) {
      if let Some(focus) = focus {
          focus.grab_focus();
      }
@@ -20946,7 +21914,7 @@ index 2238267ba..376c2da02 100644
  }
  
  /// Answers the newest dialog on `surface` as a user does: presses its
-@@ -1869,9 +1897,10 @@ pub(crate) fn set_clipboard_html(text: &str, html: &str) {
+@@ -1869,9 +1910,10 @@ pub(crate) fn set_clipboard_html(text: &str, html: &str) {
      let Some(display) = gdk::Display::default() else {
          return;
      };
@@ -20958,7 +21926,7 @@ index 2238267ba..376c2da02 100644
      ];
      let provider = gdk::ContentProvider::new_union(&providers);
      if let Err(err) = display.clipboard().set_content(Some(&provider)) {
-@@ -1879,25 +1908,23 @@ pub(crate) fn set_clipboard_html(text: &str, html: &str) {
+@@ -1879,25 +1921,23 @@ pub(crate) fn set_clipboard_html(text: &str, html: &str) {
      }
  }
  
@@ -20993,7 +21961,7 @@ index 2238267ba..376c2da02 100644
  fn read_clipboard_image(surface: &Rc<Surface>, id: u32, has_only: bool) {
      let answer = move |surface: &Surface, payload| {
          surface.event(ROOT_ID, EventKind::Clipboard, payload);
-@@ -1915,14 +1942,14 @@ fn read_clipboard_image(surface: &Rc<Surface>, id: u32, has_only: bool) {
+@@ -1915,14 +1955,14 @@ fn read_clipboard_image(surface: &Rc<Surface>, id: u32, has_only: bool) {
      }
      let surface = Rc::downgrade(surface);
      glib::spawn_future_local(async move {
@@ -21011,7 +21979,7 @@ index 2238267ba..376c2da02 100644
          if let Some(surface) = surface.upgrade() {
              answer(&surface, clipboard::image_answer(id, true, image));
          }
-@@ -1930,8 +1957,9 @@ fn read_clipboard_image(surface: &Rc<Surface>, id: u32, has_only: bool) {
+@@ -1930,8 +1970,9 @@ fn read_clipboard_image(surface: &Rc<Surface>, id: u32, has_only: bool) {
  }
  
  /// What `board` holds, read as the user pastes into an input (`onPaste`):
@@ -21023,7 +21991,7 @@ index 2238267ba..376c2da02 100644
  pub(crate) fn read_pasted(
      board: gdk::Clipboard,
      done: impl FnOnce(nsh_core::PasteEvent) + 'static,
-@@ -1973,11 +2001,11 @@ pub(crate) fn read_pasted(
+@@ -1973,11 +2014,11 @@ pub(crate) fn read_pasted(
          // with no file list, or in place of the files that cannot be read.
          if has_image
              && (paste.uris.is_empty() || !unreadable.is_empty())
@@ -21039,7 +22007,7 @@ index 2238267ba..376c2da02 100644
          } else {
              // No image to stand in for them: the files are reported as they are.
              paste.uris.extend(unreadable);
-@@ -2269,6 +2297,70 @@ mod tests {
+@@ -2269,6 +2310,70 @@ mod tests {
          let _ = std::fs::remove_dir_all(&dir);
      }
  
@@ -21110,7 +22078,7 @@ index 2238267ba..376c2da02 100644
      /// Clipboard HTML is the markup, whichever encoding the app that copied
      /// it wrote: a byte order mark names the encoding and is not content.
      #[test]
-@@ -2450,6 +2542,32 @@ mod tests {
+@@ -2450,6 +2555,32 @@ mod tests {
          });
      }
  
@@ -21144,10 +22112,10 @@ index 2238267ba..376c2da02 100644
      fn unchanged_environment_is_deduplicated() {
          let base = Environment::default();
 diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
-index 75530daaa..abcc887c8 100644
+index 75530daaa..2e49a72a8 100644
 --- a/crates/nsh-platform-linux/src/text.rs
 +++ b/crates/nsh-platform-linux/src/text.rs
-@@ -219,6 +219,18 @@ fn weight(w: u16) -> pango::Weight {
+@@ -219,6 +219,42 @@ fn weight(w: u16) -> pango::Weight {
      }
  }
  
@@ -21163,10 +22131,83 @@ index 75530daaa..abcc887c8 100644
 +    }
 +}
 +
++/// Where a word of `text` that goes on and on is cut (byte offsets), for Pango
++/// to lay it out in pieces. It breaks such a word (a key, data in base64)
++/// wherever a line is full, and shapes all that is left of the word's run
++/// again for every line: 100,000 letters took 20 seconds. Two pieces are two
++/// runs. They meet between ASCII letters or digits, which are drawn alike
++/// apart and together.
++pub(crate) fn long_word_cuts(text: &str) -> Vec<usize> {
++    const PIECE: usize = 1024;
++    let bytes = text.as_bytes();
++    let (mut cuts, mut from) = (Vec::new(), 0);
++    for (at, byte) in bytes.iter().enumerate() {
++        if byte.is_ascii_whitespace() {
++            from = at + 1;
++        } else if at - from >= PIECE
++            && byte.is_ascii_alphanumeric()
++            && bytes[at - 1].is_ascii_alphanumeric()
++        {
++            cuts.push(at);
++            from = at;
++        }
++    }
++    cuts
++}
++
  /// The UTF-16 offset of every byte offset of `text` that starts a
  /// character (and of its end); other entries are those of the character
  /// they are in.
-@@ -1222,7 +1234,7 @@ impl PangoTextEngine {
+@@ -1026,10 +1062,45 @@ fn font_rendering() -> FontRendering {
+ /// `gtk-hint-font-metrics`, and so does NSH; otherwise (automatic) NSH
+ /// keeps its defaults.
+ pub(crate) fn read_font_rendering() {
+-    let rendering = gtk::Settings::default()
+-        .map(|s| font_rendering_from(&s))
++    let mut read = FONT_RENDERING.lock().unwrap_or_else(|e| e.into_inner());
++    if read.is_some_and(|rendering| !rendering.manual) {
++        // `manual` now is what `unhint_gtk_text` set, not the desktop's.
++        return;
++    }
++    let settings = gtk::Settings::default();
++    let rendering = settings
++        .as_ref()
++        .map(font_rendering_from)
+         .unwrap_or_default();
+-    *FONT_RENDERING.lock().unwrap_or_else(|e| e.into_inner()) = Some(rendering);
++    if let Some(settings) = &settings
++        && !rendering.manual
++    {
++        unhint_gtk_text(settings);
++    }
++    *read = Some(rendering);
++}
++
++/// Has GTK draw the text of its own widgets (text inputs, menus, dialogs)
++/// unhinted. Its automatic font rendering hints glyphs slightly at a scale
++/// of 1 but measures them unhinted, so FreeType's CFF hinter moves strokes
++/// out of the `ink_rect` its glyph atlas keeps: Noto Sans CJK's characters
++/// lose their lowest row (#7295, as [`should_unhint_cff_draw`]). The setting
++/// is one for all fonts. Metrics stay as they were, so nothing moves.
++fn unhint_gtk_text(settings: &gtk::Settings) {
++    use gtk::prelude::ObjectExt;
++    // Before GTK 4.16 there is no choice.
++    let Some(manual) = settings
++        .find_property("gtk-font-rendering")
++        .and_then(|property| gtk::glib::EnumClass::with_type(property.value_type()))
++        .and_then(|class| class.to_value_by_nick("manual"))
++    else {
++        return;
++    };
++    settings.set_property("gtk-xft-antialias", 1);
++    settings.set_property("gtk-xft-hinting", 0);
++    settings.set_property("gtk-xft-hintstyle", "hintnone");
++    settings.set_property("gtk-hint-font-metrics", false);
++    settings.set_property_from_value("gtk-font-rendering", &manual);
+ }
+ 
+ fn font_rendering_from(settings: &gtk::Settings) -> FontRendering {
+@@ -1222,7 +1293,7 @@ impl PangoTextEngine {
          // A bitmap font (color emoji) describes its strike's size; it is
          // scaled to the size asked for.
          desc.set_absolute_size(f64::from(size) * f64::from(pango::SCALE));
@@ -21175,7 +22216,7 @@ index 75530daaa..abcc887c8 100644
          let mut desc = desc.to_str().to_string();
          if let Some(file) = font_file_of(font) {
              desc.push('\n');
-@@ -1711,7 +1723,8 @@ impl TextEngine for PangoTextEngine {
+@@ -1711,7 +1782,8 @@ impl TextEngine for PangoTextEngine {
          text: &AttributedText,
          alignments: &nsh_core::AttachmentAlignments,
      ) -> Prepared {
@@ -21185,7 +22226,22 @@ index 75530daaa..abcc887c8 100644
          let rtl = match text.writing_direction {
              Some(rtl) => rtl,
              None => match pango::find_base_dir(s) {
-@@ -2420,11 +2433,113 @@ impl TextEngine for PangoTextEngine {
+@@ -1761,6 +1833,14 @@ impl TextEngine for PangoTextEngine {
+         hyphens.set_start_index(0);
+         hyphens.set_end_index(u32::MAX);
+         attrs.insert(hyphens);
++        for piece in long_word_cuts(s).chunks(2) {
++            // The default, for every other piece: a run ends where an
++            // attribute does.
++            let mut attr = pango::AttrInt::new_fallback(true);
++            attr.set_start_index(piece[0] as u32);
++            attr.set_end_index(piece.get(1).map_or(s.len(), |&end| end) as u32);
++            attrs.insert(attr);
++        }
+         let root_strut = text.paragraph_strut_or_first();
+         layout.set_font_description(Some(&font_description(&root_strut, &self.ui_family)));
+         let root_height = if root_strut.line_height.0 > 0.0 {
+@@ -2420,11 +2500,113 @@ impl TextEngine for PangoTextEngine {
  /// [`set_font_files`] still applies (#2504).
  fn measure_font_map() -> pango::FontMap {
      use glib::translate::FromGlibPtrFull;
@@ -21299,7 +22355,7 @@ index 75530daaa..abcc887c8 100644
  mod fontconfig {
      //! Fontconfig and PangoFc functions the bindings lack: an app font for
      //! a Fontconfig font map without `pango_font_map_add_font_file`, which
-@@ -3595,7 +3710,7 @@ impl Selection {
+@@ -3595,7 +3777,7 @@ impl Selection {
              {
                  // X11 / Wayland: what is selected is the primary selection.
                  if let Some(text) = selected_text(&view) {
@@ -21308,7 +22364,7 @@ index 75530daaa..abcc887c8 100644
                  }
              }
          });
-@@ -3906,7 +4021,7 @@ pub(crate) fn has_selection(view: &NshView) -> bool {
+@@ -3906,7 +4088,7 @@ pub(crate) fn has_selection(view: &NshView) -> bool {
  /// Copies the selection to the clipboard.
  fn copy(view: &NshView) {
      if let Some(text) = selected_text(view) {
@@ -21317,7 +22373,42 @@ index 75530daaa..abcc887c8 100644
      }
  }
  
-@@ -6189,6 +6304,36 @@ mod tests {
+@@ -4357,6 +4539,34 @@ fn family_names<'a>(font: &skrifa::FontRef<'a>) -> impl Iterator<Item = String>
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_long_word_is_cut_between_letters() {
++        let word = "x".repeat(2500);
++        assert_eq!(long_word_cuts(&word), [1024, 2048]);
++        assert_eq!(long_word_cuts(&format!("{word} {word}"))[2], 2501 + 1024);
++        assert!(long_word_cuts(&"word ".repeat(2000)).is_empty());
++        assert!(long_word_cuts(&"字".repeat(2000)).is_empty());
++        // Not before a mark that combines with the letter.
++        let marked = format!("{}\u{301}yy", "x".repeat(1024));
++        assert_eq!(long_word_cuts(&marked), [1027]);
++    }
++
++    /// The time went with the square of the length: this took a minute.
++    #[test]
++    fn a_word_of_many_lines_is_laid_out_in_time() {
++        let engine = PangoTextEngine::new("sans-serif".into());
++        let text = AttributedText {
++            text: "abcdefghij".repeat(20_000).into(),
++            ..Default::default()
++        };
++        let started = std::time::Instant::now();
++        let prepared = engine.prepare(&text);
++        let size = engine.measure(&prepared, Some(Points(400.0)));
++        assert!(size.height.0 > 10_000.0, "{size:?}");
++        let took = started.elapsed();
++        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
++    }
++
+     #[test]
+     fn a_translucent_selection_color_is_drawn_as_written() {
+         let tint = |color| {
+@@ -6189,6 +6399,36 @@ mod tests {
          assert_eq!(l.hit_test(-5.0, 2.0).offset, 9);
      }
  
@@ -21354,7 +22445,7 @@ index 75530daaa..abcc887c8 100644
      /// `verticalAlign` on a span (`baseline_shift`): its glyphs, background
      /// and decorations are that far up, and its line grows where it
      /// reaches past the line's other text (with a fixed `lineHeight`, past
-@@ -6361,6 +6506,44 @@ mod tests {
+@@ -6361,6 +6601,44 @@ mod tests {
          l.range_rects(4..4, &mut rects);
          assert_eq!(rects.len(), 3);
      }
@@ -21400,7 +22491,7 @@ index 75530daaa..abcc887c8 100644
  
  #[cfg(test)]
 diff --git a/crates/nsh-platform-linux/src/text_input.rs b/crates/nsh-platform-linux/src/text_input.rs
-index 4f41b9e49..52f79c2e3 100644
+index 4f41b9e49..5f68fafab 100644
 --- a/crates/nsh-platform-linux/src/text_input.rs
 +++ b/crates/nsh-platform-linux/src/text_input.rs
 @@ -166,7 +166,7 @@ impl Editor {
@@ -21715,7 +22806,113 @@ index 4f41b9e49..52f79c2e3 100644
  /// Focuses the editor once it is on screen.
  fn auto_focus(input: &Rc<InputState>, editor: &Editor) {
      let widget = editor.widget();
-@@ -1957,7 +2045,7 @@ fn placeholder_lift(
+@@ -1564,6 +1652,8 @@ struct LineBoxes {
+     tags: Vec<(ParagraphBox, gtk::TextTag)>,
+     /// The character range edited, until the buffer says it has changed.
+     edited: Option<(i32, i32)>,
++    /// The tags of [`Self::long_words`], once there was one.
++    long: Option<[gtk::TextTag; 2]>,
+ }
+ 
+ impl LineBoxes {
+@@ -1642,6 +1732,7 @@ impl LineBoxes {
+                 end.forward_to_line_end();
+             }
+             let mut text = buffer.text(&start, &end, true).to_string();
++            self.long_words(&buffer, start, &text);
+             let composing = line == caret && !preedit.is_empty();
+             // The boxes, and the character of the paragraph each starts at.
+             let boxes = if height > 0 {
+@@ -1673,24 +1764,64 @@ impl LineBoxes {
+                     to = start;
+                     to.forward_chars(*end);
+                 }
+-                // Setting what is set would lay the paragraph out again.
+                 for (_, other) in &self.tags {
+                     if Some(other) != tag.as_ref() {
+                         buffer.remove_tag(other, &from, &to);
+                     }
+                 }
+                 if let Some(tag) = tag {
+-                    let mut tagged = from;
+-                    let whole = from.has_tag(tag)
+-                        && (!tagged.forward_to_tag_toggle(Some(tag)) || tagged >= to);
+-                    if !whole {
+-                        buffer.apply_tag(tag, &from, &to);
+-                    }
++                    apply_tag(&buffer, tag, from, to);
+                 }
+             }
+         }
+     }
+ 
++    /// Tags the paragraph of `text` at `start` where a word fills lines, as
++    /// NSH's own text has it: broken anywhere it gets no hyphen, which would
++    /// be taken for one the user typed, and a very long word is laid out in
++    /// pieces ([`crate::text::long_word_cuts`]).
++    fn long_words(&mut self, buffer: &gtk::TextBuffer, start: gtk::TextIter, text: &str) {
++        let long = text
++            .as_bytes()
++            .split(|byte| !byte.is_ascii_graphic())
++            .any(|word| word.len() >= 20);
++        if !long && self.long.is_none() {
++            return;
++        }
++        let [plain, piece] = self.long.get_or_insert_with(|| {
++            let tags = [
++                gtk::TextTag::builder().insert_hyphens(false).build(),
++                // GTK joins runs that look the same: a thousandth of a pixel
++                // keeps them apart.
++                gtk::TextTag::builder().letter_spacing(1).build(),
++            ];
++            for tag in &tags {
++                buffer.tag_table().add(tag);
++            }
++            tags
++        });
++        let mut end = start;
++        end.forward_chars(text.chars().count() as i32);
++        if long {
++            apply_tag(buffer, plain, start, end);
++        } else {
++            buffer.remove_tag(plain, &start, &end);
++        }
++        // Every other piece has the tag: a run ends where one does.
++        let cuts = crate::text::long_word_cuts(text);
++        let (mut from, mut at) = (start, 0);
++        for (i, cut) in cuts.iter().copied().chain([text.len()]).enumerate() {
++            let mut to = from;
++            to.forward_chars(text[at..cut].chars().count() as i32);
++            if i % 2 == 1 {
++                apply_tag(buffer, piece, from, to);
++            } else {
++                buffer.remove_tag(piece, &from, &to);
++            }
++            (from, at) = (to, cut);
++        }
++    }
++
+     /// The boxes of a paragraph of `text` without a `lineHeight`, each with
+     /// the character it starts at. An input method is `composing` in it.
+     fn natural_boxes(
+@@ -1773,6 +1904,16 @@ impl LineBoxes {
+     }
+ }
+ 
++/// Gives the text between `from` and `to` the tag, unless it has it: setting
++/// what is set would lay the paragraph out again.
++fn apply_tag(buffer: &gtk::TextBuffer, tag: &gtk::TextTag, from: gtk::TextIter, to: gtk::TextIter) {
++    let mut tagged = from;
++    let whole = from.has_tag(tag) && (!tagged.forward_to_tag_toggle(Some(tag)) || tagged >= to);
++    if !whole {
++        buffer.apply_tag(tag, &from, &to);
++    }
++}
++
+ /// The ascent and height of a line of `text` in `font`, with its fallback
+ /// fonts.
+ fn font_line(view: &gtk::TextView, font: &gtk::pango::FontDescription, text: &str) -> (f32, f32) {
+@@ -1957,7 +2098,7 @@ fn placeholder_lift(
          layout.baseline() as f32 / gtk::pango::SCALE as f32
      };
      let typed = baseline(text.create_pango_layout(Some("Ag")));
@@ -21724,7 +22921,7 @@ index 4f41b9e49..52f79c2e3 100644
      layout.set_width(width.saturating_mul(gtk::pango::SCALE));
      layout.set_wrap(gtk::pango::WrapMode::WordChar);
      let attrs = gtk::pango::AttrList::new();
-@@ -2116,8 +2204,7 @@ fn css_families(name: &str) -> Option<String> {
+@@ -2116,8 +2257,7 @@ fn css_families(name: &str) -> Option<String> {
  #[cfg(feature = "dev")]
  pub(crate) fn current_text(view: &NshView) -> Option<String> {
      let input = view.state().input.clone()?;
@@ -21734,7 +22931,7 @@ index 4f41b9e49..52f79c2e3 100644
  }
  
  /// Whether the input `view` inserts what is pasted (`pasteBehavior`).
-@@ -2138,7 +2225,7 @@ pub(crate) fn value(view: &NshView, text: &str, count: u32) -> bool {
+@@ -2138,7 +2278,7 @@ pub(crate) fn value(view: &NshView, text: &str, count: u32) -> bool {
      if count < input.count.get() {
          return true;
      }
@@ -21743,7 +22940,7 @@ index 4f41b9e49..52f79c2e3 100644
          return false;
      }
      if input.composition.borrow().is_some() {
-@@ -2256,6 +2343,13 @@ pub(crate) fn native_preedit_for_test(view: &NshView) -> String {
+@@ -2256,6 +2396,13 @@ pub(crate) fn native_preedit_for_test(view: &NshView) -> String {
      String::new()
  }
  
@@ -21757,7 +22954,7 @@ index 4f41b9e49..52f79c2e3 100644
  /// Whether `view`'s input is multiline (false for a view with none).
  pub(crate) fn multiline(view: &NshView) -> bool {
      view.state()
-@@ -2365,13 +2459,136 @@ pub(crate) fn place_caret(view: &NshView, at: Point<Points>) {
+@@ -2365,13 +2512,136 @@ pub(crate) fn place_caret(view: &NshView, at: Point<Points>) {
      }
      // What is composed stays where it was typed, as under a click.
      commit_composition(view);
@@ -21897,7 +23094,7 @@ index 4f41b9e49..52f79c2e3 100644
  /// `Command::CommitComposition`: GTK resets the input method, as it does
  /// when the focus leaves or the text changes under it, and the input method
  /// ends its preedit there (`preedit_changed`), committing it or dropping it
-@@ -2468,7 +2685,7 @@ fn takes_typing_key(
+@@ -2468,7 +2738,7 @@ fn takes_typing_key(
          if let Some(watching) = watching {
              // First: only blocked handlers may be unblocked.
              im.disconnect(watching);
@@ -21906,7 +23103,7 @@ index 4f41b9e49..52f79c2e3 100644
          }
      }
      let commit = |im: &gtk::IMContext, text: &str| im.emit_by_name::<()>("commit", &[&text]);
-@@ -2477,7 +2694,7 @@ fn takes_typing_key(
+@@ -2477,7 +2747,7 @@ fn takes_typing_key(
          watching: None,
          kept: None,
      }));
@@ -21915,7 +23112,7 @@ index 4f41b9e49..52f79c2e3 100644
      let watching = im.connect_commit({
          let watch = watch.clone();
          move |im, text| {
-@@ -2510,11 +2727,11 @@ fn takes_typing_key(
+@@ -2510,11 +2780,11 @@ fn takes_typing_key(
      }
  }
  
@@ -21931,7 +23128,7 @@ index 4f41b9e49..52f79c2e3 100644
      let matched = if block {
          glib::gobject_ffi::g_signal_handlers_block_matched
      } else {
-@@ -2526,7 +2743,7 @@ fn block_commits(im: &gtk::IMContext, block: bool) {
+@@ -2526,7 +2796,7 @@ fn block_commits(im: &gtk::IMContext, block: bool) {
          matched(
              im.as_ptr().cast(),
              glib::gobject_ffi::G_SIGNAL_MATCH_ID,
@@ -21940,7 +23137,7 @@ index 4f41b9e49..52f79c2e3 100644
              0,
              std::ptr::null_mut(),
              std::ptr::null_mut(),
-@@ -2535,6 +2752,111 @@ fn block_commits(im: &gtk::IMContext, block: bool) {
+@@ -2535,6 +2805,111 @@ fn block_commits(im: &gtk::IMContext, block: bool) {
      }
  }
  
@@ -22052,7 +23249,7 @@ index 4f41b9e49..52f79c2e3 100644
  /// The input method context of an editor (`gtk::Text`, `gtk::TextView`).
  /// GTK keeps it private and hands it to the editor's own key controller
  /// (`gtk_event_controller_key_set_im_context`) while it is editable. It is
-@@ -2577,6 +2899,7 @@ pub(crate) fn insert_text(view: &NshView, text: &str) {
+@@ -2577,6 +2952,7 @@ pub(crate) fn insert_text(view: &NshView, text: &str) {
          return;
      }
      let text = nsh_core::text_edit::pasted(text, multiline);
@@ -22060,7 +23257,7 @@ index 4f41b9e49..52f79c2e3 100644
      let editor = input.editor.borrow().clone();
      // Neither the deletion nor the insertion types a key.
      input.pasting.set(true);
-@@ -2586,7 +2909,7 @@ pub(crate) fn insert_text(view: &NshView, text: &str) {
+@@ -2586,7 +2962,7 @@ pub(crate) fn insert_text(view: &NshView, text: &str) {
                  t.emit_by_name::<()>("delete-from-cursor", &[&gtk::DeleteType::Chars, &1i32]);
              }
              if !text.is_empty() {
@@ -22069,7 +23266,57 @@ index 4f41b9e49..52f79c2e3 100644
              }
          }
          Editor::Area { view, .. } => {
-@@ -3174,11 +3497,19 @@ mod tests {
+@@ -2770,6 +3146,49 @@ mod tests {
+         });
+     }
+ 
++    /// A word of many lines is laid out in pieces, without hyphens where it
++    /// is broken, and goes on so while it is edited.
++    #[test]
++    fn a_very_long_word_wraps_in_time_and_without_hyphens() {
++        crate::gtk_test::run(|| {
++            let view = gtk::TextView::new();
++            view.set_wrap_mode(gtk::WrapMode::WordChar);
++            let window = gtk::Window::new();
++            window.set_child(Some(&view));
++            window.set_default_size(400, 300);
++            window.present();
++            crate::gtk_test::wait_until(|| view.height() > 0);
++            let mut lines = LineBoxes::default();
++            lines.configure(&view, &ResolvedTextStyle::default());
++            let buffer = view.buffer();
++            let word = "abcdefghij".repeat(10_000);
++            let started = std::time::Instant::now();
++            buffer.set_text(&format!("Data: {word}"));
++            lines.apply(&view, 0, 0, "");
++            let end = view.iter_location(&buffer.end_iter());
++            let took = started.elapsed();
++            assert!(end.y() > 5_000, "it wraps: {end:?}");
++            assert!(took < std::time::Duration::from_secs(5), "{took:?}");
++            let [plain, piece] = lines.long.clone().unwrap();
++            let tagged = |tag: &gtk::TextTag, at| buffer.iter_at_offset(at).has_tag(tag);
++            assert!(tagged(&plain, 50));
++            assert_eq!(
++                [500, 1500, 2500].map(|at| tagged(&piece, at)),
++                [false, true, false]
++            );
++            buffer.insert(&mut buffer.iter_at_offset(6), &"-".repeat(600));
++            lines.apply(&view, 0, 0, "");
++            assert_eq!(
++                [500, 1500, 2500].map(|at| tagged(&piece, at)),
++                [false, true, false]
++            );
++            buffer.set_text("short again");
++            lines.apply(&view, 0, 0, "");
++            assert!(buffer.start_iter().tags().is_empty());
++            window.destroy();
++        });
++    }
++
+     /// A fallback font in a line (CJK here) leaves the line's height and
+     /// baseline as they are, typed or composed.
+     #[test]
+@@ -3174,11 +3593,19 @@ mod tests {
          });
      }
  
@@ -22090,7 +23337,7 @@ index 4f41b9e49..52f79c2e3 100644
  
          thread_local! {
              static PREEDIT: RefCell<String> = const { RefCell::new(String::new()) };
-@@ -3209,17 +3540,12 @@ mod tests {
+@@ -3209,17 +3636,12 @@ mod tests {
  
          /// Makes it the input method of `view`.
          pub(super) fn attach(view: &gtk4::TextView) -> gtk4::IMContext {
@@ -22111,7 +23358,7 @@ index 4f41b9e49..52f79c2e3 100644
              im
          }
  
-@@ -3493,6 +3819,92 @@ mod tests {
+@@ -3493,6 +3915,92 @@ mod tests {
              .any(|p| p[0] > 160 && p[1] < 80 && p[2] < 80 && p[3] > 160)
      }
  
@@ -22204,7 +23451,7 @@ index 4f41b9e49..52f79c2e3 100644
      /// A theme in the user's `gtk.css` styles GTK's own text widgets, not an
      /// app's inputs (nor the editors' keyboard sinks, which are inputs that
      /// draw nothing).
-@@ -3577,7 +3989,7 @@ mod tests {
+@@ -3577,7 +4085,7 @@ mod tests {
      mod holding_im {
          use std::cell::RefCell;
  
@@ -22213,7 +23460,7 @@ index 4f41b9e49..52f79c2e3 100644
  
          pub(super) const NAME: &str = "nsh-test-holding";
  
-@@ -3619,10 +4031,6 @@ mod tests {
+@@ -3619,10 +4127,6 @@ mod tests {
          glib::wrapper! {
              pub(super) struct Im(ObjectSubclass<Imp>) @extends gtk::IMContext;
          }
@@ -22224,7 +23471,7 @@ index 4f41b9e49..52f79c2e3 100644
      }
  
      /// #7797: an input method that holds its client keeps no editor alive
-@@ -3634,7 +4042,7 @@ mod tests {
+@@ -3634,7 +4138,7 @@ mod tests {
          use crate::gtk_test::{apply, frame, run, show, surface, view, wait_until};
  
          run(|| {
@@ -22233,7 +23480,7 @@ index 4f41b9e49..52f79c2e3 100644
              for multiline in [false, true] {
                  let input = |multiline| MountItem::Input {
                      id: 2,
-@@ -3670,6 +4078,10 @@ mod tests {
+@@ -3670,6 +4174,10 @@ mod tests {
                      editor.set_property("im-module", holding_im::NAME);
                      let im = im_context(&editor).expect("an input method");
                      im.reset();
@@ -22244,7 +23491,7 @@ index 4f41b9e49..52f79c2e3 100644
                      editor.downgrade()
                  };
                  let window = show(&surface);
-@@ -4169,6 +4581,81 @@ mod tests {
+@@ -4169,6 +4677,81 @@ mod tests {
              );
          });
      }
@@ -22327,7 +23574,7 @@ index 4f41b9e49..52f79c2e3 100644
  
  /// The caret's blink. GTK fades the caret of a focused field in and out on
 diff --git a/crates/nsh-platform-linux/src/view.rs b/crates/nsh-platform-linux/src/view.rs
-index 36009a032..46aa4af14 100644
+index 36009a032..bebc2b255 100644
 --- a/crates/nsh-platform-linux/src/view.rs
 +++ b/crates/nsh-platform-linux/src/view.rs
 @@ -136,6 +136,9 @@ pub(crate) struct Native {
@@ -22381,7 +23628,17 @@ index 36009a032..46aa4af14 100644
  /// `v` (points) rounded to the nearest device pixel at `scale` pixels a point.
  pub(crate) fn snap(v: f32, scale: f32) -> f32 {
      if scale <= 0.0 {
-@@ -1153,6 +1179,14 @@ mod imp {
+@@ -1024,6 +1050,9 @@ mod imp {
+     impl WidgetImpl for NshView {
+         fn focus(&self, direction: gtk::DirectionType) -> bool {
+             let view = self.obj();
++            if crate::key_focus::page_tabs_on(&view, direction) {
++                return crate::key_focus::tab_with(|| self.focus(direction));
++            }
+             if crate::key_focus::traversal_skips(&view)
+                 || crate::key_focus::refuses_traversal(&view)
+             {
+@@ -1153,6 +1182,14 @@ mod imp {
              if root {
                  // Its window is laid out, and this frame not yet shown.
                  crate::window::root_drawing(&self.obj());
@@ -22396,7 +23653,7 @@ index 36009a032..46aa4af14 100644
              }
              let started = (root && crate::fps::measuring()).then(nsh_core::time::Instant::now);
              let _inherit = ScaleScope::enter(inherited_scale(&self.obj(), root));
-@@ -1518,10 +1552,10 @@ impl NshView {
+@@ -1518,10 +1555,10 @@ impl NshView {
                  None => {
                      if zoomed {
                          let _guard = set_clip_current(None);
@@ -22409,7 +23666,7 @@ index 36009a032..46aa4af14 100644
                      }
                  }
              }
-@@ -1686,6 +1720,8 @@ impl NshView {
+@@ -1686,6 +1723,8 @@ impl NshView {
                  None => s.natives.push(Native {
                      widget: widget.clone(),
                      rect,
@@ -22418,7 +23675,7 @@ index 36009a032..46aa4af14 100644
                  }),
              }
          }
-@@ -1699,6 +1735,43 @@ impl NshView {
+@@ -1699,6 +1738,43 @@ impl NshView {
          self.queue_allocate();
      }
  
@@ -22462,7 +23719,7 @@ index 36009a032..46aa4af14 100644
      /// Stops hosting `widget`.
      pub(crate) fn remove_native(&self, widget: &impl IsA<gtk::Widget>) {
          let widget = widget.as_ref();
-@@ -1832,7 +1905,7 @@ mod tests {
+@@ -1832,7 +1908,7 @@ mod tests {
          geometry::{Axis, bounds, point, px, size},
      };
  
@@ -22471,7 +23728,7 @@ index 36009a032..46aa4af14 100644
  
      /// A list's recycled cells are read in the order they show, not in the
      /// order their widgets were made in: a scroll view's content, and a
-@@ -1994,6 +2067,30 @@ mod tests {
+@@ -1994,6 +2070,30 @@ mod tests {
          assert_eq!(snap(-3.2, 1.0), -3.0);
      }
  
@@ -22502,7 +23759,7 @@ index 36009a032..46aa4af14 100644
      #[test]
      fn exact_damage_moves_whole_dx_off_the_truncating_path() {
          // The path GTK 4.22 truncates: whole dx, fractional dy.
-@@ -2099,6 +2196,55 @@ mod tests {
+@@ -2099,6 +2199,55 @@ mod tests {
          });
      }
  
@@ -23161,7 +24418,7 @@ index 000000000..793d441d3
 +    }
 +}
 diff --git a/crates/nsh-platform-linux/src/window.rs b/crates/nsh-platform-linux/src/window.rs
-index 841992cef..37ff7844f 100644
+index 841992cef..34a5df28e 100644
 --- a/crates/nsh-platform-linux/src/window.rs
 +++ b/crates/nsh-platform-linux/src/window.rs
 @@ -14,6 +14,8 @@
@@ -23202,7 +24459,35 @@ index 841992cef..37ff7844f 100644
  
  /// A window's content size when nothing gives one, in points.
  const DEFAULT_SIZE: (f32, f32) = (480.0, 360.0);
-@@ -430,6 +434,13 @@ impl ControlsBar {
+@@ -204,6 +208,7 @@ pub(crate) fn in_background() -> bool {
+ /// background the shown one that would be.
+ pub(crate) fn is_focused(window: &gtk::Window) -> bool {
+     window.is_active()
++        || in_own_menu(window)
+         || (in_background()
+             && window.is_visible()
+             && BACKGROUND_KEY
+@@ -212,6 +217,19 @@ pub(crate) fn is_focused(window: &gtk::Window) -> bool {
+                 == Some(window))
+ }
+ 
++/// Whether a menu of `window` has the keyboard. A toplevel stays activated
++/// meanwhile, but an overlay window is active only while the keyboard is on
++/// it (layer surfaces have no such state), and what shows it by its focus
++/// would take it away from under its menu.
++fn in_own_menu(window: &gtk::Window) -> bool {
++    own_menu(window).is_some_and(|popover| popover.is_mapped())
++}
++
++/// The popover of `window` that has its focus.
++fn own_menu(window: &gtk::Window) -> Option<gtk::Widget> {
++    GtkWindowExt::focus(window)?.ancestor(gtk::Popover::static_type())
++}
++
+ /// Shows `window` activated, as the user's action does; in the background
+ /// shown without the focus, the window that would be the active one.
+ fn activate(surface: &Rc<Surface>, window: &gtk::Window) {
+@@ -430,6 +448,13 @@ impl ControlsBar {
              .and_downcast::<gtk::WindowControls>()
              .expect("controls bar holds window controls")
      }
@@ -23216,7 +24501,7 @@ index 841992cef..37ff7844f 100644
  }
  
  fn ensure_controls_bar_style() {
-@@ -451,6 +462,9 @@ fn ensure_controls_bar_style() {
+@@ -451,6 +476,9 @@ fn ensure_controls_bar_style() {
  /// A window of the app's own.
  pub(crate) struct AppWindow {
      window: gtk::Window,
@@ -23226,7 +24511,7 @@ index 841992cef..37ff7844f 100644
      overlay: gtk::Overlay,
      view: glib::WeakRef<NshView>,
      /// The root node of the window that owns it.
-@@ -481,10 +495,17 @@ pub(crate) struct AppWindow {
+@@ -481,10 +509,17 @@ pub(crate) struct AppWindow {
      shown: u64,
      /// The title bar area reported last (`WindowEvent::TitleBar`).
      title_bar: Option<EdgeInsets>,
@@ -23245,7 +24530,7 @@ index 841992cef..37ff7844f 100644
  /// What the main window keeps.
  pub(crate) struct MainWindow {
      /// Its attributes: a normal window's, with what the app set over them.
-@@ -632,7 +653,7 @@ pub(crate) fn blocked_by_modal(surface: &Surface, view: &NshView) -> bool {
+@@ -632,7 +667,7 @@ pub(crate) fn blocked_by_modal(surface: &Surface, view: &NshView) -> bool {
  }
  
  /// The root node of `window`.
@@ -23254,7 +24539,7 @@ index 841992cef..37ff7844f 100644
      if main_window(surface).as_ref() == Some(window) {
          return Some(ROOT_ID);
      }
-@@ -760,6 +781,10 @@ fn open(surface: &Rc<Surface>, view: &NshView, open: &OpenWindow) {
+@@ -760,6 +795,10 @@ fn open(surface: &Rc<Surface>, view: &NshView, open: &OpenWindow) {
          .map(|p| p.bounds.size)
          .or(options.default_size)
          .unwrap_or(size(Points(DEFAULT_SIZE.0), Points(DEFAULT_SIZE.1)));
@@ -23265,7 +24550,7 @@ index 841992cef..37ff7844f 100644
      let already_laid_out = core_laid_out_at_content_size(open, content);
      window.set_default_size(pixels(content.width.0), pixels(content.height.0));
      let mode = open
-@@ -786,6 +811,8 @@ fn open(surface: &Rc<Surface>, view: &NshView, open: &OpenWindow) {
+@@ -786,6 +825,8 @@ fn open(surface: &Rc<Surface>, view: &NshView, open: &OpenWindow) {
          id,
          AppWindow {
              window: window.clone(),
@@ -23274,7 +24559,7 @@ index 841992cef..37ff7844f 100644
              overlay,
              view: view.downgrade(),
              parent: open.parent,
-@@ -854,6 +881,35 @@ fn open(surface: &Rc<Surface>, view: &NshView, open: &OpenWindow) {
+@@ -854,6 +895,35 @@ fn open(surface: &Rc<Surface>, view: &NshView, open: &OpenWindow) {
      }
  }
  
@@ -23310,7 +24595,7 @@ index 841992cef..37ff7844f 100644
  /// Follows window `id`'s size, state, focus and close presses.
  fn connect(surface: &Rc<Surface>, id: NodeId, window: &gtk::Window, view: &NshView) {
      // Its own focus chain: Tab stops, focus events, a stop's keys.
-@@ -887,7 +943,6 @@ fn connect(surface: &Rc<Surface>, id: NodeId, window: &gtk::Window, view: &NshVi
+@@ -887,7 +957,6 @@ fn connect(surface: &Rc<Surface>, id: NodeId, window: &gtk::Window, view: &NshVi
                  let size = Size::new(Points(width), Points(height));
                  surface.await_layout(id, size, view.frame_clock());
              }
@@ -23318,7 +24603,7 @@ index 841992cef..37ff7844f 100644
              state_changed(&surface, id);
          }
      });
-@@ -900,7 +955,20 @@ fn connect(surface: &Rc<Surface>, id: NodeId, window: &gtk::Window, view: &NshVi
+@@ -900,7 +969,20 @@ fn connect(surface: &Rc<Surface>, id: NodeId, window: &gtk::Window, view: &NshVi
          }
      };
      window.connect_maximized_notify(changed(surface));
@@ -23340,7 +24625,38 @@ index 841992cef..37ff7844f 100644
      window.connect_visible_notify(changed(surface));
      let weak = Rc::downgrade(surface);
      window.connect_visible_notify(move |window| {
-@@ -953,6 +1021,7 @@ fn connect(surface: &Rc<Surface>, id: NodeId, window: &gtk::Window, view: &NshVi
+@@ -926,6 +1008,30 @@ fn connect(surface: &Rc<Surface>, id: NodeId, window: &gtk::Window, view: &NshVi
+         }
+     });
+     let weak = Rc::downgrade(surface);
++    window.connect_focus_widget_notify(move |window| {
++        if window.is_active() {
++            return;
++        }
++        // Its own menu opened or closed ([`in_own_menu`]). One that closes may
++        // keep the focus widget it had: its unmapping tells, once.
++        if let Some(menu) = own_menu(window) {
++            let weak = weak.clone();
++            let id_of = Rc::new(Cell::new(None));
++            let once = id_of.clone();
++            id_of.set(Some(menu.connect_unmap(move |menu| {
++                if let Some(id) = once.take() {
++                    menu.disconnect(id);
++                }
++                if let Some(surface) = weak.upgrade() {
++                    state_changed(&surface, id);
++                }
++            })));
++        }
++        if let Some(surface) = weak.upgrade() {
++            state_changed(&surface, id);
++        }
++    });
++    let weak = Rc::downgrade(surface);
+     window.connect_realize(move |window| {
+         if window.renderer().is_some() {
+             crate::app::release_prepared_renderer();
+@@ -953,6 +1059,7 @@ fn connect(surface: &Rc<Surface>, id: NodeId, window: &gtk::Window, view: &NshVi
              });
          }
      });
@@ -23348,7 +24664,7 @@ index 841992cef..37ff7844f 100644
      let weak = Rc::downgrade(surface);
      window.connect_map(move |_| {
          // The host's window never shows: the app's own windows tell whether
-@@ -963,13 +1032,6 @@ fn connect(surface: &Rc<Surface>, id: NodeId, window: &gtk::Window, view: &NshVi
+@@ -963,13 +1070,6 @@ fn connect(surface: &Rc<Surface>, id: NodeId, window: &gtk::Window, view: &NshVi
          if let Some(surface) = weak.upgrade() {
              surface.ensure_ticking();
          }
@@ -23362,7 +24678,7 @@ index 841992cef..37ff7844f 100644
      });
      let weak = Rc::downgrade(surface);
      window.connect_unmap(move |window| {
-@@ -1246,6 +1308,9 @@ fn hide(surface: &Surface, id: NodeId) {
+@@ -1246,6 +1346,9 @@ fn hide(surface: &Surface, id: NodeId) {
  fn set_attributes(surface: &Rc<Surface>, id: NodeId, diff: &WindowAttributes) {
      let Some((window, view, full)) = surface.windows.borrow_mut().get_mut(&id).map(|w| {
          w.attributes.merge(diff);
@@ -23372,7 +24688,7 @@ index 841992cef..37ff7844f 100644
          (w.window.clone(), w.view.upgrade(), w.attributes.clone())
      }) else {
          return log::debug!("window: no window for {id}");
-@@ -1255,7 +1320,7 @@ fn set_attributes(surface: &Rc<Surface>, id: NodeId, diff: &WindowAttributes) {
+@@ -1255,7 +1358,7 @@ fn set_attributes(surface: &Rc<Surface>, id: NodeId, diff: &WindowAttributes) {
          let main_title = main_window(surface).and_then(|w| w.title());
          match main_title {
              Some(main) if title.is_empty() => window.set_title(Some(&main)),
@@ -23381,7 +24697,7 @@ index 841992cef..37ff7844f 100644
          }
      }
      if let Some(view) = &view {
-@@ -1498,18 +1563,19 @@ fn update_header(surface: &Rc<Surface>, id: NodeId) {
+@@ -1498,18 +1601,19 @@ fn update_header(surface: &Rc<Surface>, id: NodeId) {
              wc.set_decoration_layout(Some(&layout));
              controls_scheme(&wc, main_dark(surface));
          }
@@ -23406,7 +24722,7 @@ index 841992cef..37ff7844f 100644
          });
          Some(controls)
      } else {
-@@ -1636,13 +1702,23 @@ fn bar_height(controls: &(ControlsBar, ControlsBar), bar: &TitleBarOptions) -> f
+@@ -1636,13 +1740,23 @@ fn bar_height(controls: &(ControlsBar, ControlsBar), bar: &TitleBarOptions) -> f
      )
  }
  
@@ -23436,7 +24752,7 @@ index 841992cef..37ff7844f 100644
          slot.set_margin_top(
              ((top - controls_height(slot) as f32) / 2.0)
                  .round()
-@@ -1740,8 +1816,8 @@ fn filter_decoration_layout(
+@@ -1740,8 +1854,8 @@ fn filter_decoration_layout(
  /// Lets the pointer through window `id` where it takes none, with its
  /// input region: everywhere (`pointerEvents: "none"`, an empty region) or
  /// outside the views that take it (`"box-none"`, given as its root draws:
@@ -23447,7 +24763,7 @@ index 841992cef..37ff7844f 100644
  ///
  /// The window of a host the app is embedded in holds the host's own views
  /// too: `"box-none"` leaves it as it is.
-@@ -1796,6 +1872,31 @@ fn pass_pointer(surface: &Surface, id: NodeId) {
+@@ -1796,6 +1910,31 @@ fn pass_pointer(surface: &Surface, id: NodeId) {
      }
  }
  
@@ -23479,30 +24795,35 @@ index 841992cef..37ff7844f 100644
  // --- Windows that take the pointer only over their views ----------------------------
  
  /// A `"box-none"` window, whose input region follows its layout.
-@@ -1990,6 +2091,11 @@ fn request(surface: &Rc<Surface>, id: NodeId, request: &WindowRequest) {
+@@ -1990,6 +2129,13 @@ fn request(surface: &Rc<Surface>, id: NodeId, request: &WindowRequest) {
          WindowRequest::Minimize => window.minimize(),
          WindowRequest::SetMode(mode) => set_mode(&window, *mode),
          WindowRequest::SetBounds(frame) => {
 +            if let Some(layer) = crate::layer::of(surface, id) {
 +                let now = layer.origin();
-+                layer.place(point(frame.x.unwrap_or(now.x), frame.y.unwrap_or(now.y)));
++                let origin = point(frame.x.unwrap_or(now.x), frame.y.unwrap_or(now.y));
++                layer.place_resized(origin, frame.width, frame.height);
++                crate::input::window_moved(surface, id, layer.origin() - now);
 +                state_changed(surface, id);
 +            }
              let a = surface
                  .windows
                  .borrow()
-@@ -2010,6 +2116,10 @@ fn request(surface: &Rc<Surface>, id: NodeId, request: &WindowRequest) {
+@@ -2010,6 +2156,13 @@ fn request(surface: &Rc<Surface>, id: NodeId, request: &WindowRequest) {
              }
          }
          WindowRequest::SetPlacement(placement) => {
 +            if let Some(layer) = crate::layer::of(surface, id) {
-+                layer.place(placement.bounds.origin);
++                let now = layer.origin();
++                let Bounds { origin, size } = placement.bounds;
++                layer.place_resized(origin, Some(size.width), Some(size.height));
++                crate::input::window_moved(surface, id, layer.origin() - now);
 +                state_changed(surface, id);
 +            }
              let a = surface
                  .windows
                  .borrow()
-@@ -2019,12 +2129,42 @@ fn request(surface: &Rc<Surface>, id: NodeId, request: &WindowRequest) {
+@@ -2019,12 +2172,42 @@ fn request(surface: &Rc<Surface>, id: NodeId, request: &WindowRequest) {
                  set_placement(&window, content.upcast_ref(), &a, placement);
              }
          }
@@ -23547,7 +24868,7 @@ index 841992cef..37ff7844f 100644
  /// Puts `window` in `mode`.
  fn set_mode(window: &gtk::Window, mode: WindowMode) {
      match mode {
-@@ -2244,12 +2384,15 @@ fn moved_only(last: &WindowState, next: &WindowState) -> bool {
+@@ -2244,12 +2427,15 @@ fn moved_only(last: &WindowState, next: &WindowState) -> bool {
          && last.focused == next.focused
          && last.display == next.display
          && last.scale_factor == next.scale_factor
@@ -23564,7 +24885,7 @@ index 841992cef..37ff7844f 100644
      content: &gtk::Widget,
      normal: &mut Option<Bounds<Points>>,
  ) -> Option<WindowState> {
-@@ -2257,13 +2400,11 @@ fn state_of(
+@@ -2257,13 +2443,11 @@ fn state_of(
      if width <= 0 || height <= 0 {
          return None;
      }
@@ -23581,7 +24902,7 @@ index 841992cef..37ff7844f 100644
              size(Points(r.width()), Points(r.height())),
          )
      });
-@@ -2293,26 +2434,39 @@ fn state_of(
+@@ -2293,26 +2477,39 @@ fn state_of(
          .and_then(|s| s.display().monitor_at_surface(s))
          .map(|m| monitor_id(&m));
      state.scale_factor = gdk_surface.as_ref().map_or(1.0, |s| s.scale() as f32);
@@ -23629,7 +24950,22 @@ index 841992cef..37ff7844f 100644
      let mut windows = surface.windows.borrow_mut();
      let Some(w) = windows.get_mut(&id) else {
          return;
-@@ -2382,7 +2536,7 @@ pub(crate) fn main_state_changed(surface: &Surface) {
+@@ -2367,9 +2564,13 @@ fn state_changed(surface: &Rc<Surface>, id: NodeId) {
+         }));
+         return;
+     }
+-    w.tracker.last = Some(next);
++    let last = w.tracker.last.replace(next);
+     drop(windows);
+     report(surface, id, WindowEvent::State(Box::new(next)));
++    // Nothing else says so of a layer surface ([`crate::system::app_focused`]).
++    if layer.is_some() && last.is_none_or(|last| last.focused != next.focused) {
++        crate::system::lifecycle_changed();
++    }
+ }
+ 
+ /// The main window's state may have changed: the environment's (the
+@@ -2382,7 +2583,7 @@ pub(crate) fn main_state_changed(surface: &Surface) {
          let main = surface.main_window.borrow();
          (main.normal, main.seen)
      };
@@ -23638,7 +24974,7 @@ index 841992cef..37ff7844f 100644
      let next = sized.or_else(|| hidden(&window, seen));
      {
          let mut main = surface.main_window.borrow_mut();
-@@ -2496,6 +2650,7 @@ pub(crate) fn watch_main(surface: &Rc<Surface>, window: &gtk::Window) {
+@@ -2496,6 +2697,7 @@ pub(crate) fn watch_main(surface: &Rc<Surface>, window: &gtk::Window) {
              });
          }
      }
@@ -23646,7 +24982,7 @@ index 841992cef..37ff7844f 100644
      let weak = Rc::downgrade(surface);
      window.connect_map(move |window| {
          if let Some(surface) = weak.upgrade() {
-@@ -2557,7 +2712,7 @@ pub(crate) fn main_attributes(surface: &Rc<Surface>, diff: &WindowAttributes) {
+@@ -2557,7 +2759,7 @@ pub(crate) fn main_attributes(surface: &Rc<Surface>, diff: &WindowAttributes) {
          return;
      };
      if let Some(title) = &diff.title {
@@ -23655,7 +24991,7 @@ index 841992cef..37ff7844f 100644
      }
      apply(surface, &window, surface.root.upcast_ref(), &full, diff);
      if diff.pointer_events.is_some() {
-@@ -2896,18 +3051,20 @@ pub(crate) fn current_state(surface: &Surface, id: NodeId) -> Option<WindowState
+@@ -2896,18 +3098,20 @@ pub(crate) fn current_state(surface: &Surface, id: NodeId) -> Option<WindowState
      if id == ROOT_ID {
          let window = main_window(surface)?;
          let mut normal = surface.main_window.borrow().normal;
@@ -23679,7 +25015,7 @@ index 841992cef..37ff7844f 100644
      // Not shown yet: GTK sizes a window only as it maps it, so where it
      // was left, or the size it opens at, stands in.
      Some(
-@@ -2960,15 +3117,16 @@ pub(crate) fn any_shown(surface: &Surface) -> bool {
+@@ -2960,15 +3164,16 @@ pub(crate) fn any_shown(surface: &Surface) -> bool {
      })
  }
  
@@ -23699,7 +25035,7 @@ index 841992cef..37ff7844f 100644
          .map(|(id, _)| *id)
  }
  
-@@ -3078,12 +3236,36 @@ pub(crate) fn watch_displays(surface: &Rc<Surface>) {
+@@ -3078,12 +3283,36 @@ pub(crate) fn watch_displays(surface: &Rc<Surface>) {
          return;
      };
      let weak = Rc::downgrade(surface);
@@ -23737,7 +25073,7 @@ index 841992cef..37ff7844f 100644
  }
  
  // --- The launcher entry -----------------------------------------------------------------
-@@ -3292,56 +3474,19 @@ mod tests {
+@@ -3292,56 +3521,19 @@ mod tests {
          });
      }
  
@@ -23799,7 +25135,7 @@ index 841992cef..37ff7844f 100644
                  .0
                  .lines()
                  .filter(|l| l.contains("get_activation_token(") || l.contains(".activate("))
-@@ -3773,6 +3918,86 @@ mod tests {
+@@ -3773,6 +3965,86 @@ mod tests {
          });
      }
  
@@ -23886,7 +25222,40 @@ index 841992cef..37ff7844f 100644
      #[test]
      fn app_drawn_controls_add_no_gtk_buttons_and_keep_the_frame() {
          crate::gtk_test::run(|| {
-@@ -4395,6 +4620,30 @@ mod tests {
+@@ -4303,6 +4575,32 @@ mod tests {
+         });
+     }
+ 
++    /// A menu's Select All, as its Paste, is for the field with the focus in
++    /// the window the user is in, not only for one in the main window.
++    #[test]
++    fn a_menu_edits_the_field_of_an_app_window() {
++        crate::gtk_test::run(|| {
++            let surface = crate::gtk_test::surface();
++            let view = NshView::new(40, nsh_core::ViewKind::View);
++            open(&surface, &view, &OpenWindow::default());
++            let text = gtk::Text::new();
++            text.set_text("words");
++            text.set_parent(&view);
++            let window = surface.windows.borrow()[&40].window.clone();
++            window.present();
++            assert!(crate::gtk_test::wait_until(|| window.is_mapped()));
++            assert!(text.grab_focus_without_selecting());
++            assert!(text.selection_bounds().is_none());
++            crate::chrome::choose(&surface, 0, Some(nsh_core::desktop::MenuRole::SelectAll));
++            assert!(
++                crate::gtk_test::wait_until(|| text.selection_bounds() == Some((0, 5))),
++                "the field of the app's window heard nothing"
++            );
++            text.unparent();
++            assert!(removed(&surface, &view));
++        });
++    }
++
+     /// A frame JS asks for while no window shows waits on the hidden host's
+     /// clock, which never ticks: it runs once a window of the app's own
+     /// shows.
+@@ -4395,6 +4693,30 @@ mod tests {
          });
      }
  
@@ -23917,7 +25286,7 @@ index 841992cef..37ff7844f 100644
      #[test]
      fn the_fps_monitor_follows_the_apps_window() {
          crate::gtk_test::run(|| {
-@@ -4507,6 +4756,7 @@ mod tests {
+@@ -4507,6 +4829,7 @@ mod tests {
              assert!(wait_until(
                  || view(&surface, 4).is_mapped() && view(&surface, 4).width() > 0
              ));
@@ -23925,7 +25294,7 @@ index 841992cef..37ff7844f 100644
              main_attributes(&surface, &box_none_attributes());
              // Whether the region it was given holds `(x, y)` of the root.
              let covers = |x: f32, y: f32| {
-@@ -4526,6 +4776,14 @@ mod tests {
+@@ -4526,6 +4849,14 @@ mod tests {
              };
              assert!(wait_until(|| covers(30.0, 30.0)), "the view at first");
              assert!(!covers(130.0, 130.0), "where nothing is");
@@ -23940,7 +25309,7 @@ index 841992cef..37ff7844f 100644
              // Moved by a batch.
              box_none_views(&surface, &[(4, 120.0, 120.0)]);
              let moved = wait_until(|| covers(130.0, 130.0));
-@@ -4534,6 +4792,7 @@ mod tests {
+@@ -4534,6 +4865,7 @@ mod tests {
              box_none_views(&surface, &[(6, 60.0, 150.0)]);
              let added = wait_until(|| covers(70.0, 160.0));
              window.destroy();
@@ -26812,7 +28181,7 @@ index 2c4efefd1..3aa8f8c3b 100644
     a scrubber, cheap enough for the batch.
  7. **Platform engines**: the ones in the table. On Linux sounds take
 diff --git a/docs/dev/elements.md b/docs/dev/elements.md
-index 59e0b0758..e994db858 100644
+index 59e0b0758..be4083d53 100644
 --- a/docs/dev/elements.md
 +++ b/docs/dev/elements.md
 @@ -242,11 +242,12 @@ misses the deadline is not waited for again until it catches up (`docs/dev/macos
@@ -26845,7 +28214,17 @@ index 59e0b0758..e994db858 100644
    `Command::FocusInPlace`: a menu item the pointer moves onto) leaves the scroll views where they are, as a click's
    does: the view is where the pointer is, and scrolling it would put another one under a still pointer.
    (`focusable={true}` on a view that takes no presses made nothing focusable before 2026-10-26; with no release
-@@ -1099,6 +1101,12 @@ out only until the engine hands the drag to the page's viewport (`WebView.overSc
+@@ -752,7 +754,8 @@ misses the deadline is not waited for again until it catches up (`docs/dev/macos
+   expensive, constrained, iOS's `CellularData`) is the process's route, which each surface reports in its environment:
+   iOS and macOS from one shared path monitor (`nsh_platform_apple::network`, iOS adding `CTCellularData`), Android
+   from one default-network callback (`NetworkState.java`), Windows from `Windows.Networking.Connectivity.NetworkInformation`
+-  (`nsh-platform-windows`'s `network.rs`), the web from `navigator.onLine` / `navigator.connection`;
++  (`nsh-platform-windows`'s `network.rs`), Linux from NetworkManager's primary connection
++  (`nsh-platform-linux`'s `network.rs`), the web from `navigator.onLine` / `navigator.connection`;
+   the other backends leave it `Unknown`, which counts as online. Headless tests change it with
+   `app.setNetworkState`. `padding-bottom: env(keyboard-inset-height)` pads a view by the keyboard's height, animated with the keyboard
+   natively, for content outside scroll views (message bars). Inputs inside a scroll view are kept clear of the keyboard natively (bottom inset + scroll to the
+@@ -1099,6 +1102,12 @@ out only until the engine hands the drag to the page's viewport (`WebView.overSc
  which happens when no inner scroll area, cancelled touch or `touch-action` took it.
  `WebBox` then lets the enclosing scroll view intercept, which cancels the page's touch.
  
@@ -81573,7 +82952,7 @@ index 2290e1d86..0d7d7987b 100644
  Any number of hosts can be connected at once; every build goes to all of them. A host that connects later receives the
  current build right away. A host that cannot run the app, because it lacks a UI set the app imports (a development
 diff --git a/website/docs/device-and-environment.md b/website/docs/device-and-environment.md
-index fbfaddea5..5a2e625b3 100644
+index fbfaddea5..6cbcbe14e 100644
 --- a/website/docs/device-and-environment.md
 +++ b/website/docs/device-and-environment.md
 @@ -79,7 +79,7 @@ pub fn App() -> impl IntoElement {
@@ -81585,6 +82964,15 @@ index fbfaddea5..5a2e625b3 100644
  
  ```tsx tabs
  import { Image, View } from "nsh";
+@@ -477,7 +477,7 @@ effect(move || {
+ 
+ On iPhones sold in mainland China, the system asks the user whether the app may use wireless data the first time it reaches the network, and the app's requests fail until the user answers. `cellularData` is `"unknown"` until then: a request that failed while it is `"unknown"` waits for it to change and tries again; one that failed while it is `"restricted"` (the user chose Off, or WLAN only on cellular) tells the user, and `AppSettings.open()` of `nsh/mobile` opens the app's page in Settings, where they change it.
+ 
+-iOS and macOS follow the system's path monitor (Network.framework) and, on iOS, CoreTelephony's cellular data state. Android follows the default network (`ConnectivityManager`, with the `ACCESS_NETWORK_STATE` permission that `nsh package` and the Android SDK's AAR declare; without it the kind stays `"unknown"`). Windows follows the active internet connection profile (`Windows.Networking.Connectivity.NetworkInformation`). The web reads `navigator.onLine` and, where the browser has it, `navigator.connection` (a desktop browser names no link: `"unknown"` while online). Linux, GPUI and terminals report `"unknown"`. A route is not a promise: a server may still be out of reach on a link that is `online`, so the app keeps handling failed requests. In tests, `app.setNetworkState({ kind: "none" })` of `nsh/test` takes the device offline ([Testing](./testing-and-trace.md#steps)).
++iOS and macOS follow the system's path monitor (Network.framework) and, on iOS, CoreTelephony's cellular data state. Android follows the default network (`ConnectivityManager`, with the `ACCESS_NETWORK_STATE` permission that `nsh package` and the Android SDK's AAR declare; without it the kind stays `"unknown"`). Windows follows the active internet connection profile (`Windows.Networking.Connectivity.NetworkInformation`). The web reads `navigator.onLine` and, where the browser has it, `navigator.connection` (a desktop browser names no link: `"unknown"` while online). Linux follows NetworkManager's primary connection (under a VPN, the link beneath it), which is `expensive` when NetworkManager has it as metered; without NetworkManager the kind stays `"unknown"`. GPUI and terminals report `"unknown"`. A route is not a promise: a server may still be out of reach on a link that is `online`, so the app keeps handling failed requests. In tests, `app.setNetworkState({ kind: "none" })` of `nsh/test` takes the device offline ([Testing](./testing-and-trace.md#steps)).
+ 
+ ## Safe areas
+ 
 diff --git a/website/docs/forms-and-keyboard.md b/website/docs/forms-and-keyboard.md
 index 432b64f95..40462e3ac 100644
 --- a/website/docs/forms-and-keyboard.md
@@ -81782,7 +83170,7 @@ index 40aa45651..18e7c9422 100644
  interface WindowPlacement {
    mode: WindowMode;
 diff --git a/website/modules/nsh.md b/website/modules/nsh.md
-index 17eedf6e6..dd075f4ec 100644
+index 17eedf6e6..ed2b1051e 100644
 --- a/website/modules/nsh.md
 +++ b/website/modules/nsh.md
 @@ -1060,7 +1060,7 @@ See [Device and environment](../docs/device-and-environment.md) for the guide.
@@ -81794,6 +83182,15 @@ index 17eedf6e6..dd075f4ec 100644
  
  ```tsx tabs
  const wide = () => windowSize().width >= 600;
+@@ -1259,7 +1259,7 @@ effect(move || {
+ const network: Accessor<NetworkState>;
+ ```
+ 
+-How the device reaches the network now: `online` (false only while the system knows there is no route), the `kind` of link the route takes (`"wifi"`, `"cellular"`, `"wired"`, `"other"`, `"none"` offline, `"unknown"` where the platform does not say, which counts as online), whether that link is `expensive` or `constrained` (Low Data Mode, Data Saver), and on iOS whether the user lets the app use cellular data (`cellularData`: `"unknown"` until the user decides, `"restricted"`, `"notRestricted"`). Reactive: an effect that reads it runs again when the route changes, where a request that failed offline tries again. iOS and macOS follow the system's path monitor, Android its default network, Windows its active internet connection profile, the web `navigator.onLine` and `navigator.connection`; Linux, GPUI and terminals report `"unknown"` ([The network](../docs/device-and-environment.md#the-network)). Rust: `network() -> Network` (`network().online()`, `.kind`, `.expensive`, `.constrained`, `.cellular_data`).
++How the device reaches the network now: `online` (false only while the system knows there is no route), the `kind` of link the route takes (`"wifi"`, `"cellular"`, `"wired"`, `"other"`, `"none"` offline, `"unknown"` where the platform does not say, which counts as online), whether that link is `expensive` or `constrained` (Low Data Mode, Data Saver), and on iOS whether the user lets the app use cellular data (`cellularData`: `"unknown"` until the user decides, `"restricted"`, `"notRestricted"`). Reactive: an effect that reads it runs again when the route changes, where a request that failed offline tries again. iOS and macOS follow the system's path monitor, Android its default network, Windows its active internet connection profile, Linux NetworkManager's primary connection (without NetworkManager, `"unknown"`), the web `navigator.onLine` and `navigator.connection`; GPUI and terminals report `"unknown"` ([The network](../docs/device-and-environment.md#the-network)). Rust: `network() -> Network` (`network().online()`, `.kind`, `.expensive`, `.constrained`, `.cellular_data`).
+ 
+ ```tsx tabs
+ effect(() => {
 @@ -2822,7 +2822,7 @@ declare class Sound {
  }
  
@@ -81870,6 +83267,19 @@ index 59ce37968..983e43335 100644
  
  可以同时连接任意数量的宿主；每次构建都会发给所有宿主。后连接的宿主会立即收到当前构建。无法运行该应用的宿主（缺少应用导入的某个
  UI 集，例如为另一个应用构建的开发宿主）不会收到构建：它会在屏幕上说明原因，终端也会打印一行 `warn`，给出安装该应用宿主的命令。
+diff --git a/website/zh-CN/docs/device-and-environment.md b/website/zh-CN/docs/device-and-environment.md
+index f5cf5d23f..819d4ac3b 100644
+--- a/website/zh-CN/docs/device-and-environment.md
++++ b/website/zh-CN/docs/device-and-environment.md
+@@ -465,7 +465,7 @@ effect(move || {
+ 
+ 在中国大陆销售的 iPhone 上，应用第一次联网时系统会询问用户是否允许它使用无线数据，用户回答之前应用的请求都会失败。在此之前 `cellularData` 为 `"unknown"`：在 `"unknown"` 时失败的请求等它变化后再重试；在 `"restricted"`（用户选了「关闭」，或蜂窝网络下只允许 WLAN）时失败的请求应告诉用户，`nsh/mobile` 的 `AppSettings.open()` 会打开应用在「设置」里的页面，用户在那里修改。
+ 
+-iOS 和 macOS 跟随系统的路径监视器（Network.framework），iOS 另外跟随 CoreTelephony 的蜂窝数据状态。Android 跟随默认网络（`ConnectivityManager`，需要 `ACCESS_NETWORK_STATE` 权限，`nsh package` 和 Android SDK 的 AAR 都会声明；没有这个权限时 kind 保持 `"unknown"`）。Windows 跟随当前活动的互联网连接配置文件（`Windows.Networking.Connectivity.NetworkInformation`）。Web 读取 `navigator.onLine`，以及浏览器提供时的 `navigator.connection`（桌面浏览器不报告链路：在线时为 `"unknown"`）。Linux、GPUI 和终端报告 `"unknown"`。有路由不代表一定能连上：`online` 的链路上服务器仍可能不可达，应用仍要处理失败的请求。在测试中，`nsh/test` 的 `app.setNetworkState({ kind: "none" })` 让设备离线（[测试](./testing-and-trace.md#操作步骤)）。
++iOS 和 macOS 跟随系统的路径监视器（Network.framework），iOS 另外跟随 CoreTelephony 的蜂窝数据状态。Android 跟随默认网络（`ConnectivityManager`，需要 `ACCESS_NETWORK_STATE` 权限，`nsh package` 和 Android SDK 的 AAR 都会声明；没有这个权限时 kind 保持 `"unknown"`）。Windows 跟随当前活动的互联网连接配置文件（`Windows.Networking.Connectivity.NetworkInformation`）。Web 读取 `navigator.onLine`，以及浏览器提供时的 `navigator.connection`（桌面浏览器不报告链路：在线时为 `"unknown"`）。Linux 跟随 NetworkManager 的主连接（使用 VPN 时是它下面的链路），NetworkManager 认为按流量计费时为 `expensive`；没有 NetworkManager 时 kind 保持 `"unknown"`。GPUI 和终端报告 `"unknown"`。有路由不代表一定能连上：`online` 的链路上服务器仍可能不可达，应用仍要处理失败的请求。在测试中，`nsh/test` 的 `app.setNetworkState({ kind: "none" })` 让设备离线（[测试](./testing-and-trace.md#操作步骤)）。
+ 
+ ## 安全区域
+ 
 diff --git a/website/zh-CN/docs/forms-and-keyboard.md b/website/zh-CN/docs/forms-and-keyboard.md
 index c67ca4d64..023bdccfd 100644
 --- a/website/zh-CN/docs/forms-and-keyboard.md
@@ -82020,9 +83430,18 @@ index bef822211..efe81a25e 100644
  interface WindowPlacement {
    mode: WindowMode;
 diff --git a/website/zh-CN/modules/nsh.md b/website/zh-CN/modules/nsh.md
-index 88077f17f..3b114c368 100644
+index 88077f17f..5546e66b9 100644
 --- a/website/zh-CN/modules/nsh.md
 +++ b/website/zh-CN/modules/nsh.md
+@@ -1214,7 +1214,7 @@ effect(move || {
+ const network: Accessor<NetworkState>;
+ ```
+ 
+-设备现在怎样连到网络：`online`（只有系统确知没有路由时才为 false）、路由所走链路的 `kind`（`"wifi"`、`"cellular"`、`"wired"`、`"other"`，离线为 `"none"`，平台不报告时为 `"unknown"`，按在线处理）、这条链路是否 `expensive` 或 `constrained`（低数据模式、流量节省程序），以及在 iOS 上用户是否允许应用使用蜂窝数据（`cellularData`：用户决定之前为 `"unknown"`，另有 `"restricted"`、`"notRestricted"`）。响应式：读取它的 effect 会在路由变化时重新运行，离线时失败的请求就在这里重试。iOS 和 macOS 跟随系统的路径监视器，Android 跟随默认网络，Windows 跟随活动互联网连接配置文件，Web 读取 `navigator.onLine` 和 `navigator.connection`；Linux、GPUI 和终端报告 `"unknown"`（[网络](../docs/device-and-environment.md#网络)）。Rust：`network() -> Network`（`network().online()`、`.kind`、`.expensive`、`.constrained`、`.cellular_data`）。
++设备现在怎样连到网络：`online`（只有系统确知没有路由时才为 false）、路由所走链路的 `kind`（`"wifi"`、`"cellular"`、`"wired"`、`"other"`，离线为 `"none"`，平台不报告时为 `"unknown"`，按在线处理）、这条链路是否 `expensive` 或 `constrained`（低数据模式、流量节省程序），以及在 iOS 上用户是否允许应用使用蜂窝数据（`cellularData`：用户决定之前为 `"unknown"`，另有 `"restricted"`、`"notRestricted"`）。响应式：读取它的 effect 会在路由变化时重新运行，离线时失败的请求就在这里重试。iOS 和 macOS 跟随系统的路径监视器，Android 跟随默认网络，Windows 跟随活动互联网连接配置文件，Linux 跟随 NetworkManager 的主连接（没有 NetworkManager 时为 `"unknown"`），Web 读取 `navigator.onLine` 和 `navigator.connection`；GPUI 和终端报告 `"unknown"`（[网络](../docs/device-and-environment.md#网络)）。Rust：`network() -> Network`（`network().online()`、`.kind`、`.expensive`、`.constrained`、`.cellular_data`）。
+ 
+ ```tsx tabs
+ effect(() => {
 @@ -2650,7 +2650,7 @@ declare class Sound {
  }
  

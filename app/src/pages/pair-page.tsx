@@ -6,6 +6,7 @@ import {
     type JSX,
     nativeComponent,
     platform,
+    Scroll,
     signal,
     Text,
     View,
@@ -14,7 +15,9 @@ import { Input } from 'nsh/base';
 import { AppSettings } from 'nsh/mobile';
 import { account } from '../bot/account';
 import { hostOf, readAddress } from '../bot/client';
-import { complain, going, join, trouble } from '../bot/joining';
+import { dismissed } from '../bot/chat';
+import { attached, draft } from '../bot/draft';
+import { complain, giveUp, going, join, trouble, type Trouble } from '../bot/joining';
 import { FIELD } from '../blocks/field';
 import { browse } from '../ui/browse';
 import { Button } from '../ui/button';
@@ -78,11 +81,12 @@ function Writing(props: { onScan: (() => void) | null }) {
         else if (trouble()) field?.focus();
     });
     return (
-        <View
-            class="flex-1 items-center justify-center bg-background px-6"
+        // 字调大、窗口又矮时放不下，能翻
+        <Scroll
+            class="flex-1 bg-background"
             style={{ paddingBottom: 'env(keyboard-inset-height)' }}
         >
-            <View class="w-full max-w-[420px] items-center">
+            <View class="mx-auto my-auto w-full max-w-[468px] items-center px-6 py-4">
                 <Face size={96} />
                 <Text role="header" class="mt-5 text-[24px] font-bold text-foreground">
                     连接 Bot
@@ -118,7 +122,18 @@ function Writing(props: { onScan: (() => void) | null }) {
                         />
                     </View>
                     <View class="flex-1">
-                        <Button label="连接" disabled={busy() || !words().trim()} onPress={go} />
+                        <If
+                            when={going()}
+                            else={
+                                <Button
+                                    label="连接"
+                                    disabled={busy() || !words().trim()}
+                                    onPress={go}
+                                />
+                            }
+                        >
+                            <Button quiet label="取消" onPress={giveUp} />
+                        </If>
                     </View>
                 </View>
                 <Progress />
@@ -126,7 +141,7 @@ function Writing(props: { onScan: (() => void) | null }) {
                     {(scan) => <Button quiet label="扫描二维码" onPress={() => scan()()} />}
                 </If>
             </View>
-        </View>
+        </Scroll>
     );
 }
 
@@ -220,13 +235,22 @@ function Scanning(props: { onType: () => void }) {
 }
 
 /** 正在连哪里，或者没连上的原因；一直占着这么高，出来时别的不动。 */
+/** 不是对方自己来连的，是 Bot 那里断开了这台设备。 */
+function parted(): Trouble | null {
+    if (!dismissed()) return null;
+    const unsaid = draft().trim() !== '' || attached().length > 0;
+    return {
+        text: `Bot 那里断开了这台设备${unsaid ? '，没发出去的在输入框里留着' : ''}`,
+    };
+}
+
 function Progress(): JSX.Element {
     return (
         <View class="min-h-[76px] items-center justify-center gap-1 pt-2">
             <If
                 when={joining()}
                 else={
-                    <If when={trouble()}>
+                    <If when={trouble() ?? parted()}>
                         {(problem) => (
                             <>
                                 <Text

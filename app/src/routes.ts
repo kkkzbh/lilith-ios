@@ -116,6 +116,15 @@ export function backToChat(): void {
     closePages(...opened().filter((route) => !split() || !isSide(route)));
 }
 
+/** 要看最新的那几句的次数；每多一次，对话就回到底部。 */
+export const latestWanted = signal(0);
+
+/** 点了通知：回到对话，停在刚说的那几句。 */
+export function seeLatest(): void {
+    backToChat();
+    latestWanted.update((times) => times + 1);
+}
+
 /** 从头开始，只剩对话。 */
 export function startOver(): void {
     batch(() => {

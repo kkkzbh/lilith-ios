@@ -137,6 +137,7 @@ pub struct DesktopView {
     said: Option<Said>,
     sounding: bool,
     held: bool,
+    cramped: bool,
     rubbing: bool,
     act: Option<Act>,
     poked: bool,
@@ -165,6 +166,7 @@ impl Default for DesktopView {
             said: None,
             sounding: false,
             held: false,
+            cramped: false,
             rubbing: false,
             act: None,
             poked: false,
@@ -190,6 +192,7 @@ impl GpuRenderer for DesktopView {
             "said" => self.said = read(value),
             "sounding" => self.sounding = read(value).unwrap_or_default(),
             "held" => self.held = read(value).unwrap_or_default(),
+            "cramped" => self.cramped = read(value).unwrap_or_default(),
             "rubbing" => self.rubbing = read(value).unwrap_or_default(),
             "act" => self.act = read(value),
             "poked" => self.poked = counted(),
@@ -231,6 +234,7 @@ impl GpuRenderer for DesktopView {
             her.body.wear(&trinkets);
         }
         her.hold(self.held);
+        her.cramped = self.cramped;
         if let Some(posture) = &self.posture {
             her.pose(posture);
         }

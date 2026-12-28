@@ -36,6 +36,7 @@ function appearing(start: string, days: Days = {}) {
     const postures: string[] = [];
     const moments: AppMoment[] = [];
     const exchanges: string[][] = [];
+    let discreet = false;
     let around: Around = { away: false, activity: null, music: false, meeting: false };
     const mouth: Mouth = new Mouth(
         (speech) => {
@@ -53,6 +54,7 @@ function appearing(start: string, days: Days = {}) {
         told: () => ({ looks: { done: { act: 'nod', face: 'smile' } }, lines, topics: TOPICS }),
         pose: (posture) => postures.push(posture),
         act: () => undefined,
+        onDiscreet: (on) => (discreet = on),
         onExchange: (...exchange) => exchanges.push(exchange),
         onMoment: (moment) => moments.push(moment),
         days,
@@ -77,6 +79,7 @@ function appearing(start: string, days: Days = {}) {
         days,
         finish,
         lines,
+        discreet: () => discreet,
         /** 过了这么久，期间照常每隔一会儿看一次。 */
         pass(duration: number) {
             for (const until = now + duration; now < until; ) {
@@ -189,18 +192,21 @@ describe('她平时怎么过', () => {
     });
 
     test('开会时不主动说，刚问的照样答', () => {
-        const { life, mouth, said, pass, see, finish } = appearing('2026-12-23T14:05');
+        const { life, mouth, said, pass, see, finish, discreet } = appearing('2026-12-23T14:05');
         life.begin(0);
         finish();
         said.length = 0;
         see({ meeting: true });
         mouth.tell({ from: 'bot', text: '提醒' });
         expect(said).toEqual([]);
+        expect(discreet()).toBe(true);
 
         life.talk();
         finish();
         expect(said).toEqual(['提醒']);
+        expect(discreet()).toBe(false);
         pass(3 * MINUTE);
+        expect(discreet()).toBe(true);
         mouth.tell({ from: 'bot', text: '又一条' });
 
         expect(said).toEqual(['提醒']);

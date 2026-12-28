@@ -50,6 +50,21 @@ impl Reply {
     pub fn ok(&self) -> bool {
         (200..300).contains(&self.status)
     }
+
+    /// Bot 没答应时说的：错误代码，和给人看的原因。
+    pub fn refusal(&self) -> Option<(String, String)> {
+        #[derive(serde::Deserialize)]
+        struct Refused {
+            error: Why,
+        }
+        #[derive(serde::Deserialize)]
+        struct Why {
+            code: String,
+            message: String,
+        }
+        let Refused { error } = serde_json::from_slice(&self.body).ok()?;
+        Some((error.code, error.message))
+    }
 }
 
 /// 没有等到回答的原因。
@@ -120,7 +135,7 @@ pub async fn post(
     quick.await
 }
 
-/// 开始分几次传以前叫一次：上次打开 App 时没传完的那几个不再传。只有 iPhone 上有。
+/// 打开 App 后、开始送以前叫一次：上次打开时交给系统还没送完的不再送。只有 iPhone 上有。
 pub async fn alone() {
     #[cfg(target_os = "ios")]
     if !crate::disk::pretending() {
@@ -207,8 +222,9 @@ mod stream {
 
     /// 一次从磁盘读多少。
     const CHUNK: usize = 64 << 10;
-    /// 这么久一点动静都没有就是断了：换了网络以后，旧连接要很久才报错。
-    const SILENCE: Duration = Duration::from_secs(60);
+    /// 连着这么多次、每次隔这么久去看，都没有动静就是断了：换了网络以后，旧连接要很久才报错。
+    const SILENT: u32 = 6;
+    const GLANCE: Duration = Duration::from_secs(5);
 
     /// 正在收发的一个请求，等结果的这边和请求自己的线程共用。
     #[derive(Default)]
@@ -266,15 +282,16 @@ mod stream {
             let events = events(watched.0.clone(), from, into, tell);
             *task = Some(network().fetch(request, events));
         }
-        let mut seen = 0;
+        let (mut seen, mut silent) = (0, 0);
         loop {
             tokio::select! {
                 done = &mut told => {
                     return done.unwrap_or_else(|_| Err(Broken::Net("请求断开了".into())));
                 }
-                () = timer(SILENCE) => {
+                () = timer(GLANCE) => {
                     let moved = watched.0.moved.load(Ordering::Relaxed);
-                    if moved == seen {
+                    silent = if moved == seen { silent + 1 } else { 0 };
+                    if silent == SILENT {
                         return Err(Broken::Net("连接没有动静".into()));
                     }
                     seen = moved;

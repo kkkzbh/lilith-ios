@@ -15,6 +15,8 @@ import { voiced } from './speaker';
 
 /** 备着的话，第一声最多等多久（毫秒）。 */
 const REHEARSAL_MS = 3_000;
+/** 看着看着断了，隔这么久（毫秒）再看；同一个游戏里断了这么多次就不看了。 */
+const [AGAIN_MS, BREAKS] = [2_000, 3];
 
 const playNow = signal<Play | null>(null);
 const moodNow = signal<AppMood>('calm');
@@ -35,8 +37,8 @@ export interface Company {
     readonly free: () => boolean;
     /** 这时能不能出声。 */
     readonly audible: () => boolean;
-    /** 开始一起玩 `game`。 */
-    readonly onBegin: (game: string) => void;
+    /** 开始一起玩 `game`；`again` 是刚才断了，接着看。 */
+    readonly onBegin: (game: string, again: boolean) => void;
     readonly onEnd: () => void;
     readonly onSay: (offer: Offer) => void;
     /** 突然一声巨响。 */
@@ -47,11 +49,22 @@ export interface Company {
 /** 从打开 App 起一直跟着走，由 `her.ts` 叫一次。 */
 export function startPlaying(company: Company): void {
     const games = signal<Accessor<Game | null> | null>(null);
+    /** 在哪个游戏里断过几次。 */
+    const broken = signal<{ readonly pid: number; readonly times: number }>({ pid: 0, times: 0 });
+    const onBreak = (pid: number, why: string) => {
+        const { pid: before, times } = broken();
+        const now = { pid, times: before === pid ? times + 1 : 1 };
+        if (now.times === BREAKS) company.onProblem(`看不到游戏了：${why}`);
+        else setTimeout(() => broken.set(now), AGAIN_MS);
+    };
     void Desk.game().then((read) => games.set(read));
     onPicture(() => untracked(playNow)?.show());
     effect(() => {
         const game = company.here() ? games()?.() : null;
-        if (game) return untracked(() => begin(game, company));
+        const { pid, times } = broken();
+        if (!game) return;
+        const again = pid === game.pid && times > 0;
+        return untracked(() => begin(game, again, company, (why) => onBreak(game.pid, why)));
     });
     effect(() => {
         const on = typing() || composing();
@@ -63,8 +76,14 @@ export function startPlaying(company: Company): void {
     });
 }
 
-/** 开始看，返回怎么停下。 */
-function begin({ name, pid, screen }: Game, company: Company): () => void {
+/** 开始看，返回怎么停下；没让停就断了时叫 `onBreak`。`again` 是断了以后接着看。 */
+function begin(
+    { name, pid, screen }: Game,
+    again: boolean,
+    company: Company,
+    onBreak: (why: string) => void,
+): () => void {
+    let wanted = true;
     let watch: number;
     try {
         watch = Senses.watch(screen, pid);
@@ -90,15 +109,20 @@ function begin({ name, pid, screen }: Game, company: Company): () => void {
         onProblem: company.onProblem,
     });
     playNow.set(play);
-    company.onBegin(name);
-    void play.done.then(() => {
+    company.onBegin(name, again);
+    void play.done.then((why) => {
+        if (why !== null) console.warn(`看着看着断了：${why}`);
         if (playNow() !== play) return;
         playNow.set(null);
         moodNow.set('calm');
         rehearsing?.abort();
         company.onEnd();
+        if (why !== null && wanted) onBreak(why);
     });
-    return () => Senses.stop();
+    return () => {
+        wanted = false;
+        Senses.stop();
+    };
 }
 
 /** 先念出来备着，有第一声了，或者等不及了才完成。新的一句换掉上一句。 */

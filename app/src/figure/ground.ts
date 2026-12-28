@@ -83,25 +83,44 @@ export function ride({ foot, seat }: Standing, windows: readonly Window[]): Stan
     return settle(moved, windows, 1);
 }
 
-/** 她快要离开所有屏幕时拉回来一点；`body` 是她占的地方，相对脚下。 */
+/**
+ * 她快要离开所有屏幕时拉回来一点：左右至少露出一截，上下总看得到头。`body` 是她占的地方，相对脚下。
+ */
 export function keepSeen(foot: Point, body: Box, screens: readonly Box[]): Point {
     const now = { ...body, x: foot.x + body.x, y: foot.y + body.y };
-    // 站在两块屏幕中间时，两边露出来的加在一起算
+    // 站在两块屏幕中间时，各块上露出来的头加在一起算
     const shown = screens
-        .filter(
-            (one) => Math.min(bottom(now), bottom(one)) - Math.max(now.y, one.y) >= KEEP_VISIBLE,
-        )
-        .map((one) => Math.max(0, Math.min(right(now), right(one)) - Math.max(now.x, one.x)));
-    if (shown.reduce((sum, wide) => sum + wide, 0) >= KEEP_VISIBLE) return foot;
+        .map((one) => ({
+            wide: Math.min(right(now), right(one)) - Math.max(now.x, one.x),
+            tall: Math.min(now.y + KEEP_VISIBLE, bottom(one)) - Math.max(now.y, one.y),
+        }))
+        .filter(({ wide, tall }) => wide > 0 && tall > 0);
+    const [wide, tall] = [
+        shown.reduce((sum, one) => sum + one.wide, 0),
+        shown.reduce((sum, one) => sum + one.tall, 0),
+    ];
+    if (wide >= KEEP_VISIBLE && tall >= KEEP_VISIBLE) return foot;
     const middle = { x: now.x + now.width / 2, y: now.y + now.height / 2 };
     const screen = screenAt(screens, middle);
     if (!screen) return foot;
-    const back = (from: number, to: number, start: number, end: number) =>
-        Math.max(0, start + KEEP_VISIBLE - to) + Math.min(0, end - KEEP_VISIBLE - from);
-    return {
-        x: foot.x + back(now.x, right(now), screen.x, right(screen)),
-        y: foot.y + back(now.y, bottom(now), screen.y, bottom(screen)),
-    };
+    const aside =
+        Math.max(0, screen.x + KEEP_VISIBLE - right(now)) +
+        Math.min(0, right(screen) - KEEP_VISIBLE - now.x);
+    const top = clamp(now.y, screen.y, bottom(screen) - KEEP_VISIBLE);
+    return { x: foot.x + aside, y: foot.y + top - now.y };
+}
+
+/** 坐在这里，头还在屏幕里；`tall` 是坐着时头顶离坐的地方多高。没有屏幕时算坐得下。 */
+export function fits(foot: Point, tall: number, screens: readonly Box[]): boolean {
+    const top = { x: foot.x, y: foot.y - tall };
+    const screen = screenAt(screens, top);
+    return screen === null || top.y >= screen.y;
+}
+
+/** 坐的窗口顶到了屏幕上边，坐不下，先站到那块屏幕的下边，离边上 `up`；窗口挪回来她还坐在那里。 */
+export function stepDown({ x, y }: Point, up: number, screens: readonly Box[]): Point {
+    const screen = screenAt(screens, { x, y });
+    return screen ? { x, y: bottom(screen) - up } : { x, y };
 }
 
 /** 在她的左边还是右边。 */

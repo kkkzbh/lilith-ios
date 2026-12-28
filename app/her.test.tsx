@@ -133,6 +133,40 @@ test('开会时到点了也马上写出来，只是不出声', async () => {
     expect(opened(app)).toEqual([]);
 });
 
+test('开会时来的话她先收着，发一条通知；开完会她说，通知收走', async () => {
+    const [shown, open]: [string[], Set<string>] = [[], new Set()];
+    const app = await standing(
+        [says(9, '论文下好了')],
+        {},
+        {
+            nsh: {
+                'Notifications.requestPermission': () => 'granted',
+                'Notifications.show': ({ id, body }: { id: string; body: string }) => {
+                    shown.push(body);
+                    open.add(id);
+                    return true;
+                },
+                'Notifications.close': (id: string) => void open.delete(id),
+            },
+        },
+    );
+    await app.window('main').pressClose();
+    await app.setLifecycle('inactive');
+    const doing = (meeting: boolean) =>
+        app.fake('desk', 'doing', [{ activity: null, music: false, watching: false, meeting }]);
+    await doing(true);
+    await app.clock!.runFor(7_000);
+    expect(told(app)).toBe('');
+    expect(shown).toEqual(['论文下好了']);
+    expect(open.size).toBe(1);
+
+    await doing(false);
+    await app.clock!.runFor(3_000);
+    expect(told(app)).toBe('论文下好了');
+    expect(open.size).toBe(0);
+    expect(shown).toHaveLength(1);
+});
+
 test('断开期间错过的，连上以后只出字，也不从头一句句说', async () => {
     const missed = Array.from({ length: 7 }, (_, turn) => item(10 + turn));
     let turn = 0;

@@ -172,7 +172,7 @@ test('正在连时又点开一个新的链接，改连新的，前一次的回�
     await app.waitFor('text:在呢');
     await app.wait(2_500);
     expect(await kept(app)).toEqual({ base: OTHER, key: 'k-2' });
-    expect(keysGiven(app, BASE)).toEqual([null]);
+    expect(keysGiven(app, BASE)).toEqual([null, 'Bearer k-1']);
 });
 
 /** 连着的 Bot 断开了，打开改地址的一页。 */
@@ -277,4 +277,41 @@ test('连不上的时候被断开了，再连上时回到连接页', async () =>
     await app.waitFor('text:连不上 bot.example.com，正在重连');
     await app.waitFor('text:连接 Bot');
     expect(await app.fake('vault', 'read', ['account'])).toBe(null);
+});
+
+test('那里一直不回答时，可以不等了', async () => {
+    const app = await start({
+        [`POST ${API}/pair`]: { ...error(403, 'invalid_code', '晚到的'), delay: 3_000 },
+    } as Network);
+    await app.type('label:连接地址', `${BASE}/agent/pair#${CODE}`);
+    await app.press('text:连接');
+    await app.waitFor('text:正在连接 bot.example.com…');
+    await app.press('text:取消');
+    await app.waitFor('text:连接');
+    expect(app.shows('text:正在连接 bot.example.com…')).toBe(false);
+});
+
+test('被断开时写了没发出去的留着，说清原因，再连上接着发', async () => {
+    const streams: Network[string][] = [
+        { body: frame(FIRST), parts: [{ delay: 1_000, body: '' }] },
+        error(401, 'unpaired', '这台设备已经断开'),
+        { body: frame(FIRST), open: true },
+    ];
+    const app = await start({
+        [`GET ${API}/stream*`]: () => streams.shift()!,
+        [`POST ${API}/messages`]: { error: 'refused' },
+    } as Network);
+    await app.type('label:连接地址', `${BASE}/agent/pair#${CODE}`);
+    await app.submit('label:连接地址');
+    await app.waitFor('text:在呢');
+    await app.type('label:消息', '明天提醒我交作业');
+    await app.waitFor('text:Bot 那里断开了这台设备，没发出去的在输入框里留着');
+
+    // 没连上就关了，下次打开也还在
+    const again = await start(answers(API, 'k-2'), { storage: app.storage() });
+    await again.waitFor('text:Bot 那里断开了这台设备，没发出去的在输入框里留着');
+    await again.type('label:连接地址', `${BASE}/agent/pair#${CODE}`);
+    await again.submit('label:连接地址');
+    await again.waitFor('text:在呢');
+    expect(again.value('label:消息')).toBe('明天提醒我交作业');
 });

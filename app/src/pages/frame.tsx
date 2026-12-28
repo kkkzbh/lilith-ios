@@ -15,11 +15,11 @@ import {
     View,
     type ViewRef,
 } from 'nsh';
-import { AlertDialog, NavPage } from 'nsh/base';
+import { NavPage } from 'nsh/base';
 import type { AppButton } from '../../../src/host/app/contract';
 import type { BlockHost } from '../blocks/blocks';
 import { fold, goBack, split } from '../routes';
-import { sure } from '../ui/ask';
+import { sure, tell } from '../ui/ask';
 import { IconButton } from '../ui/button';
 import { Press } from '../ui/press';
 
@@ -170,10 +170,7 @@ function Step(props: { step: AppButton; host: BlockHost }) {
         try {
             await host.act(step.act, []);
         } catch (error) {
-            await AlertDialog.show({
-                title: (error as Error).message,
-                actions: [{ id: 'ok', label: '好' }],
-            });
+            await tell((error as Error).message);
         } finally {
             busy.set(false);
         }

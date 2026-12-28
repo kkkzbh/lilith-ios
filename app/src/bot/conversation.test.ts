@@ -48,7 +48,7 @@ test('比存着的还早的不收，往前翻到时用最新的', () => {
 });
 
 test('做完一件事带回来的，见过的换掉，没见过的插进去，收到哪里不变', () => {
-    const before = { cursor: 'a.1', items: [item(5), item(8)], more: true };
+    const before = { ...EMPTY, cursor: 'a.1', items: [item(5), item(8)], more: true };
     const after = placed(before, [item(5, { text: '选好了' }), item(7), item(2)]);
     expect(seqs(after)).toEqual([5, 7, 8]);
     expect(after.items[0]!.text).toBe('选好了');
@@ -56,9 +56,9 @@ test('做完一件事带回来的，见过的换掉，没见过的插进去，�
 });
 
 test('只存最近的几条，更早的还能翻到', () => {
-    const all = { cursor: 'a.1', items: [item(1), item(2), item(3)], more: false };
+    const all = { ...EMPTY, cursor: 'a.1', items: [item(1), item(2), item(3)], more: false };
     expect(recent(all, 3)).toBe(all);
-    expect(recent(all, 2)).toEqual({ cursor: 'a.1', items: [item(2), item(3)], more: true });
+    expect(recent(all, 2)).toEqual({ ...all, items: [item(2), item(3)], more: true });
 });
 
 test('隔得久插时间，换人另起一组，没变的行不重画', () => {

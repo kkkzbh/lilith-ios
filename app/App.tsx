@@ -1,7 +1,7 @@
 /** 入口：没连过 Bot 时填地址或者扫码，连上以后就是对话。 */
-import { cleanup, effect, mount, signal, untracked, View } from 'nsh';
+import { cleanup, effect, mount, signal, View } from 'nsh';
 import { Application, Window } from 'nsh/desktop';
-import { account, locked } from './src/bot/account';
+import { account, joined, locked, reading } from './src/bot/account';
 import { link, startChat } from './src/bot/chat';
 import { startNotices } from './src/bot/notices';
 import { followSkin } from './src/bot/skin';
@@ -13,7 +13,7 @@ import { FigureWindow } from './src/figure/window';
 import { startPortrait } from './src/portrait/live';
 import { dockDrawn } from './src/chat/dock';
 import { startInvitations } from './src/pages/invited';
-import { LockedPage } from './src/pages/locked-page';
+import { LockedPage, WaitingPage } from './src/pages/locked-page';
 import { PairPage } from './src/pages/pair-page';
 import { Shell } from './src/pages/shell';
 import { openAt, place } from './src/place';
@@ -28,7 +28,7 @@ const show = () => {
 
 function App() {
     /** 刚连上时，连接页盖到对话画好才撤：不露出画了一半的样子。 */
-    const drawn = signal(untracked(account) !== null);
+    const drawn = signal(false);
     effect(() => {
         if (!account() || drawn() || link() === 'connecting') return;
         // 连上了却没连通的，不等她的图
@@ -47,10 +47,12 @@ function App() {
                     return <Shell />;
                 }}
             </If>
-            <If when={!account() || !drawn()}>
+            <If when={!account() || (joined() && !drawn())}>
                 <View class="absolute inset-0 z-50">
-                    <If when={locked()} else={<PairPage />}>
-                        {(problem) => <LockedPage problem={problem()} />}
+                    <If when={!reading()} else={<WaitingPage />}>
+                        <If when={locked()} else={<PairPage />}>
+                            {(problem) => <LockedPage problem={problem()} />}
+                        </If>
                     </If>
                 </View>
             </If>

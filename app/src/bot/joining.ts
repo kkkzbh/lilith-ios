@@ -5,7 +5,7 @@
 import { signal } from 'nsh';
 import { account } from './account';
 import { enter, relocate } from './chat';
-import { type Account, type Address, BotError, hostOf, moved, pair } from './client';
+import { type Account, type Address, BotError, hostOf, moved, pair, unpair } from './client';
 import { deviceName } from './device';
 
 /** 没连上的原因。 */
@@ -20,7 +20,6 @@ export interface Trouble {
 /** 正在连的那一次。 */
 interface Attempt {
     readonly address: Address;
-    readonly stop: AbortController;
 }
 
 const goingNow = signal<Attempt | null>(null);
@@ -54,25 +53,38 @@ export async function join(address: Address): Promise<Trouble | null> {
         troubleNow.set(problem);
         return problem;
     }
-    goingNow()?.stop.abort();
-    const mine: Attempt = { address, stop: new AbortController() };
+    const mine: Attempt = { address };
     goingNow.set(mine);
     troubleNow.set(null);
-    const problem = await enterWith(address.base, address.code, mine.stop.signal);
+    const problem = await enterWith(address.base, address.code, () => goingNow() === mine);
     if (goingNow() !== mine) return null;
     goingNow.set(null);
     troubleNow.set(problem);
     return problem;
 }
 
-async function enterWith(base: string, code: string, stop: AbortSignal): Promise<Trouble | null> {
+/** 不等正在连的那一次了；已经配好对、正在存密钥的，存完就连上。 */
+export function giveUp(): void {
+    goingNow.set(null);
+}
+
+const NOT_WANTED: Trouble = { text: '不连了' };
+
+/** `wanted` 是还等不等这一次。不等了、密钥存不下来的，让那边把刚加上的这台设备去掉。 */
+async function enterWith(
+    base: string,
+    code: string,
+    wanted: () => boolean,
+): Promise<Trouble | null> {
     let next: Account;
     try {
-        next = await pair(base, code, deviceName(), stop);
+        next = await pair(base, code, deviceName());
     } catch (error) {
         return { text: whyNot(error, base), again: !(error instanceof BotError) };
     }
-    return stop.aborted ? null : kept(() => enter(next));
+    const problem = wanted() ? await kept(() => enter(next)) : NOT_WANTED;
+    if (problem) void unpair(next);
+    return problem;
 }
 
 /**
@@ -97,9 +109,9 @@ export async function move(base: string): Promise<Trouble | null> {
 }
 
 /** 把连着哪个 Bot 存下来。 */
-function kept(store: () => void): Trouble | null {
+async function kept(store: () => Promise<void>): Promise<Trouble | null> {
     try {
-        store();
+        await store();
         return null;
     } catch (error) {
         return { text: `密钥没存下来：${(error as Error).message}` };

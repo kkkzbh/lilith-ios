@@ -121,20 +121,25 @@ export const hostOf = (base: string): string => base.replace(/^https?:\/\//, '')
  * @returns 连着的 Bot。
  * @throws {@link BotError} 码不能用了，或者那里不是 Bot。
  */
-export async function pair(
-    base: string,
-    code: string,
-    name: string,
-    stop: AbortSignal,
-): Promise<Account> {
+export async function pair(base: string, code: string, name: string): Promise<Account> {
     const { key } = await ask<AppPaired>(base, '/pair', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code, name }),
-        signal: within(READ_TIMEOUT_MS, stop),
+        signal: within(READ_TIMEOUT_MS),
     });
     if (typeof key !== 'string') throw notBot(base);
     return { base, key };
+}
+
+/** 刚配对好又不用了：让 Bot 把这台设备从列表里去掉。那里没收到也只是多留一台。 */
+export async function unpair({ base, key }: Account): Promise<void> {
+    const headers = { Authorization: `Bearer ${key}` };
+    await call(base, '/device', {
+        method: 'DELETE',
+        headers,
+        signal: within(READ_TIMEOUT_MS),
+    }).catch((error: unknown) => console.warn(`没能从 Bot 那里去掉这台设备：${String(error)}`));
 }
 
 /**
@@ -196,13 +201,22 @@ export class Bot {
         return read<T>(await this.request(route, { signal: within(READ_TIMEOUT_MS, stop) }));
     }
 
+    /** 约定里给的一个文件拿不拿得到，只要它的第一个字节。拿不到时抛出原因。 */
+    async reach(path: string, stop: AbortSignal): Promise<void> {
+        const response = await fetch(this.url(path), {
+            headers: { Range: 'bytes=0-0', ...this.authorization() },
+            signal: within(READ_TIMEOUT_MS, stop),
+        });
+        if (!response.ok) throw await failureOf(response);
+    }
+
     async post<T>(route: string, body: unknown, stop?: AbortSignal): Promise<T> {
         return read<T>(await this.send(route, body, within(SEND_TIMEOUT_MS, stop)));
     }
 
     /** 做一件事，或者拿同一个编号再问做完没有。还没做完时为 null。 */
-    async act(deed: Deed, stop?: AbortSignal): Promise<AppActed | null> {
-        const response = await this.send('/act', deed, within(ACT_TIMEOUT_MS, stop));
+    async act(deed: Deed): Promise<AppActed | null> {
+        const response = await this.send('/act', deed, within(ACT_TIMEOUT_MS));
         return response.status === 202 ? null : read<AppActed>(response);
     }
 

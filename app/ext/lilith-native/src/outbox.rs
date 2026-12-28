@@ -95,7 +95,7 @@ impl Outbox {
                 return Err("是文件夹".into());
             }
             if about.len() > MOST_BYTES {
-                return Err("太大了".into());
+                return Err(too_big());
             }
             let mime = mime.filter(|mime| !mime.is_empty());
             disk::writable()
@@ -117,7 +117,7 @@ impl Outbox {
             let about = fs::metadata(&from);
             if about.is_ok_and(|about| about.len() > MOST_BYTES) {
                 let _ = fs::remove_file(&from);
-                return Err("太大了".into());
+                return Err(too_big());
             }
             fs::create_dir_all(disk::outbox())
                 .and_then(|()| fs::rename(&from, &path))
@@ -205,8 +205,9 @@ impl Outbox {
         }
     }
 
-    /// 只留下这几份。上次没来得及删的，打开 App 时清掉。
-    pub fn tidy(keep: Vec<String>) {
+    /// 只留下这几份。上次没来得及删的，打开 App 时清掉；上次交给系统还没送完的也停下，还要送的由这一次接着送。
+    pub async fn tidy(keep: Vec<String>) {
+        net::alone().await;
         for entry in fs::read_dir(disk::outbox()).into_iter().flatten().flatten() {
             if !keep.iter().any(|name| entry.file_name() == name.as_str()) {
                 let _ = fs::remove_file(entry.path());
@@ -287,7 +288,6 @@ impl Address {
         if size <= piece {
             return self.part("/files", path, 0..size, passed).await;
         }
-        net::alone().await;
         let route = format!("/pieces/{}", self.name);
         let mut reply = net::ask(self.request("GET", &route)).await?;
         let mut astray = 0;
@@ -337,22 +337,20 @@ async fn open(path: &Path) -> Result<fs::File, Broken> {
 
 /// Bot 说这一段和已经收到的接不上。
 fn misplaced(reply: &Reply) -> bool {
-    #[derive(Deserialize)]
-    struct Refused {
-        error: Why,
-    }
-    #[derive(Deserialize)]
-    struct Why {
-        code: String,
-    }
-    let refused = serde_json::from_slice::<Refused>(&reply.body);
-    reply.status == 409 && refused.is_ok_and(|refused| refused.error.code == "wrong_place")
+    reply.status == 409
+        && reply
+            .refusal()
+            .is_some_and(|(code, _)| code == "wrong_place")
 }
 
 /// Bot 说还没收齐时，收到了多少字节。
 fn held(reply: &Reply) -> Option<u64> {
     let pieces = serde_json::from_slice::<Pieces>(&reply.body).ok()?;
     (reply.ok() && pieces.file.is_none()).then_some(pieces.held)
+}
+
+fn too_big() -> String {
+    format!("太大了，最多 {} MB", MOST_BYTES >> 20)
 }
 
 fn place(name: &str) -> Result<PathBuf, String> {

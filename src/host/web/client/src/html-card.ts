@@ -17,7 +17,7 @@ const POLICY = [
 ].join('; ');
 
 const STYLE =
-    'html,body{margin:0}body{padding:12px 14px;font:14px/1.55 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#16132f;background:#fff}@media (prefers-color-scheme: dark){body{color:#f2f6fd;background:#1d2027}}';
+    'html,body{margin:0}:root{color-scheme:light dark}body{padding:12px 14px;font:14px/1.55 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#16132f;background:#fff}@media (prefers-color-scheme: dark){body{color:#f2f6fd;background:#1d2027}}';
 
 /**
  * 装进完整的文档：已有 `<head>` 时加在它的开头，否则放在最前面。

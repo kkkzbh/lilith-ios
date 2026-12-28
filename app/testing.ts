@@ -94,6 +94,21 @@ export const taking = (sent: string[]): Network => ({
     },
 });
 
+/** 收下上传的文件，编号依次是 f1、f2……，`uploaded` 里记着传来的内容。 */
+export const receiving = (uploaded: string[]): Network => ({
+    [`POST ${API}/files`]: (request) => {
+        const headers = new Headers(request.headers);
+        const name = decodeURIComponent(headers.get('x-file-name')!);
+        uploaded.push(`${name}：${request.body}`);
+        const id = `f${uploaded.length}`;
+        const url = `/api/app/v1/files/${id}`;
+        return {
+            status: 201,
+            body: { file: { id, name, mime: headers.get('content-type')!, size: 3, url } },
+        };
+    },
+});
+
 /** 两个功能，前一个有三条命令。 */
 export const FEATURES: readonly AppFeature[] = [
     {

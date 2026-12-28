@@ -163,7 +163,10 @@ function Row(props: { row: AppRow; lined: boolean; at: Place; draw: Draw }) {
                     <>
                         <If when={props.row.time}>
                             {(time) => (
-                                <View class={`w-16 justify-center border-r bg-muted ${line()}`}>
+                                <View
+                                    class={`justify-center border-r bg-muted ${line()}`}
+                                    style={{ width: roomy(64) }}
+                                >
                                     <If when={tone() && GROUNDS[tone()!]}>
                                         {(ground) => (
                                             <View class={`absolute inset-0 ${ground()}`} />

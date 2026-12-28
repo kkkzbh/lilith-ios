@@ -31,6 +31,7 @@ import {
     takeArrival,
 } from '../bot/chat';
 import { previewOf } from '../bot/downloads';
+import { today } from '../bot/clock';
 import { clockOf, type Row, timeLabel } from '../bot/rows';
 import { toggleVoice, voiceOf } from '../bot/voice';
 import { openScreen } from '../routes';
@@ -121,7 +122,7 @@ export function Message(props: { row: () => Row }) {
                         look() === 'bubbles' ? 'bg-card px-[10px] py-[2px]' : ''
                     }`}
                 >
-                    {timeLabel(item().at)}
+                    {timeLabel(item().at, today())}
                 </Text>
             </If>
             {shape() === 'middle' ? (

@@ -25,6 +25,8 @@ pub use ios::{active, install, left};
 /// App 看得见时知道的，离开以后从这里接着。
 #[derive(JsObject, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Known {
+    /// `seq` 是从哪里编起的，见约定的 `AppUpdate.origin`；还没连上过时为 null，对话到哪一条了也就不知道。
+    pub origin: Option<String>,
     /// 对话到哪一条了。
     pub seq: f64,
     /// 还在送的消息的编号。
@@ -100,14 +102,21 @@ static PRESSED: Told<u32> = Told::new(0);
 #[derive(Clone, Debug, Deserialize)]
 struct News {
     name: String,
+    origin: String,
     seq: f64,
-    #[serde(default)]
-    restarted: bool,
     notices: Vec<Notice>,
     busy: bool,
     arriving: bool,
     reminders: Vec<Reminder>,
     next: Option<f64>,
+}
+
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+impl News {
+    /// 还有事：她在做着，或者离开时没送完的还在路上，送到了她就要回。
+    fn going(&self) -> bool {
+        self.busy || self.arriving
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -165,8 +174,7 @@ impl Kept {
 
     /// 看得见时知道的变了。
     fn know(&mut self, known: Known) {
-        if known.seq < self.known.seq {
-            // Bot 的消息重新从头编号了
+        if known.origin != self.known.origin {
             self.told = 0.0;
         }
         self.known = known;
@@ -174,22 +182,14 @@ impl Kept {
 
     /// 收下 Bot 的回答，给出还没发过通知的。几个请求等到的有重复的，闹钟响过的也不再说。
     fn take(&mut self, news: &News) -> Vec<Notice> {
-        if news.restarted && self.known.seq > 0.0 {
-            // 几个请求都会这么说，只有头一个要从头算
-            (self.known.seq, self.told) = (0.0, 0.0);
-            return self.fresh(news, 0.0);
+        if self.known.origin.as_ref() != Some(&news.origin) {
+            // 换过数据库的从头算；从来不知道对话到哪一条的分不出哪些是新的，除非头一句话还在送
+            let lost = self.known.origin.is_none() && self.known.sending.is_empty();
+            self.known.origin = Some(news.origin.clone());
+            self.known.seq = 0.0;
+            self.told = if lost { news.seq } else { 0.0 };
         }
         let after = self.after();
-        if after == 0.0 && self.known.sending.is_empty() {
-            // 对话到哪一条了都不知道，就分不出哪些是新的
-            self.told = news.seq;
-            return Vec::new();
-        }
-        self.fresh(news, after)
-    }
-
-    /// 比 `after` 新的里面，闹钟没响过的。
-    fn fresh(&mut self, news: &News, after: f64) -> Vec<Notice> {
         let rung = |due: &Due| self.rings.contains(due);
         let fresh: Vec<_> = (news.notices.iter())
             .filter(|notice| notice.seq > after && !notice.due.as_ref().is_some_and(rung))
@@ -243,8 +243,8 @@ mod tests {
             .collect();
         News {
             name: "莉莉丝".into(),
+            origin: "一".into(),
             seq: notices.last().map_or(0.0, |last| last.seq),
-            restarted: false,
             notices,
             busy: false,
             arriving: false,
@@ -257,13 +257,19 @@ mod tests {
         notices.iter().map(|notice| notice.seq).collect()
     }
 
+    /// 离开时对话到第 `seq` 条。
+    fn at(seq: f64) -> Known {
+        Known {
+            origin: Some("一".into()),
+            seq,
+            ..Known::default()
+        }
+    }
+
     #[test]
     fn 几个请求等到同一句时只提醒一次() {
         let mut kept = Kept {
-            known: Known {
-                seq: 4.0,
-                ..Known::default()
-            },
+            known: at(4.0),
             ..Kept::default()
         };
         assert_eq!(seqs(&kept.take(&news(&[(4.0, None), (5.0, None)]))), [5.0]);
@@ -285,40 +291,52 @@ mod tests {
             ..Kept::default()
         };
         assert_eq!(seqs(&kept.take(&news(&[(2.0, None)]))), [2.0]);
+        // 连上过，只是还一句都没说过
+        let mut kept = Kept {
+            known: at(0.0),
+            ..Kept::default()
+        };
+        assert_eq!(seqs(&kept.take(&news(&[(1.0, None)]))), [1.0]);
     }
 
     #[test]
-    fn 重新从头编号以后新的照样提醒_只提醒一次() {
-        let known = |seq| Known {
-            seq,
-            ..Known::default()
-        };
-        let mut kept = Kept {
-            known: known(4000.0),
-            ..Kept::default()
-        };
-        let again = |seqs: &[(f64, Option<f64>)]| News {
-            restarted: true,
+    fn 换了数据库以后新的照样提醒_只提醒一次() {
+        let other = |seqs: &[(f64, Option<f64>)]| News {
+            origin: "二".into(),
             ..news(seqs)
         };
-        assert_eq!(seqs(&kept.take(&again(&[(3.0, None)]))), [3.0]);
-        let both = again(&[(3.0, None), (5.0, None)]);
-        assert_eq!(seqs(&kept.take(&both)), [5.0]);
-        assert_eq!(kept.after(), 5.0);
-        // 换的时候 App 正开着
-        let mut kept = Kept {
-            known: known(4000.0),
-            told: 4002.0,
+        let gone = || Kept {
+            known: at(40.0),
+            told: 42.0,
             ..Kept::default()
         };
-        kept.know(known(7.0));
-        assert_eq!(seqs(&kept.take(&news(&[(7.0, None), (8.0, None)]))), [8.0]);
+        // 新的编号追过了以前记着的，也认得出来
+        let mut kept = gone();
+        assert_eq!(
+            seqs(&kept.take(&other(&[(3.0, None), (41.0, None)]))),
+            [3.0, 41.0]
+        );
+        assert_eq!(
+            seqs(&kept.take(&other(&[(41.0, None), (43.0, None)]))),
+            [43.0]
+        );
+        // 头一次问的时候她还什么都没说
+        let mut kept = gone();
+        assert!(kept.take(&other(&[])).is_empty());
+        assert_eq!(seqs(&kept.take(&other(&[(3.0, None)]))), [3.0]);
+        // 换的时候 App 正开着
+        let mut kept = gone();
+        kept.know(Known {
+            origin: Some("二".into()),
+            ..at(7.0)
+        });
+        assert_eq!(seqs(&kept.take(&other(&[(7.0, None), (8.0, None)]))), [8.0]);
     }
 
     #[test]
     fn 闹钟响过的提醒不再说一遍_没来得及交给闹钟的照样说() {
         let mut kept = Kept {
-            told: 0.5,
+            known: at(0.0),
             ..Kept::default()
         };
         let water = Reminder {

@@ -7,11 +7,13 @@
 import { batch, type Bounds, computed, effect, platform, signal, Storage, untracked } from 'nsh';
 import { Application, displays, isAvailable } from 'nsh/desktop';
 import { Desk, type DeskWindow } from 'lilith-native';
-import { account } from '../bot/account';
+import { account, reading } from '../bot/account';
 import { agent, connected } from '../bot/chat';
 import { picture } from '../bot/downloads';
+import { recall } from '../bot/kept';
 import {
     type Box,
+    fits,
     hideout,
     keepSeen,
     type Point,
@@ -19,6 +21,7 @@ import {
     screenAt,
     settle,
     type Standing,
+    stepDown,
 } from './ground';
 
 /** `[左, 上, 宽, 高]`，相对她的脚下，以平时那么高的她为准。 */
@@ -101,7 +104,7 @@ export const out = computed(() => outNow() && moves() !== null);
 export const figureSrc = () => (out() ? moves() : null);
 /** 知道刚打开时该是什么样了：她要么已经在桌面上，要么不会马上出来。 */
 export const launched = computed(
-    () => read() && (!outNow() || out() || late() || account() === null),
+    () => read() && (!outNow() || out() || late() || (account() === null && !reading())),
 );
 export const size = () => sizeNow();
 export const held = () => heldNow();
@@ -145,9 +148,9 @@ const corner = computed<Standing>(() => {
     return { foot: at ? plus(at, screen) : { x: 0, y: 0 }, seat: null };
 });
 
-/** 站在这里露得太少时，拉回来一点的地方。 */
-function seen(foot: Point): Point {
-    const body = spots()?.touch;
+/** 站在这里露得太少时，拉回来一点的地方。坐着的已经照坐着算，不看还没坐下时有多高。 */
+function seen(foot: Point, sitting = false): Point {
+    const body = (sitting ? shapeNow()?.postures.sit : spots())?.touch;
     return body ? keepSeen(foot, scaled(body), screens()) : foot;
 }
 
@@ -156,16 +159,38 @@ const riding = computed<{ readonly from: Standing; readonly now: Standing }>((la
     const [from, all] = [placed() ?? corner(), windows()];
     const before = last?.from === from ? last.now : from;
     // 还不知道有哪些窗口时，先当脚下的那个还在
-    return { from, now: before.seat && all ? ride(before, all) : before };
+    if (!before.seat || !all) return { from, now: before };
+    const now = ride(before, all);
+    // 坐不下、站到了屏幕下边时，那个窗口没了：就留在下边
+    if (now.seat || sits(now.foot)) return { from, now };
+    return { from, now: { foot: stepDown(now.foot, CORNER.y, screens()), seat: null } };
 });
 
-/** 她站在哪。屏幕拔掉了，或者换成了占地方不一样的姿势，露得太少时拉回来一点；坐着的还坐着。 */
+/** 坐在这个窗口的上沿，头不会到屏幕外面。看的总是坐着有多高，不看现在的姿势：不然坐下、站起来会来回换。 */
+const sits = (foot: Point): boolean => under(foot, 'sit');
+
+const under = (foot: Point, posture: string): boolean =>
+    fits(foot, -(shapeNow()?.postures[posture]?.touch[1] ?? 0) * sizeNow(), screens());
+
+/**
+ * 她站在哪。屏幕拔掉了，或者换成了占地方不一样的姿势，露得太少时拉回来一点；坐着的窗口最大化了，先站到屏幕的下边。
+ */
 const standing = computed<Standing>(() => {
     const [{ now }, from] = [riding(), tucked()];
     const tall = -(shapeNow()?.postures.peek?.touch[1] ?? 0) * sizeNow();
-    const foot =
-        from !== null ? hideout(from, tall, screens()) : heldNow() ? now.foot : seen(now.foot);
+    if (from !== null) return { foot: hideout(from, tall, screens()), seat: now.seat };
+    if (heldNow()) return now;
+    if (now.seat && !sits(now.foot)) {
+        return { foot: stepDown(now.foot, CORNER.y, screens()), seat: null };
+    }
+    const foot = seen(now.foot, now.seat !== null);
     return foot === now.foot ? now : { foot, seat: now.seat };
+});
+
+/** 坐着的窗口离屏幕上边不够她站着：不能先站在那里再坐下。 */
+export const cramped = computed(() => {
+    const { foot, seat } = standing();
+    return seat !== null && !under(foot, 'stand');
 });
 
 /** 她脚下在桌面的哪里，和她平时画到哪里；还不知道时为 null。 */
@@ -230,19 +255,19 @@ export const place = computed<Box | null>(() => {
         height: height! + HEADROOM,
     };
 });
-/** 她所在的屏幕在窗口里从哪里到哪里；还不知道时为 null。 */
-export const across = computed<readonly [number, number] | null>(() => {
+/** 她所在的屏幕在她的窗口里从哪里到哪里；还不知道时为 null。 */
+export const around = computed<Box | null>(() => {
     const [now, screen] = [place(), herScreen()];
-    return now && screen ? [screen.x - now.x, screen.x - now.x + screen.width] : null;
+    return now && screen && { ...screen, ...minus(screen, now) };
 });
 
 /** 从打开 App 起一直跟着走。 */
 export function startFigure(): void {
     if (!ABLE) return read.set(true);
     setTimeout(() => late.set(true), LAUNCH_MS);
-    void Storage.getItem(KEPT).then((stored) => {
-        const kept = stored === null ? null : (JSON.parse(stored) as Kept);
+    void recall<Kept>(KEPT, (kept) => {
         if (kept) {
+            if (!(kept.size >= SMALLEST && kept.size <= LARGEST)) throw new Error('大小不对');
             batch(() => {
                 const all = untracked(screens);
                 const screen =
@@ -330,8 +355,9 @@ export function lift(): void {
 export function drop({ origin }: Bounds): void {
     batch(() => {
         heldNow.set(false);
-        const now = settle({ x: origin.x + feet().x, y: origin.y + feet().y }, windows() ?? []);
-        placed.set(now.seat ? now : { foot: seen(now.foot), seat: null });
+        const foot = { x: origin.x + feet().x, y: origin.y + feet().y };
+        const now = settle(foot, windows() ?? []);
+        placed.set(now.seat && sits(now.foot) ? now : { foot: seen(foot), seat: null });
     });
     save();
 }

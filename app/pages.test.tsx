@@ -290,28 +290,33 @@ test('Bot 也不知道做成没有时照它说的写，再点是新的一件', a
     expect(last!.boot).toBe(undefined);
 });
 
-test('关掉那一页以后，正在做的事不再等，也不报错', async () => {
-    const app = await paired(
+test('关掉那一页以后，正在做的事照样做完，没做成就说一声', async () => {
+    const app: App = await paired(
         {
             [`GET ${API}/screens/home`]: { body: HOME },
             [`GET ${API}/screens/schedules`]: {
                 body: { ...DUE, steps: [{ label: '导入', act: 'skills/add' }] },
             },
-            [`POST ${API}/act`]: { status: 202, body: {}, delay: 1_000 },
+            [`POST ${API}/act`]: () =>
+                deeds(app).length < 6
+                    ? { status: 202, body: {}, delay: 1_000 }
+                    : { status: 400, body: { error: { code: 'x', message: '没导入成' } } },
         },
         { clock: {} },
     );
+    app.onDialog(() => '好');
     await enter(app);
     await app.press('role:button[/^定时/]');
     await app.waitFor('text:每天 9:00');
     await app.press('text:导入');
-    await app.wait(5_000);
+    await app.wait(3_000);
     const before = deeds(app).length;
     expect(before).toBeGreaterThan(1);
     await app.back();
     await app.wait(60_000);
-    expect(deeds(app)).toHaveLength(before);
-    expect(app.dialogs()).toEqual([]);
+    expect(deeds(app)).toHaveLength(6);
+    expect(before).toBeLessThan(6);
+    expect(app.dialogs()).toMatchObject([{ title: '“喝水”里刚才的没做成', message: '没导入成' }]);
     expect(app.shows('text:任务')).toBe(true);
 });
 
@@ -358,21 +363,50 @@ test('先问一次，答应了才做；这一页没了就回上一页', async ()
     expect(app.shows('text:每天 9:00')).toBe(false);
 });
 
-test('填到一半退出去，再打开接着填；交上去了、原来的字变了就不留', async () => {
-    const form = (value: string, act = 'memory/1'): AppScreen => ({
-        title: '记忆',
-        blocks: [
-            {
-                kind: 'form',
-                label: '保存',
-                act,
-                fields: [
-                    { label: '内容', kind: 'long', value },
-                    { label: '口令', kind: 'password', optional: true },
-                ],
-            },
-        ],
+/** 改一条记忆的那一页，写着 `value`。 */
+const form = (value: string): AppScreen => ({
+    title: '记忆',
+    blocks: [
+        {
+            kind: 'form',
+            label: '保存',
+            act: 'memory/1',
+            fields: [
+                { label: '内容', kind: 'long', value },
+                { label: '口令', kind: 'password', optional: true },
+            ],
+        },
+    ],
+});
+
+for (const { saved, name } of [
+    { saved: false, name: '还在保存就把页面关了、又没存成，写的字还在' },
+    { saved: true, name: '还在保存就把页面关了，存成了就不再留着' },
+])
+    test(name, async () => {
+        const failed = { status: 500, body: { error: { code: 'x', message: '磁盘满了' } } };
+        const app = await paired({
+            [`GET ${API}/screens/home`]: { body: form('爱喝茶') },
+            [`POST ${API}/act`]: { delay: 500, ...(saved ? { body: {} } : failed) },
+        });
+        app.onDialog(() => '好');
+        await enter(app);
+        await app.waitFor('label:内容');
+        await app.type('label:内容', '，不加糖');
+        await app.press('text:保存');
+        await app.waitUntil(() => deeds(app).length === 1);
+        await app.back();
+        await app.waitFor('label:内容', { state: 'gone' });
+        await app.wait(1_000);
+        expect(app.dialogs().map(({ title }) => title)).toEqual(
+            saved ? [] : ['“记忆”里刚才的没做成'],
+        );
+        await enter(app);
+        await app.waitFor('label:内容');
+        expect(app.value('label:内容')).toBe(saved ? '爱喝茶' : '爱喝茶，不加糖');
     });
+
+test('填到一半退出去，再打开接着填；交上去了、原来的字变了就不留', async () => {
     let value = '爱喝茶';
     const app = await paired({
         [`GET ${API}/screens/home`]: () => ({ body: form(value) }),
@@ -407,6 +441,56 @@ test('填到一半退出去，再打开接着填；交上去了、原来的字�
     value = '爱喝茶';
     await reenter();
     await app.waitUntil(() => app.value('label:内容') === '爱喝茶');
+});
+
+test('改的时候别处也改过：写着的还在，照原来那一版交；没存上的关掉也还在', async () => {
+    let [version, text] = [1, '爱喝茶'];
+    const memory = (value = text): AppScreen => ({
+        title: '记忆',
+        blocks: [
+            {
+                kind: 'form',
+                label: '保存',
+                act: `memory/${version}`,
+                fields: [{ label: '内容', kind: 'long', value }],
+                keep: 'memory',
+                ...(value !== text && { unsaved: true }),
+            },
+        ],
+    });
+    const app = await paired({
+        [`GET ${API}/screens/home`]: () => ({ body: memory() }),
+        [`POST ${API}/act`]: ({ body }) => {
+            const { act, values } = JSON.parse(body!) as { act: string; values: string[] };
+            if (act !== `memory/${version}`) return { body: { screen: memory(values[0]) } };
+            [version, text] = [version + 1, values[0]!];
+            return { body: { screen: memory() } };
+        },
+    });
+    const reenter = async () => {
+        await app.back();
+        await app.waitFor('label:内容', { state: 'gone' });
+        await enter(app);
+        await app.waitFor('label:内容');
+    };
+    await enter(app);
+    await app.waitFor('label:内容');
+    await app.type('label:内容', '，不加糖');
+    [version, text] = [2, '爱喝咖啡'];
+    await reenter();
+    await app.waitUntil(() => app.value('label:内容') === '爱喝茶，不加糖');
+    await app.press('text:保存');
+    await app.waitUntil(() => deeds(app).length === 1);
+    expect(deeds(app)[0]!.act).toBe('memory/1');
+    await reenter();
+    expect(app.value('label:内容')).toBe('爱喝茶，不加糖');
+    await app.press('text:保存');
+    await app.waitUntil(() => version === 3);
+    expect([deeds(app)[1]!.act, text]).toEqual(['memory/2', '爱喝茶，不加糖']);
+    text = '爱喝水';
+    version = 4;
+    await reenter();
+    await app.waitUntil(() => app.value('label:内容') === '爱喝水');
 });
 
 test('就地打开的内容做成了就关掉，还要决定的接着打开', async () => {
@@ -888,6 +972,29 @@ test('电脑上没在看窗口时，新到的话和提醒发通知，回来就�
     await app.wait(8_000);
     // 在别处说着话时，回话就在那边看；到点的提醒照发，看过的不再带上
     expect(notices.slice(2)).toEqual([{ title: '小助手', body: '「睡觉」到点了' }]);
+});
+
+test('在别处说过话，又回到这里说了一句，之后的回话照样提醒', async () => {
+    const { app, notices } = await noticed({
+        [`GET ${API}/stream*`]: pushing(
+            {
+                delay: 1_000,
+                update: { cursor: 'e.3', items: [item(3, { side: 'mine', text: '在手机上问的' })] },
+            },
+            { delay: 5_000, update: { cursor: 'e.5', items: [item(5, { text: '想好了' })] } },
+        ),
+        [`POST ${API}/messages`]: ({ body }) => {
+            const { id } = JSON.parse(String(body)) as { id: string };
+            return { status: 202, body: { item: item(4, { id, side: 'mine', text: '在吗' }) } };
+        },
+    });
+    await app.wait(2_000);
+    await app.type('label:消息', '在吗');
+    await app.press('label:发送');
+    await app.wait(500);
+    await app.setLifecycle('inactive');
+    await app.wait(5_000);
+    expect(notices).toEqual([{ title: '小助手', body: '想好了' }]);
 });
 
 test('断开时错过的话，连上以后提醒一次，以前的不提醒', async () => {

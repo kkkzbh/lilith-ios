@@ -25,15 +25,18 @@ import type {
     AppHappening,
     AppItem,
     AppNow,
+    AppFound,
     AppPage,
     AppUpdate,
 } from '../../../src/host/app/contract';
 import { startOver } from '../routes';
-import { account, signIn, signOut } from './account';
+import { account, keep, settled, signIn, signOut } from './account';
 import { type Account, Bot, BotError, reasonOf, UNREACHABLE } from './client';
+import { botNow, followDays, setBotClock } from './clock';
 import { EMPTY, extended, placed, received, recent, type Conversation } from './conversation';
 import { downloadAgain, forgetDownloads, unpack } from './downloads';
 import { attached, BLANK, draft, type Draft, write } from './draft';
+import { recall } from './kept';
 import {
     type Attachment,
     drop,
@@ -66,6 +69,8 @@ const RESEND_MS = 3_000;
 const SETBACK_MS = [3_000, 6_000, 12_000, 24_000];
 /** 更早的没读到，隔多久再读（毫秒）；连着这么多次都没有，就说明原因、等对方点。 */
 const [EARLIER_AGAIN_MS, EARLIER_TRIES] = [3_000, 3];
+/** 要翻到很早的一条时，一页读这么多。 */
+const MOST_EARLIER = 100;
 /** 一件事还没做完时，隔多久再问（毫秒）。 */
 const ASK_AGAIN_MS = 1_000;
 /** 问不到做没做成时，隔多久再问（毫秒），一次比一次久；都问不到就报错。 */
@@ -117,6 +122,12 @@ interface Stored {
     readonly draft: Draft;
     /** 页面里填到一半的。 */
     readonly unfinished: ReturnType<typeof unfinished>;
+}
+
+/** 被断开以后还没连上时存着的：只有输入框里留下的，不是哪个 Bot 的。 */
+interface Left {
+    readonly base: null;
+    readonly draft: Draft;
 }
 
 /** - `connecting`：正在连；`online`：连着；`lost`：断开了，正在重连。 */
@@ -197,13 +208,15 @@ export const revealing = () => waiting().size > 0;
 export const owed = () => owedNow();
 /** 对话到哪一条了；还没有时为 0。 */
 export const latest = computed(() => conversation().items.at(-1)?.seq ?? 0);
+/** 那个数是从哪里编起的；还没连上过时为 null。 */
+export const origin = computed(() => conversation().origin);
 /** 还在送的消息的编号。 */
 export const unsent = computed<readonly string[]>(() =>
     outgoing().flatMap(({ item, failure }) => (failure === null ? [item.id] : [])),
 );
 /** 有没有等着对方回应的事。 */
 export const asking = computed(() =>
-    conversation().items.some(({ card }) => card?.until !== undefined && card.until > Date.now()),
+    conversation().items.some(({ card }) => card?.until !== undefined && card.until > botNow()),
 );
 
 /** 这一条是不是刚到、还没露过面；只有第一次问时是。 */
@@ -220,8 +233,10 @@ export const rows = computed<readonly Row[]>((before) => {
     return rowsOf(unsent.length > 0 ? [...shown, ...unsent] : shown, before);
 });
 
-/** 还在送的一条，上一次没送成的原因；一直顺利时为 null。 */
+/** 还在送的一条，上一次没送成的原因；一直顺利，或者带着文件、正接着传时为 null。 */
 export function setbackOf(id: string): string | null {
+    const passing = sending();
+    if (passing?.id === id && passing.files.length > 0) return null;
     return setbacks().get(id)?.reason ?? null;
 }
 
@@ -273,12 +288,15 @@ export function startChat(): void {
         const current = account();
         if (!current || untracked(loadedFor) === current) return;
         void unpacked
-            .then(() => load(current))
+            .then(() => recall<Stored | Left>(STORED, (stored) => take(current, stored)))
             .then(() => {
                 loadedFor.set(current);
                 void deliver();
             });
     });
+    void Promise.all([unpacked, settled()])
+        .then(() => recall<Stored | Left>(STORED, takeLeft))
+        .catch((error: unknown) => console.warn(`留下的话没读出来：${String(error)}`));
     effect(() => {
         // Bot 搬了家也重新连
         const current = account() && bot();
@@ -290,6 +308,14 @@ export function startChat(): void {
             // 自己断的不算断了，可是也不再连着
             if (untracked(linkNow) === 'online') linkNow.set('connecting');
         };
+    });
+    followDays();
+    let road = untracked(reach);
+    effect(() => {
+        const now = reach();
+        if (now === null || now === road) return;
+        sendAnew();
+        road = now;
     });
     effect(() => {
         if (!loaded()) return;
@@ -304,26 +330,27 @@ export function startChat(): void {
     Application.on('quit', save);
 }
 
-/** 读出手机上存着的对话。 */
-async function load({ base }: Account): Promise<void> {
-    const text = await Storage.getItem(STORED);
-    const stored = text ? (JSON.parse(text) as Stored) : null;
+/** 接着用这台设备上存着的对话。形状不对的在动到现在的之前就抛出。 */
+async function take({ base }: Account, stored: Stored | Left | null): Promise<void> {
     const usable = stored?.base === base ? stored : null;
-    const left = (usable?.outgoing ?? []).map((one) => {
+    const left = stored?.base === null ? stored.draft : null;
+    const kept = recent(usable?.conversation ?? EMPTY, STORED_ITEMS);
+    const queue = (usable?.outgoing ?? []).map((one) => {
         const attachments = one.attachments.map(relocated);
         return { ...one, attachments, item: { ...one.item, files: attachments.map(asFile) } };
     });
-    const { text: words, files } = usable?.draft ?? BLANK;
+    // 都没存着的，是刚连上：输入框里现在的就是要留的
+    const { text: words, files } = usable?.draft ?? left ?? { text: draft(), files: attached() };
     const written = { text: words, files: files.map(relocated) };
-    tidy([...left.flatMap(({ attachments }) => attachments), ...written.files]);
+    await tidy([...queue.flatMap(({ attachments }) => attachments), ...written.files]);
     unsettled.clear();
     batch(() => {
         write(written);
         unfinished.set(usable?.unfinished ?? []);
         bootNow.set(null);
-        conversation.set(usable?.conversation ?? EMPTY);
+        conversation.set(kept);
         agentNow.set(usable?.agent ?? null);
-        outgoing.set(left);
+        outgoing.set(queue);
         setbacks.set(new Map<string, Setback>());
         activity.set(IDLE);
         owedNow.set(false);
@@ -331,6 +358,17 @@ async function load({ base }: Account): Promise<void> {
         waiting.set(new Set<string>());
         linkNow.set('connecting');
         problemNow.set(null);
+    });
+}
+
+/** 上次被断开以后没再连上就关了：留下的字和文件放回来，照旧说清原因。 */
+function takeLeft(stored: Stored | Left | null): void {
+    if (stored?.base !== null || untracked(account) !== null) return;
+    const { text, files } = stored.draft;
+    const mine = { text, files: files.map(relocated) };
+    batch(() => {
+        write(mine);
+        dismissedNow.set(true);
     });
 }
 
@@ -373,12 +411,14 @@ async function follow(current: Bot, signal: AbortSignal): Promise<void> {
         } catch (error) {
             if (signal.aborted) return;
             const { code, message } = error instanceof BotError ? error : {};
-            if (code === 'unpaired') return leave();
+            if (code === 'unpaired') return dismiss();
             outdated = code === 'unsupported_version';
             if (outdated) problemNow.set(message!);
         }
         if (signal.aborted) return;
         linkNow.set('lost');
+        const one = untracked(sending);
+        caught ??= { one, passed: one && passedOf(one.files) };
         pause = outdated
             ? OUTDATED_AGAIN_MS
             : Math.min(Math.max(pause * 2, RETRY_MS), RETRY_MAX_MS);
@@ -389,22 +429,41 @@ async function follow(current: Bot, signal: AbortSignal): Promise<void> {
     }
 }
 
-/** 断开这台设备。 */
-export function leave(): void {
-    signOut();
-    forget();
+/** Bot 那里断开了这台设备，还没再连上。 */
+const dismissedNow = signal(false);
+export const dismissed = () => dismissedNow();
+
+/** Bot 不认这台设备了：对话从这里删掉。写了没发出去的是自己的，留在输入框里，再连上接着发。 */
+function dismiss(): void {
+    const queue = untracked(outgoing);
+    const text = [...queue.map(({ item }) => item.text), untracked(draft)]
+        .filter((words) => words.trim() !== '')
+        .join('\n');
+    const files = [...queue.flatMap(({ attachments }) => attachments), ...untracked(attached)];
+    batch(() => {
+        signOut();
+        forget({ text, files });
+        dismissedNow.set(true);
+    });
 }
 
 /** 连上一个 Bot，原来连着的那个不要了。没存下来时抛出，原来的照旧。 */
-export function enter(next: Account): void {
+export async function enter(next: Account): Promise<void> {
+    await keep(next);
+    // 被断开以后留着的，接着写
+    const mine = untracked(() =>
+        account() === null ? { text: draft(), files: attached() } : BLANK,
+    );
     batch(() => {
         signIn(next);
-        forget();
+        forget(mine);
+        dismissedNow.set(false);
     });
 }
 
 /** 换成同一个 Bot 的新地址，对话接着聊。没存下来时抛出，原来的照旧。 */
-export function relocate(next: Account): void {
+export async function relocate(next: Account): Promise<void> {
+    await keep(next);
     batch(() => {
         signIn(next);
         connected().account = next;
@@ -414,23 +473,25 @@ export function relocate(next: Account): void {
     void save();
 }
 
-/** 对话、没送到的和看过的图片都从手机上删掉，从对话重新开始。 */
-function forget(): void {
+/** 对话、没送到的和看过的图片都从手机上删掉，从对话重新开始；输入框里只剩 `mine`，也存着，这时关掉 App 也不丢。 */
+function forget(mine: Draft): void {
     if (saving) clearTimeout(saving);
     saving = null;
     sending()?.stop.abort();
     outgoing.set([]);
-    write(BLANK);
+    write(mine);
     unfinished.set([]);
-    tidy([]);
+    void tidy(mine.files);
     startOver();
-    void Storage.removeItem(STORED);
+    void Storage.setItem(STORED, JSON.stringify({ base: null, draft: mine } satisfies Left));
     forgetDownloads();
     Away.forget();
 }
 
 /** 收下一帧。接上连接之后新到的几句，一句一句地出现。 */
 function receive(update: AppUpdate, first: boolean): void {
+    frames += 1;
+    for (const item of update.items ?? []) pushedIn.set(item, frames);
     const opening = bootNow() === null;
     let spoken = '';
     let news: readonly AppItem[] = [];
@@ -460,6 +521,7 @@ function receive(update: AppUpdate, first: boolean): void {
         }
         if (update.agent) agentNow.set(update.agent);
         if (update.boot) bootNow.set(update.boot);
+        if (update.clock) setBotClock(update.clock);
         linkNow.set('online');
         problemNow.set(null);
     });
@@ -498,7 +560,7 @@ function hold(items: readonly AppItem[]): void {
 
 /** 翻页期间变了的、比存着的还早的消息。 */
 let early: AppItem[] = [];
-let extending = false;
+let extending: Promise<void> | null = null;
 /** 更早的连着几次没读到。 */
 let misses = 0;
 let earlierSoon: ReturnType<typeof setTimeout> | undefined;
@@ -506,16 +568,40 @@ let earlierSoon: ReturnType<typeof setTimeout> | undefined;
 const missedNow = signal<string | null>(null);
 export const missedEarlier = () => missedNow();
 
-/** 往前翻一页。没读到时自己再读几次，都没有就说明原因；断线的等连上了再读。 */
-export async function loadEarlier(): Promise<void> {
-    const oldest = conversation().items[0];
-    if (extending || !oldest || !conversation().more) return;
+/** 往前翻一页，正在翻就等那一页。没读到时自己再读几次，都没有就说明原因；断线的等连上了再读。 */
+export function loadEarlier(count?: number): Promise<void> {
+    extending ??= extend(count).finally(() => (extending = null));
+    return extending;
+}
+
+/** 一直翻到 `seq` 这一条，返回翻到了没有。 */
+export async function loadBackTo(seq: number): Promise<boolean> {
+    for (;;) {
+        const oldest = conversation().items[0];
+        if (!oldest || oldest.seq <= seq) return oldest !== undefined;
+        await loadEarlier(MOST_EARLIER);
+        if (conversation().items[0]?.id === oldest.id) return false;
+    }
+}
+
+/** 更早的里面哪几条写着这段字，从晚到早。 */
+export async function findEarlier(words: string): Promise<readonly number[]> {
+    const { items, more } = conversation();
+    if (!more || !items[0]) return [];
+    const query = `words=${encodeURIComponent(words)}&before=${items[0].seq}`;
+    return (await connected().get<AppFound>(`/find?${query}`)).seqs;
+}
+
+async function extend(count?: number): Promise<void> {
     clearTimeout(earlierSoon);
+    // 对话换过一遍，也许已经没有更早的了
     missedNow.set(null);
-    extending = true;
+    const oldest = conversation().items[0];
+    if (!oldest || !conversation().more) return;
     early = [];
     try {
-        const page = await connected().get<AppPage>(`/items?before=${oldest.seq}`);
+        const limit = count === undefined ? '' : `&limit=${count}`;
+        const page = await connected().get<AppPage>(`/items?before=${oldest.seq}${limit}`);
         // 期间整个换过一遍的话，这一页就接不上了
         if (conversation().items[0]?.id === oldest.id) {
             conversation.update((before) => extended(before, page, early));
@@ -530,8 +616,6 @@ export async function loadEarlier(): Promise<void> {
             misses = 0;
             missedNow.set(reasonOf(error));
         }
-    } finally {
-        extending = false;
     }
 }
 
@@ -624,14 +708,12 @@ export async function stop(): Promise<void> {
  * @param what - 约定里给的 `act`。
  * @param values - 对方填的或者挑的。
  * @param page - 正开着的那一页；从对话里点的省略。
- * @param closed - 对方关掉了那一页时中断，不再等。
- * @throws 没做成、问不到做没做成，或者不再等了；消息可以直接给人看。
+ * @throws 没做成，或者问不到做没做成；消息可以直接给人看。
  */
 export async function act(
     what: string,
     values: readonly string[],
     page?: string,
-    closed?: AbortSignal,
 ): Promise<AppActed> {
     const current = connected();
     const key = JSON.stringify([page, what, values]);
@@ -639,6 +721,7 @@ export async function act(
     const id = before?.id ?? crypto.randomUUID();
     let boot = before?.boot;
     let lost = 0;
+    const since = frames;
     for (;;) {
         let pause: number | undefined = ASK_AGAIN_MS;
         let acted: AppActed | null = null;
@@ -647,13 +730,12 @@ export async function act(
             // 不知道 Bot 是哪一次启动的就不能发：没有回答时没法再问
             boot ??= bootNow() ?? undefined;
             if (boot === undefined) throw new Error('还没连上过');
-            acted = await current.act(deed, closed);
+            acted = await current.act(deed);
             lost = 0;
         } catch (error) {
-            if (closed?.aborted) throw error;
             if (error instanceof BotError && error.code !== UNREACHABLE) {
                 unsettled.delete(key);
-                if (error.code === 'unpaired' && untracked(bot) === current) leave();
+                if (error.code === 'unpaired' && untracked(bot) === current) dismiss();
                 throw error;
             }
             pause = LOST_AGAIN_MS[lost];
@@ -666,18 +748,24 @@ export async function act(
         if (acted) {
             // 做成了一件，之前没问到的那些再点就是另一回事了
             unsettled.clear();
-            place(acted.items ?? []);
+            place(acted.items ?? [], since);
             return acted;
         }
-        await sleep(pause, closed);
-        closed?.throwIfAborted();
+        await sleep(pause);
     }
 }
 
-/** 做完一件事之后，对话里换了的和多出来的。 */
-function place(items: readonly AppItem[]): void {
-    if (items.length === 0) return;
+/** 推送来的第几帧，和每一条是第几帧给的。 */
+let frames = 0;
+const pushedIn = new WeakMap<AppItem, number>();
+
+/** 做完一件事之后，对话里换了的和多出来的。`since` 那一帧以后推送给过的更新，不用这里的。 */
+function place(answered: readonly AppItem[], since: number): void {
     const before = conversation();
+    const newer = before.items.filter((item) => (pushedIn.get(item) ?? 0) > since);
+    const kept = new Set(newer.map(({ id }) => id));
+    const items = answered.filter(({ id }) => !kept.has(id));
+    if (items.length === 0) return;
     const known = new Set(before.items.map(({ id }) => id));
     const after = placed(before, items);
     for (const { id } of after.items) if (!known.has(id)) arrivals.add(id);
@@ -711,8 +799,20 @@ const sending = signal<{
 } | null>(null);
 let waking: ReturnType<typeof setTimeout> | undefined;
 
-/** 刚连上：还要再送的都不用等了。 */
+/** 正在送的走的是断了的那条路，换一条马上再送；iPhone 上由系统送，它自己会换。 */
+function sendAnew(): void {
+    if (platform.os !== 'ios') untracked(sending)?.stop.abort();
+}
+
+/** 推送断开的时候正在送的，和那时候传了多少。 */
+let caught: { readonly one: ReturnType<typeof sending>; readonly passed: number | null } | null =
+    null;
+
+/** 刚连上：还要再送的都不用等了。断开以前就在送、断开以后一点没动的，走的是断了的那条路，也马上再送。 */
 function deliverNow(): void {
+    const one = untracked(sending);
+    if (one && caught?.one === one && caught.passed === passedOf(one.files)) sendAnew();
+    caught = null;
     if (setbacks().size > 0) {
         setbacks.update((all) => new Map([...all].map(([id, one]) => [id, { ...one, until: 0 }])));
     }
@@ -766,7 +866,7 @@ async function sendOne(one: Outgoing, stop: AbortSignal): Promise<void> {
 /** 没送成：再送也一样的停下；连不上的一起等；连着却没成的，自己隔一会儿再送。 */
 function stumble({ item: { id }, attachments }: Outgoing, error: unknown): void {
     const answered = error instanceof BotError && error.code !== UNREACHABLE;
-    if (answered && error.code === 'unpaired') leave();
+    if (answered && error.code === 'unpaired') dismiss();
     // 不让连了，或者推送先告诉我们它已经到了
     if (!isSending(id)) return;
     if (hopeless(error)) return halt(id, (error as Error).message);
