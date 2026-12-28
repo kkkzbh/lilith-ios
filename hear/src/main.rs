@@ -22,9 +22,15 @@ struct Out;
 impl log::Log for Out { fn enabled(&self, _: &log::Metadata) -> bool { true } fn log(&self, one: &log::Record) { say(format!("{}", one.args())); } fn flush(&self) {} }
 
 fn main() {
+    let main_queue = dispatch2::DispatchQueue::main();
+    let _ = main_queue;
     *START.lock().unwrap() = Some(Instant::now());
     log::set_logger(&Out).unwrap(); log::set_max_level(log::LevelFilter::Warn);
     ios::listen(true);
     std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(16)); ios::listen(false); std::thread::sleep(std::time::Duration::from_secs(1)); std::process::exit(0) });
-    dispatch2::dispatch_main();
+    // 和 App 一样由主线程的 run loop 送来；dispatch_main 会换到别的线程上
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" { fn CFRunLoopRun(); }
+    unsafe { CFRunLoopRun() }
+    say("run loop 停了".into());
 }
