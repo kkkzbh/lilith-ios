@@ -23,6 +23,10 @@ dirs = "6"
 # `fetch` 背后的网络库，边读文件边传、边收边写要直接用它
 nsh-engine = { version = "0.11.1", default-features = false, features = ["net"] }
 
+# iPhone 上由系统听局域网里的广播，别的系统上自己听
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+mdns-sd = { version = "0.23", default-features = false }
+
 [target.'cfg(target_vendor = "apple")'.dependencies]
 core-foundation = "0.10"
 security-framework = { version = "3", default-features = false }
@@ -102,6 +106,7 @@ objc2-av-foundation = { version = "0.3", default-features = false, features = [
 
 [target.'cfg(target_os = "android")'.dependencies]
 nsh-platform-android = { version = "0.11.1", default-features = false }
+ndk-context = "0.1"
 # 认二维码，不带读图片文件的部分
 rqrr = { version = "0.11", default-features = false }
 
@@ -124,6 +129,6 @@ tokio = { version = "1", default-features = false, features = ["rt", "time"] }
 wayland-protocols = { version = "0.32", features = ["server", "staging"] }
 wayland-server = "0.31"
 
-# 声明了才能问对方要相机
+# 声明了才能问对方要相机、收局域网里的广播
 [package.metadata.nsh.android]
-permissions = ["CAMERA"]
+permissions = ["CAMERA", "CHANGE_WIFI_MULTICAST_STATE"]
