@@ -328,33 +328,36 @@ function Words(props: Of) {
             <Attachments files={props.item().files} end={mine()} />
             <If when={props.item().text}>
                 {(text) => (
-                    <MessageActions item={props.item}>
-                        {() => (
-                            <Bubble
-                                tone={mine() ? 'mine' : 'theirs'}
-                                hidden={isFlying(props.item().id)}
-                                onSize={(size) => landingReady(props.item().id, size)}
-                                class={`pt-[8.5px] pr-[12.5px] pb-[7.5px] pl-[15.5px] ${
-                                    props.item().state === 'unread' ? 'opacity-55' : ''
-                                }`}
-                            >
-                                <If
-                                    when={marked()}
-                                    else={
-                                        <Written
-                                            id={props.item().id}
-                                            text={text()}
-                                            class={look()}
-                                            // 她说的多，不每句都念名字
-                                            by={mine() ? '我' : undefined}
-                                        />
-                                    }
+                    // 手机上菜单自己有一层，不给它定个宽，一长串不断的字符会把它撑出去
+                    <View class="max-w-full">
+                        <MessageActions item={props.item}>
+                            {() => (
+                                <Bubble
+                                    tone={mine() ? 'mine' : 'theirs'}
+                                    hidden={isFlying(props.item().id)}
+                                    onSize={(size) => landingReady(props.item().id, size)}
+                                    class={`pt-[8.5px] pr-[12.5px] pb-[7.5px] pl-[15.5px] ${
+                                        props.item().state === 'unread' ? 'opacity-55' : ''
+                                    }`}
                                 >
-                                    <Markdown text={text()} marks={foundIn(props.item().id)} />
-                                </If>
-                            </Bubble>
-                        )}
-                    </MessageActions>
+                                    <If
+                                        when={marked()}
+                                        else={
+                                            <Written
+                                                id={props.item().id}
+                                                text={text()}
+                                                class={look()}
+                                                // 她说的多，不每句都念名字
+                                                by={mine() ? '我' : undefined}
+                                            />
+                                        }
+                                    >
+                                        <Markdown text={text()} marks={foundIn(props.item().id)} />
+                                    </If>
+                                </Bubble>
+                            )}
+                        </MessageActions>
+                    </View>
                 )}
             </If>
         </View>

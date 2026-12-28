@@ -45,38 +45,42 @@ async function choose(app: App, name: string, content: string | number): Promise
     await app.press('label:添加图片或文件');
 }
 
-test('一长串字符自动折行，代码横着滚，气泡再窄也不超出它那一栏', async () => {
-    const long = 'x'.repeat(400);
-    const app = await paired(
-        stream([
-            { side: 'mine', text: `我的${long}` },
-            { side: 'mine', text: `/查 ${long}`, command: true },
-            { text: `她的${long}` },
-            { text: `**看** https://example.com/${long}` },
-            { text: `\`\`\`sh\necho ${long}\n\`\`\`` },
-        ]),
-        { platform: 'linux', width: 1400, height: 4000 },
-    );
-    const inside = async (width: number) => {
-        await app.setViewport(width, 4000);
-        const column = Math.min(728, width - 32);
-        const left = (width - column) / 2;
-        const box = (text: string) => app.layout(`text:/^${text}/`)!;
-        for (const text of ['我的', '\\/查', '她的', '看']) {
-            const { x, width: wide } = box(text);
-            expect([text, x > left, x + wide < left + column]).toEqual([text, true, true]);
-        }
-        // 自己的靠右，窄的窗口里多占一点；她的留出右边一截，有代码时少留一点
-        const mine = width < 768 ? 0.92 : 0.85;
-        expect(box('我的').width).toBeLessThan(Math.min(600, column * mine));
-        expect(box('她的').width).toBeLessThan(column * 0.8);
-        const code = app.layout('id:code')!;
-        expect(code.width).toBeLessThan(column * 0.9);
-        expect(box('echo').width).toBeGreaterThan(code.width);
-    };
-    await inside(1400);
-    await inside(480);
-});
+for (const [platform, widths] of [
+    ['linux', [1400, 480]],
+    ['ios', [440]],
+] as const) {
+    test(`${platform} 上一长串字符自动折行，代码横着滚，气泡再窄也不超出它那一栏`, async () => {
+        const long = 'x'.repeat(400);
+        const app = await paired(
+            stream([
+                { side: 'mine', text: `我的${long}` },
+                { side: 'mine', text: `/查 ${long}`, command: true },
+                { text: `她的${long}` },
+                { text: `**看** https://example.com/${long}` },
+                { text: `\`\`\`sh\necho ${long}\n\`\`\`` },
+            ]),
+            { platform, width: widths[0], height: 4000 },
+        );
+        const inside = async (width: number) => {
+            await app.setViewport(width, 4000);
+            const column = Math.min(728, width - 32);
+            const left = (width - column) / 2;
+            const box = (text: string) => app.layout(`text:/^${text}/`)!;
+            for (const text of ['我的', '\\/查', '她的', '看']) {
+                const { x, width: wide } = box(text);
+                expect([text, x > left, x + wide < left + column]).toEqual([text, true, true]);
+            }
+            // 自己的靠右，窄的窗口里多占一点；她的留出右边一截，有代码时少留一点
+            const mine = width < 768 ? 0.92 : 0.85;
+            expect(box('我的').width).toBeLessThan(Math.min(600, column * mine));
+            expect(box('她的').width).toBeLessThan(column * 0.8);
+            const code = app.layout('id:code')!;
+            expect(code.width).toBeLessThan(column * 0.9);
+            expect(box('echo').width).toBeGreaterThan(code.width);
+        };
+        for (const width of widths) await inside(width);
+    });
+}
 
 test('代码块写着是什么语言，点一下整段复制', async () => {
     const app = await paired(stream([{ text: '这样写：\n```ts\nconst a = 1;\nlet b;\n```' }]), {
