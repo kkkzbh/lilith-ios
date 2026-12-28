@@ -121,7 +121,7 @@ function Writing(props: { onScan: (() => void) | null }) {
                         autoCorrect={false}
                         autoComplete="off"
                         returnKeyType="go"
-                        class={`${FIELD} w-full rounded-[10px]`}
+                        class={`${FIELD} w-full`}
                         style={{ height: 44, paddingVertical: 0 }}
                     />
                     <View class="mt-3 w-full flex-row gap-3">

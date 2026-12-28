@@ -24,7 +24,7 @@ import { roomy } from '../ui/roomy';
 import { Failure } from './failure';
 import { FIELD } from './field';
 import { Avatar, Grid } from './grid';
-import type { PartProps, Place } from './place';
+import { type PartProps, type Place, roundedIn } from './place';
 import { Seen } from './seen';
 import { noteOf, Nothing, spotOf, Tap } from './tap';
 import { GROUNDS, WORDS } from './tones';
@@ -63,7 +63,7 @@ export function Rows(props: PartProps<'rows'> & { draw: Draw }) {
         />
     );
     return (
-        <View class={framed ? `bg-card ${frame}` : ''}>
+        <View class={framed ? `bg-card ${frame} ${roundedIn(props.at)}` : ''}>
             <If when={props.block().search}>
                 {(asked) => (
                     <Input
@@ -76,7 +76,7 @@ export function Rows(props: PartProps<'rows'> & { draw: Draw }) {
                         autoCorrect={false}
                         autoComplete="off"
                         returnKeyType="search"
-                        class={`mx-[14px] mt-[10px] mb-3 rounded-[3px] ${FIELD}`}
+                        class={`mx-[14px] mt-[10px] mb-3 ${FIELD}`}
                         style={{ height: roomy(36), paddingVertical: 0 }}
                     />
                 )}

@@ -32,6 +32,10 @@ export interface PartProps<Kind extends AppBlock['kind']> {
     readonly under: () => number;
 }
 
+/** 对话的卡片里，框都是圆的，铺到边的跟着裁掉；另开的页是斜切的格子，不圆。 */
+export const roundedIn = ({ where }: Place): string =>
+    where === 'page' ? '' : 'overflow-hidden rounded-[10px]';
+
 /** 做着的那一个显示星芒；面板自己底下有斜纹，不用再画。 */
 export const shining = ({ desk, where, path }: Place, which: string) =>
     where !== 'panel' && desk.slow() && desk.working(path, which);

@@ -81,7 +81,7 @@ function Picture(props: CellProps) {
             at={props.at}
             tooltip={hint(() => props.row.title)}
             onPress={() => go(props)}
-            class="aspect-square rounded-[3px] border-[1.5px] border-input bg-card p-[6px] hover:border-mine-line"
+            class="aspect-square rounded-[10px] border-[1.5px] border-input bg-card p-[6px] hover:border-mine-line"
         >
             {() => (
                 <Image
@@ -108,7 +108,7 @@ function Face(props: CellProps) {
                 at={props.at}
                 tooltip={hint(() => props.row.title)}
                 onPress={() => go(props)}
-                class="items-center rounded-[3px] py-[6px]"
+                class="items-center rounded-[10px] py-[6px]"
             >
                 {() => (
                     <>

@@ -41,7 +41,12 @@ const INSIDE: Record<Tone, string> = {
     danger: 'bg-card',
 };
 export const LINE = 1.5;
+/** 对话里最外面的框都这么圆：说的话、图片、文件、卡片；套在它们里面的是 10。 */
 const RADIUS = 16;
+/** 只有一圈线、没有影子的框，图片、文件和卡片用。 */
+export const FRAME = { borderWidth: LINE, borderRadius: RADIUS };
+/** 这种框里铺到边的东西有多圆。 */
+export const FILLING = RADIUS - LINE;
 
 /** 两层框的颜色和圆角。 */
 export function shapeOf(tone: Tone, shade: number, radius = RADIUS) {

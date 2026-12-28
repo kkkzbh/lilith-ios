@@ -119,7 +119,7 @@ export function Message(props: { row: () => Row }) {
             <If when={props.row().timed}>
                 <Text
                     class={`mb-6 self-center text-[12px] leading-[18px] text-muted-foreground select-none ${
-                        look() === 'bubbles' ? 'bg-card px-[10px] py-[2px]' : ''
+                        look() === 'bubbles' ? 'rounded-full bg-card px-[10px] py-[2px]' : ''
                     }`}
                 >
                     {timeLabel(item().at, today())}
@@ -200,8 +200,8 @@ function Middle(props: Of) {
             onPress={() => openScreen(props.item().page!)}
             class={`max-w-full self-center active:opacity-80 ${
                 reminder()
-                    ? `bg-line px-[14px] py-1 ${props.item().page ? 'hover:bg-line/86' : ''}`
-                    : 'border-[1.5px] border-destructive/60 bg-destructive/9 px-[11.5px] py-[2.5px]'
+                    ? `rounded-[13px] bg-line px-[14px] py-1 ${props.item().page ? 'hover:bg-line/86' : ''}`
+                    : 'rounded-[13px] border-[1.5px] border-destructive/60 bg-destructive/9 px-[11.5px] py-[2.5px]'
             }`}
         >
             <Written

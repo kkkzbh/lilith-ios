@@ -73,7 +73,7 @@ export function FindBar(props: { onClose: () => void }) {
             testID="find"
             // 点这里的按钮时光标留在要找的字上
             focusable={false}
-            class="absolute right-4 z-30 w-[320px] flex-row items-center border-2 border-line bg-card pr-[2px] pl-3"
+            class="absolute right-4 z-30 w-[320px] flex-row items-center rounded-[16px] border-[1.5px] border-line bg-card pr-1 pl-4"
             style={{
                 height: roomy(42),
                 top: safeArea().top + (room().width < BESIDE_DOCK ? dockRoom() - 12 : 14),

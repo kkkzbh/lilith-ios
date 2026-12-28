@@ -1,9 +1,10 @@
-/** 消息和卡片里带的文件：图片直接显示，别的写名字。都画在纸上，只有线。 */
+/** 消息和卡片里带的文件：图片直接显示，别的写名字。框和气泡一样圆，只有线，没有影子。 */
 import { Image, platform, signal, Text, View, type ViewRef } from 'nsh';
 import type { AppFile } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
 import { fetchAgain, isHere, MISSED, missOf, previewOf, view } from '../bot/downloads';
 import { openFile, openPhotos } from '../routes';
+import { FILLING, FRAME } from '../ui/bubble';
 import { IconButton } from '../ui/button';
 import { InkIcon } from '../ui/ink-icon';
 import { Press } from '../ui/press';
@@ -34,7 +35,7 @@ export function Attachments(props: { files: readonly AppFile[]; end?: boolean })
 /** 单张图片最大多大；太窄的也留够看得清、点得准的大小。几张一起时裁成一样大的方块。 */
 const PICTURE = { width: 290, height: 380, least: 72, together: 134 };
 
-/** 一张图片，画在纸上，只有线。 */
+/** 一张图片。 */
 function Picture(props: { file: AppFile; group: readonly AppFile[] }) {
     const size = () => {
         if (props.group.length > 1) return { width: PICTURE.together, height: PICTURE.together };
@@ -55,15 +56,16 @@ function Picture(props: { file: AppFile; group: readonly AppFile[] }) {
                         if (missOf(file)) return fetchAgain(file);
                         openPhotos(group, group.indexOf(file));
                     }}
-                    class={`shrink border-2 border-line bg-muted active:opacity-80 ${
+                    class={`shrink border-line bg-muted active:opacity-80 ${
                         missOf(props.file) ? 'group' : 'cursor-zoom-in'
                     }`}
+                    style={FRAME}
                 >
                     <Image
                         src={previewOf(connected(), props.file)() ?? undefined}
                         sharedElement={`photo-${props.file.id}`}
                         class="max-w-full"
-                        style={{ ...size(), objectFit: 'cover' }}
+                        style={{ ...size(), objectFit: 'cover', borderRadius: FILLING }}
                     />
                     <If when={missOf(props.file)}>
                         {(how) => (
@@ -131,14 +133,16 @@ function Document(props: { file: AppFile }) {
             {() => (
                 <View
                     ref={(view) => (row = view)}
-                    class="max-w-full flex-row items-stretch border-2 border-line bg-card"
+                    class="max-w-full flex-row items-stretch border-line bg-card"
+                    style={FRAME}
                 >
                     <Press
                         inset
                         // 还没送到的，Bot 那里打不开；iPhone 上看的是本机的那份
                         disabled={isHere(props.file) && platform.os !== 'ios'}
                         onPress={press}
-                        class="group min-w-0 shrink flex-row items-center gap-[10px] py-2 pr-[14px] pl-3 active:bg-muted"
+                        class="group min-w-0 shrink flex-row items-center gap-[10px] py-2 pr-4 pl-3 active:bg-muted"
+                        style={{ borderRadius: FILLING }}
                     >
                         <InkIcon name={iconOf(props.file)} size={26} />
                         <View class="min-w-0 shrink">

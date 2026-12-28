@@ -376,7 +376,7 @@ function Chosen(props: {
                 when={props.picture}
                 else={
                     <View
-                        class={`h-16 max-w-[190px] flex-row items-center gap-2 border-2 border-mine-line bg-card pr-3 pl-2 ${props.coming ? 'animate-pulse' : ''}`}
+                        class={`h-16 max-w-[190px] flex-row items-center gap-2 rounded-[10px] border-[1.5px] border-mine-line bg-card pr-3 pl-2 ${props.coming ? 'animate-pulse' : ''}`}
                     >
                         <InkIcon name={iconOf(props.file)} size={24} />
                         <Text
@@ -392,7 +392,7 @@ function Chosen(props: {
                     <Image
                         src={src()}
                         accessibilityLabel={props.file.name}
-                        class="h-16 w-16 border-2 border-mine-line"
+                        class="h-16 w-16 rounded-[10px] border-[1.5px] border-mine-line"
                         style={{ objectFit: 'cover' }}
                     />
                 )}

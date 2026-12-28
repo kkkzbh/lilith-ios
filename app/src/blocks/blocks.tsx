@@ -14,7 +14,7 @@ import { Stripes } from '../ui/stripes';
 import { type BlockHost, deskOf } from './desk';
 import { Failure } from './failure';
 import { isWhole, longLists, Pick } from './pick';
-import type { PartProps, Place } from './place';
+import { type PartProps, type Place, roundedIn } from './place';
 import { Rows } from './rows';
 import { Buttons, Form, Inward, Outward } from './steps';
 import { Code, Drawing, Files, Head, Prose, Said, Stamp, Words } from './things';
@@ -222,7 +222,7 @@ function Cell(props: PartProps<'cell'>) {
             class={
                 slanted()
                     ? 'p-[2px]'
-                    : `bg-card ${nested ? 'border-[1.5px] border-input' : 'border-2 border-line'}`
+                    : `bg-card ${nested ? 'border-[1.5px] border-input' : 'border-2 border-line'} ${roundedIn(at)}`
             }
             style={{
                 minHeight: lead() ? LEAD_LEAST : 0,

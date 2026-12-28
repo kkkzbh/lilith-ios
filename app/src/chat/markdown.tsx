@@ -111,7 +111,7 @@ export function Markdown(props: {
                 link: 'text-primary-strong underline',
                 code: 'rounded-[5px] bg-muted text-[13px]',
                 blockquote: 'border-l-[3px] border-input pl-3 text-secondary-foreground',
-                table: 'border border-border text-[14px]',
+                table: 'rounded-[10px] border border-border text-[14px]',
                 tableCell: 'border-t border-border px-[10px] py-[5px]',
             }}
         />
@@ -153,14 +153,14 @@ function Code(props: { code: TextViewCodeBlock; marks: Marks | null }) {
         setTimeout(() => copied.set(false), COPIED_MS);
     };
     return (
-        <View testID="code" class="max-w-full border-[1.5px] border-input bg-muted">
+        <View testID="code" class="max-w-full rounded-[10px] border-[1.5px] border-input bg-muted">
             <View class="flex-row items-center justify-between border-b border-border py-[3px] pr-1 pl-3 select-none">
                 <Text class="text-[12px] leading-[18px] text-muted-foreground">
                     {props.code.language ?? ''}
                 </Text>
                 <Press
                     onPress={copy}
-                    class={`rounded-[3px] px-2 py-[2px] active:opacity-70 ${HOVER}`}
+                    class={`rounded-[7px] px-2 py-[2px] active:opacity-70 ${HOVER}`}
                 >
                     <Text class="text-[12px] leading-[18px] text-secondary-foreground">
                         {copied() ? '已复制' : '复制'}

@@ -20,7 +20,7 @@ import { Failure } from '../blocks/failure';
 import { act } from '../bot/chat';
 import { botNow } from '../bot/clock';
 import { openInline, openPage, openScreen } from '../routes';
-import { Bubble } from '../ui/bubble';
+import { Bubble, FRAME } from '../ui/bubble';
 import { IconButton } from '../ui/button';
 import { Cap } from '../ui/cap';
 import { Icon } from '../ui/icon';
@@ -169,7 +169,9 @@ function Panel(props: { id: string; card: () => AppCard; row: RowOf }) {
         <View
             ref={(one: ViewRef) => (view = one)}
             testID="panel"
-            class="border-2 border-line bg-card"
+            // 里面有铺到边的：左上角的名字、最下面走着的条纹
+            class="overflow-hidden border-line bg-card"
+            style={FRAME}
         >
             <View class="min-h-[34px] flex-row items-center gap-[6px] pr-3">
                 <If when={props.card().from ?? page().title}>
@@ -309,7 +311,8 @@ function Page(props: { card: () => AppCard }) {
         <Press
             disabled={!wider()}
             onPress={() => openPage(wider()!.path)}
-            class="group items-start border-2 border-line bg-card active:bg-muted"
+            class="group items-start overflow-hidden border-line bg-card active:bg-muted"
+            style={FRAME}
         >
             <Cap>{props.card().title}</Cap>
             <If when={props.card().html}>{(path) => <HtmlCard path={path()} />}</If>

@@ -244,9 +244,7 @@ function Field(props: {
             returnKeyType={long() ? 'default' : 'done'}
             onSubmit={props.onSubmit}
             onContentSizeChange={({ size }) => tall.set(size.height)}
-            class={`${FIELD} ${
-                where === 'ask' ? 'rounded-[10px]' : 'rounded-[3px]'
-            } ${props.inline ? 'w-[132px]' : ''} ${desk.busy() ? 'opacity-45' : ''}`}
+            class={`${FIELD} ${props.inline ? 'w-[132px]' : ''} ${desk.busy() ? 'opacity-45' : ''}`}
             style={{ height: height(), paddingVertical: long() ? 9 : 0 }}
         />
     );
@@ -276,7 +274,7 @@ function PictureField(props: { field: AppInput; at: Place }) {
                 <Image
                     src={one().src}
                     accessible={false}
-                    class="border-2 border-line bg-muted"
+                    class="rounded-[10px] border-[1.5px] border-line bg-muted"
                     style={{ width: 120, height: 120, objectFit: 'contain' }}
                 />
             )}

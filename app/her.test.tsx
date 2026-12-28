@@ -1,7 +1,10 @@
 /** 她站在桌面上时说话：什么出气泡，什么出声，什么时候只出字。什么时候开口的规则见 `src/figure/life.test.ts`。 */
-import { expect, test } from 'nsh/test';
+import { type App, expect, test } from 'nsh/test';
 import { asked, beside, first, opened, says, speech, standing, told } from './standing';
 import { API, frame, item, taking } from './testing';
+
+/** 录好的声音真的要从盘上读，假的时钟管不到它：等到她开口。 */
+const heardFromDisk = (app: App) => app.waitUntil(() => told(app) !== '');
 
 test('Bot 说了一句，她念出来，气泡里的字跟着出，念完再留一会儿', async () => {
     const app = await standing([says(9, '**论文**下好了')]);
@@ -55,7 +58,7 @@ test('在看视频时只出字，不出声', async () => {
 test('碰她的头，她用录好的声音回一句', async () => {
     const app = await standing();
     await app.press('id:her', { position: { x: 60, y: 20 } });
-    await app.clock!.runFor(1_000);
+    await heardFromDisk(app);
     expect(told(app)).toBe('别摸头');
     expect(opened(app)).toHaveLength(1);
     expect(asked(app, '/voice')[0]).toMatchObject({ ms: 3_900 });
@@ -117,7 +120,8 @@ const DUE = [
 test('到点的提醒：说一声，写着是什么', async () => {
     const app = await standing(DUE);
     await app.window('main').pressClose();
-    await app.clock!.runFor(7_000);
+    await app.clock!.runFor(6_500);
+    await heardFromDisk(app);
     expect(told(app)).toBe('叮咚\n「喝水」到点了');
     expect(opened(app)).toHaveLength(1);
 });
@@ -128,7 +132,8 @@ test('开会时到点了也马上写出来，只是不出声', async () => {
     await app.fake('desk', 'doing', [
         { activity: null, music: false, watching: false, meeting: true },
     ]);
-    await app.clock!.runFor(7_000);
+    await app.clock!.runFor(6_500);
+    await heardFromDisk(app);
     expect(told(app)).toBe('叮咚\n「喝水」到点了');
     expect(opened(app)).toEqual([]);
 });

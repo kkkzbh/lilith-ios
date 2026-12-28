@@ -85,8 +85,8 @@ export function CommandList(props: { onChoose: (choice: CommandChoice) => void }
             <Scroll
                 accessibilityLabel="命令"
                 keyboardShouldPersistTaps="handled"
-                class="absolute right-0 bottom-full left-0 mb-2 max-h-[320px] border-2 border-line bg-card"
-                contentStyle={{ padding: 4 }}
+                class="absolute right-0 bottom-full left-0 mb-2 max-h-[320px] rounded-[16px] border-[1.5px] border-line bg-card"
+                contentStyle={{ padding: 5 }}
             >
                 <Each of={choices()} key={({ command }) => command}>
                     {(choice, index) => (
@@ -124,7 +124,7 @@ function Line(props: {
             accessibilityState={{ selected: props.active }}
             onMouseEnter={props.onPoint}
             onPress={props.onPress}
-            class={`flex-row items-baseline gap-3 px-[10px] py-[10px] active:bg-muted ${props.active ? POINTED : ''}`}
+            class={`flex-row items-baseline gap-3 rounded-[10px] px-[10px] py-[10px] active:bg-muted ${props.active ? POINTED : ''}`}
         >
             <Text
                 class="shrink-0 text-[14px] leading-[21px] font-semibold text-foreground"

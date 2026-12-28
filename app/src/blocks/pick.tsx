@@ -375,7 +375,7 @@ function Whole(props: { picks: Picking }) {
                     onFocus={() => focused.set(true)}
                     onBlur={() => focused.set(false)}
                     onCompositionChange={(now) => composing.set(now.composing)}
-                    class={`min-w-0 flex-1 rounded-[3px] ${FIELD}`}
+                    class={`min-w-0 flex-1 ${FIELD}`}
                     style={{ height: roomy(40), paddingVertical: 0 }}
                 />
                 <Confirm picks={props.picks} />

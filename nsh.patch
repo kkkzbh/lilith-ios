@@ -9600,7 +9600,7 @@ index 2a5f74d8b..0d10c5e6c 100644
      /// technologies ([`Self::accessibility_disabled`]).
      pub(crate) fn disabled(&self) -> bool {
 diff --git a/crates/nsh-platform-ios/src/navigation.rs b/crates/nsh-platform-ios/src/navigation.rs
-index e0de4d6f4..dbcbdb230 100644
+index e0de4d6f4..27dce7af7 100644
 --- a/crates/nsh-platform-ios/src/navigation.rs
 +++ b/crates/nsh-platform-ios/src/navigation.rs
 @@ -41,7 +41,7 @@ use objc2_ui_kit::{
@@ -9612,7 +9612,72 @@ index e0de4d6f4..dbcbdb230 100644
      UIGestureRecognizerDelegate, UIImage, UIImageRenderingMode, UIImageSymbolConfiguration,
      UIInterfaceOrientationMask, UIMenu, UIMenuElement, UIMenuElementAttributes, UIMenuElementState,
      UIMenuOptions, UIModalPresentationStyle, UIModalTransitionStyle, UINavigationBar,
-@@ -2539,7 +2539,7 @@ fn dot_badge(mtm: MainThreadMarker) -> Retained<UIBarButtonItemBadge> {
+@@ -50,9 +50,10 @@ use objc2_ui_kit::{
+     UIScrollView, UISheetPresentationController, UISheetPresentationControllerDelegate,
+     UISheetPresentationControllerDetent, UISheetPresentationControllerDetentIdentifierLarge,
+     UISheetPresentationControllerDetentIdentifierMedium,
+-    UISheetPresentationControllerDetentResolutionContext, UITransitionContextFromViewControllerKey,
+-    UIUserInterfaceLayoutDirection, UIView, UIViewAutoresizing, UIViewController,
+-    UIViewControllerTransitionCoordinator, UIViewControllerTransitionCoordinatorContext,
++    UISheetPresentationControllerDetentResolutionContext, UITouch,
++    UITransitionContextFromViewControllerKey, UIUserInterfaceLayoutDirection, UIView,
++    UIViewAutoresizing, UIViewController, UIViewControllerTransitionCoordinator,
++    UIViewControllerTransitionCoordinatorContext,
+ };
+ 
+ use crate::{
+@@ -1278,6 +1279,15 @@ fn content_back_swipe(nav: &UINavigationController) -> Option<Retained<UIGesture
+         .flatten()
+ }
+ 
++/// Whether `recognizer`, on a stack's `nav_view`, is that stack's
++/// [`content_back_swipe`].
++fn is_content_back_swipe(nav_view: &UIView, recognizer: &UIGestureRecognizer) -> bool {
++    controller_of(nav_view)
++        .and_then(|c| c.downcast::<UINavigationController>().ok())
++        .and_then(|nav| content_back_swipe(&nav))
++        .is_some_and(|r| std::ptr::eq::<UIGestureRecognizer>(&*r, recognizer))
++}
++
+ /// The recognizers of `nav`'s swipe back: the screen edge's and, since
+ /// iOS 26, the content's, which can take an edge drag too.
+ pub(crate) fn back_swipes(nav: &UINavigationController) -> Vec<Retained<UIGestureRecognizer>> {
+@@ -1322,14 +1332,7 @@ fn content_pop_defers_to(
+     {
+         return false;
+     }
+-    let Some(nav) =
+-        controller_of(&nav_view).and_then(|c| c.downcast::<UINavigationController>().ok())
+-    else {
+-        return false;
+-    };
+-    let is_content_pop = content_back_swipe(&nav)
+-        .is_some_and(|r| std::ptr::eq::<UIGestureRecognizer>(&*r, recognizer));
+-    if !is_content_pop {
++    if !is_content_back_swipe(&nav_view, recognizer) {
+         return false;
+     }
+     let back_dir = if nav_view.effectiveUserInterfaceLayoutDirection()
+@@ -1953,6 +1956,18 @@ define_class!(
+             allowed
+         }
+ 
++        /// In a web view only the screen's edge goes back, as in Safari: a
++        /// drag further in is the page's (a slider, a map, a drawing), and
++        /// WebKit tells no recognizer outside the web view that the page
++        /// took it.
++        #[unsafe(method(gestureRecognizer:shouldReceiveTouch:))]
++        fn should_receive(&self, recognizer: &UIGestureRecognizer, touch: &UITouch) -> bool {
++            !(touch.view().is_some_and(|view| crate::web::holds(&view))
++                && recognizer
++                    .view()
++                    .is_some_and(|nav_view| is_content_back_swipe(&nav_view, recognizer)))
++        }
++
+         /// On iOS 26, `interactiveContentPopGestureRecognizer` begins from a
+         /// mid-page drag after ~10pt. Replacing UIKit's default delegate with
+         /// `StackDelegate` drops UIKit's yielding to descendant horizontal
+@@ -2539,7 +2554,7 @@ fn dot_badge(mtm: MainThreadMarker) -> Retained<UIBarButtonItemBadge> {
      let badge = UIBarButtonItemBadge::badgeWithString(&NSString::from_str(DOT_GLYPH), mtm);
      badge.setBackgroundColor(Some(&UIColor::clearColor()));
      badge.setForegroundColor(Some(&UIColor::systemRedColor()));
@@ -10518,9 +10583,18 @@ index 8a9a2ec59..195553d6f 100644
      }
  
 diff --git a/crates/nsh-platform-ios/src/web.rs b/crates/nsh-platform-ios/src/web.rs
-index c773f6bfb..3668d6bcd 100644
+index c773f6bfb..14299c3fe 100644
 --- a/crates/nsh-platform-ios/src/web.rs
 +++ b/crates/nsh-platform-ios/src/web.rs
+@@ -17,7 +17,7 @@ use nsh_core::{
+ use nsh_engine::EngineControl;
+ use nsh_platform_apple::web_download;
+ use objc2::{
+-    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
++    DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
+     rc::{Allocated, Retained},
+     runtime::{AnyClass, AnyObject, Bool},
+ };
 @@ -440,6 +440,15 @@ fn describe(object: &AnyObject) -> String {
      d.to_string()
  }
@@ -10537,7 +10611,24 @@ index c773f6bfb..3668d6bcd 100644
  /// A JS string literal for `s`.
  fn js_string(s: &str) -> String {
      let mut out = String::with_capacity(s.len() + 2);
-@@ -689,10 +698,7 @@ impl WebHost {
+@@ -460,6 +469,16 @@ fn js_string(s: &str) -> String {
+     out
+ }
+ 
++/// Whether `view` is a web view's or in one. The class is there once the
++/// first web view loaded WebKit.
++pub(crate) fn holds(view: &UIView) -> bool {
++    let Some(class) = AnyClass::get(c"WKWebView") else {
++        return false;
++    };
++    std::iter::successors(Some(view.retain()), |view| view.superview())
++        .any(|view| view.isKindOfClass(class))
++}
++
+ /// A web view: a `NshView` placed by the core, holding the WKWebView.
+ pub(crate) struct WebHost {
+     pub(crate) view: Retained<NshView>,
+@@ -689,10 +708,7 @@ impl WebHost {
                          }
                      }
                      WebSource::Html { html, base_url } => {
@@ -10549,7 +10640,7 @@ index c773f6bfb..3668d6bcd 100644
                      }
                      WebSource::None => {}
                  }
-@@ -742,7 +748,19 @@ impl WebHost {
+@@ -742,7 +758,19 @@ impl WebHost {
                      let _: () = msg_send![web, evaluateJavaScript: &*NSString::from_str(&js), completionHandler: std::ptr::null::<AnyObject>()];
                  }
                  (nsh_core::Command::Reload, _) => {
