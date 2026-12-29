@@ -1,37 +1,152 @@
 diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
-index e57a19e5e..c76585706 100644
+index e57a19e5e..6934ff777 100644
 --- a/crates/nsh-engine/src/lib.rs
 +++ b/crates/nsh-engine/src/lib.rs
-@@ -7464,10 +7464,13 @@ fn handle_in_app_points<M: TextEngine>(
-                     last: None,
-                     pending: true,
-                 });
--                (event.x, event.y, event.content, event.viewport, event.zoom) =
--                    (x, y, content, viewport, zoom);
-+                // A platform reports an animated scroll that moved nothing
-+                // too: the app hears only of what changed.
-+                let at = (x, y, content, viewport, zoom);
-+                event.pending |=
-+                    at != (event.x, event.y, event.content, event.viewport, event.zoom);
-+                (event.x, event.y, event.content, event.viewport, event.zoom) = at;
-                 event.throttle = scroll_throttle(throttle_ms);
--                event.pending = true;
+@@ -2416,6 +2416,7 @@ enum Message {
+     TrayMenu(u32, Box<dyn FnOnce() + Send>),
+     Event(NodeId, EventKind, EventPayload, Option<Arc<MenuLifetime>>),
+     Scroll(NodeId, Point<Points>, u32),
++    ScrollUnmoved(NodeId, Point<Points>, u32),
+     KeyScrolled(NodeId, nsh_core::scroll::KeyMove),
+     Kept(Vec<NodeId>),
+     /// All the texts of a selectable view, for a copy, once the rows the
+@@ -2764,6 +2765,14 @@ impl EngineControl {
+         let _ = self.tx.send(Message::Scroll(id, offset, applied));
+     }
+ 
++    /// An animated scroll the core asked for left `id` where it is, at
++    /// `offset`, on a platform that tells only of offsets that change. A
++    /// list stays pinned to the scroll's target until it hears where it
++    /// is. The app hears nothing: nothing scrolled.
++    pub fn scroll_unmoved(&self, id: NodeId, offset: Point<Points>, applied: u32) {
++        let _ = self.tx.send(Message::ScrollUnmoved(id, offset, applied));
++    }
++
+     /// A scroll key for `id`. Native desktops delegate vertical Home and
+     /// End before moving, so the destination mounts with the offset. Other
+     /// keys report the host's move (`Core::key_scrolled`).
+@@ -7123,7 +7132,7 @@ fn to_app_points(message: &mut Message, s: f32, screen: &mut ScreenLengths) {
              }
          }
+         Message::Event(_, _, payload, _) => payload.unscale(s),
+-        Message::Scroll(_, offset, _) => point(offset),
++        Message::Scroll(_, offset, _) | Message::ScrollUnmoved(_, offset, _) => point(offset),
+         Message::KeyScrolled(_, nsh_core::scroll::KeyMove::Points(by)) => *by /= s,
+         Message::InputScroll(_, offset, content, viewport) => {
+             point(offset);
+@@ -7470,6 +7479,9 @@ fn handle_in_app_points<M: TextEngine>(
+                 event.pending = true;
+             }
+         }
++        Message::ScrollUnmoved(id, offset, applied) => {
++            state.core.set_scroll_offset(id, offset, applied);
++        }
          Message::KeyScrolled(id, key_move) => state.core.key_scrolled(id, key_move),
+         Message::Kept(nodes) => state.core.set_kept(&nodes),
+         Message::AreaTexts(area, reach, reply) => {
 diff --git a/crates/nsh-engine/tests/engine/list.rs b/crates/nsh-engine/tests/engine/list.rs
-index dd745fdd4..e4e45fda6 100644
+index dd745fdd4..5ad1dadcc 100644
 --- a/crates/nsh-engine/tests/engine/list.rs
 +++ b/crates/nsh-engine/tests/engine/list.rs
-@@ -1633,6 +1633,53 @@ mount(App);
+@@ -1633,6 +1633,141 @@ mount(App);
      );
  }
  
-+/// A platform reports an animated scroll that moved nothing like any other.
-+/// The app does not hear of it again, or two views that scroll each other in
-+/// their `onScroll` would never stop.
++/// A platform that tells only of offsets that change says so of an animated
++/// scroll to where the list is: the list lets go of the scroll's target, and
++/// follows its end as its viewport shrinks. The app hears nothing of it.
 +#[test]
-+fn a_report_that_changes_nothing_runs_no_on_scroll() {
++fn a_list_follows_its_end_after_an_animated_scroll_that_moved_nothing() {
++    use nsh_core::{Command, EventKind, EventPayload, geometry::point};
++
++    let mut app = Paced::start(
++        r#"
++import { List, Text, View, mount, signal } from "nsh";
++const rows = Array.from({ length: 40 }, (_, i) => i);
++const log = signal("");
++const bar = signal(false);
++let list;
++function App() {
++  return <View style={{ flex: 1 }}>
++    <Text>{log()}</Text>
++    <View testID="show" onPress={() => list.scrollToIndex({ index: 39, viewOffset: 350, animated: true })} />
++    <View testID="bar" onPress={() => bar.set(true)} />
++    <List ref={r => (list = r)} testID="list" each={rows} estimatedItemSize={50} alignment="bottom"
++          style={{ height: bar() ? 332 : 400 }} onScroll={e => log.update(s => s + e.offset.y + " ")}
++          maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 40 }}>
++      {() => <View style={{ height: 50 }} />}
++    </List>
++  </View>;
++}
++mount(App);
++"#,
++    );
++    let control = app.engine.control();
++    let id = |app: &Paced, name: &str| {
++        app.items
++            .iter()
++            .find_map(|item| match item {
++                MountItem::ViewProps { id, props } if props.test_id.as_deref() == Some(name) => {
++                    Some(*id)
++                }
++                _ => None,
++            })
++            .unwrap()
++    };
++    // The platform: it applies the scrolls it is sent and reports as UIKit,
++    // Android and browsers do.
++    let (mut read, mut offset, mut applied) = (0, 0.0_f32, 0);
++    let mut unmoved = 0;
++    let mut platform = |app: &mut Paced, height: f32| {
++        for _ in 0..20 {
++            app.settle(|_, _| {});
++            let list = id(app, "list");
++            let sent = read;
++            read = app.items.len();
++            for item in &app.items[sent..] {
++                let (to, animated) = match item {
++                    MountItem::ScrollBy { id, dy, .. } if *id == list => (offset + dy.0, false),
++                    MountItem::Command {
++                        id,
++                        command: Command::ScrollTo { y, animated, .. },
++                    } if *id == list => (y.0, *animated),
++                    _ => continue,
++                };
++                applied += 1;
++                let to = to.clamp(0.0, 2000.0 - height);
++                let at = point(px(0.0), px(to));
++                if to != offset {
++                    offset = to;
++                    control.scroll(list, at, applied);
++                } else if animated {
++                    unmoved += 1;
++                    control.scroll_unmoved(list, at, applied);
++                }
++            }
++            if read == app.items.len() && sent == read {
++                break;
++            }
++        }
++        (offset, unmoved)
++    };
++    let press = |app: &Paced, name: &str| {
++        app.engine
++            .control()
++            .dispatch_event(id(app, name), EventKind::Press, EventPayload::None);
++    };
++    assert_eq!(platform(&mut app, 400.0), (1600.0, 0));
++    let heard = app.texts.values().cloned().collect::<Vec<_>>();
++    press(&app, "show");
++    assert_eq!(platform(&mut app, 400.0), (1600.0, 1));
++    assert_eq!(app.texts.values().cloned().collect::<Vec<_>>(), heard);
++    press(&app, "bar");
++    assert_eq!(platform(&mut app, 332.0).0, 1668.0);
++}
++
++/// A component that takes an offset as reached when it asks for it hears
++/// where the platform stopped, though that is where the view was before.
++#[test]
++fn a_report_of_the_same_offset_runs_on_scroll() {
 +    use nsh_core::geometry::point;
 +
 +    let mut app = Paced::start(
@@ -61,14 +176,12 @@ index dd745fdd4..e4e45fda6 100644
 +        })
 +        .unwrap();
 +    let control = app.engine.control();
-+    for y in [0.0, 0.0, 5.0, 5.0, 6.0, 6.0, 5.0] {
-+        control.scroll(view, point(px(0.0), px(y)), u32::MAX);
++    for _ in 0..2 {
++        control.scroll(view, point(px(0.0), px(900.0)), u32::MAX);
 +        app.settle(|_, _| {});
 +    }
 +    assert!(
-+        app.texts
-+            .values()
-+            .any(|s| s.trim() == "at:0 at:5 at:6 at:5"),
++        app.texts.values().any(|s| s.trim() == "at:900 at:900"),
 +        "{:?}",
 +        app.texts
 +    );
@@ -77,22 +190,82 @@ index dd745fdd4..e4e45fda6 100644
  /// A `<List>` growing in small increments reports committed measured content
  /// sizes through `onContentSizeChange({ size })` without scrolling, skips
  /// transient `estimatedItemSize` values while new visible rows bind, and
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java
+index 3f20fbad0..0163a54b0 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java
+@@ -6240,6 +6240,12 @@ final class Mounter {
+         if (start != 0) Native.perfWork(handle, NshView.PERF_SCROLL, System.nanoTime() - start, true);
+     }
+ 
++    /** See {@link Native#scrollUnmoved}. */
++    void scrollUnmoved(int id, float x, float y, int applied) {
++        long handle = handle();
++        if (handle != 0) Native.scrollUnmoved(handle, id, x, y, applied);
++    }
++
+     void inputScroll(int id, float y, float contentWidth, float contentHeight, float width, float height) {
+         long handle = handle();
+         if (handle == 0) return;
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
+index ea541be0d..d5379b568 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
+@@ -603,6 +603,9 @@ final class Native {
+      */
+     static native float[] scroll(long handle, int id, float x, float y, int applied);
+ 
++    /** An animated scroll the core asked for left the view where it is: a list pinned to its target learns it. */
++    static native void scrollUnmoved(long handle, int id, float x, float y, int applied);
++
+     /**
+      * How far a multiline input's text scrolled ({@code y}), the size of that
+      * text and of the input's viewport, in points; sent while a built-in bar
 diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/ScrollBox.java b/crates/nsh-platform-android/java/com/longbridge/nsh/ScrollBox.java
-index 30c07da16..a842df4b2 100644
+index 30c07da16..4591d6e87 100644
 --- a/crates/nsh-platform-android/java/com/longbridge/nsh/ScrollBox.java
 +++ b/crates/nsh-platform-android/java/com/longbridge/nsh/ScrollBox.java
-@@ -1705,6 +1705,11 @@ final class ScrollBox extends FrameLayout implements Node {
+@@ -1705,6 +1705,10 @@ final class ScrollBox extends FrameLayout implements Node {
          Glide glide = scroller instanceof VScroll ? ((VScroll) scroller).glide
                  : scroller instanceof HScroll ? ((HScroll) scroller).glide : null;
          if (glide != null) glide.stop();
-+        // A list stays pinned to an animated scroll's target until its report, and the platform's listener hears
-+        // nothing of one that moves nothing.
++        // The platform's listener hears nothing of one that moves nothing.
 +        if (animated && toX == scroller.getScrollX() && toY == scroller.getScrollY()) {
-+            mounter.scroll(id, toX / mounter.density, toY / mounter.density, applied);
++            mounter.scrollUnmoved(id, toX / mounter.density, toY / mounter.density, applied);
 +        }
          if (animated && glide != null) {
              if (horizontal) glide.scrollTo(scroller.getScrollX(), toX);
              else glide.scrollTo(scroller.getScrollY(), toY);
+diff --git a/crates/nsh-platform-android/src/host.rs b/crates/nsh-platform-android/src/host.rs
+index dc1737415..d93fab96f 100644
+--- a/crates/nsh-platform-android/src/host.rs
++++ b/crates/nsh-platform-android/src/host.rs
+@@ -3514,6 +3514,25 @@ extern "system" fn Java_com_longbridge_nsh_Native_scroll(
+     finish_outputs(&mut env, host, ui)
+ }
+ 
++/// An animated scroll the core asked for left the view where it is
++/// (`EngineControl::scroll_unmoved`).
++#[unsafe(no_mangle)]
++extern "system" fn Java_com_longbridge_nsh_Native_scrollUnmoved(
++    _: JNIEnv<'_>,
++    _: JClass<'_>,
++    handle: jlong,
++    id: jint,
++    x: jfloat,
++    y: jfloat,
++    applied: jint,
++) {
++    // SAFETY: Java passes its live handle.
++    let host = unsafe { host(handle) };
++    if let Some(control) = host.control() {
++        control.scroll_unmoved(id as NodeId, point(px(x), px(y)), applied as u32);
++    }
++}
++
+ /// A multiline input's text scrolled, or its text or size changed, while a
+ /// bar of the app's follows it (`InputConfig::report_scroll`): the engine
+ /// learns the offset, the text's size and the viewport's (points).
 diff --git a/crates/nsh-platform-ios/src/mount.rs b/crates/nsh-platform-ios/src/mount.rs
 index 2e786ed06..ccdf36bf0 100644
 --- a/crates/nsh-platform-ios/src/mount.rs
@@ -108,72 +281,43 @@ index 2e786ed06..ccdf36bf0 100644
              (Command::ScrollTo { y, animated, .. }, Native::Input(input)) => {
                  input.scroll_to(y, animated);
 diff --git a/crates/nsh-platform-ios/src/target.rs b/crates/nsh-platform-ios/src/target.rs
-index 36b11c87f..d6cd32c46 100644
+index 36b11c87f..b5ab30a7c 100644
 --- a/crates/nsh-platform-ios/src/target.rs
 +++ b/crates/nsh-platform-ios/src/target.rs
-@@ -570,10 +570,7 @@ define_class!(
-                 }
-             }
-             // Lists need offsets to pick rows; the engine coalesces them.
--            let applied = self.ivars().scrolls_applied.borrow().get(&id).copied().unwrap_or(0);
--            self.ivars()
--                .control
--                .scroll(id, point(px(offset.x as f32), px(offset.y as f32)), applied);
-+            self.report_offset(scroll);
-             let discrete = self.ivars().discrete_scroll.get()
-                 && !scroll.isDragging()
-                 && !scroll.isDecelerating();
-@@ -601,11 +598,7 @@ define_class!(
-             self.ivars().control.zoom(id, scroll.zoomScale() as f32);
-             self.with_mounter(move |m| m.zoomed(id));
-             // The new scale goes out with an offset report.
--            let offset = scroll.contentOffset();
--            let applied = self.ivars().scrolls_applied.borrow().get(&id).copied().unwrap_or(0);
--            self.ivars()
--                .control
--                .scroll(id, point(px(offset.x as f32), px(offset.y as f32)), applied);
-+            self.report_offset(scroll);
-         }
- 
-         #[unsafe(method(scrollViewDidEndZooming:withView:atScale:))]
-@@ -818,6 +811,37 @@ impl EventTarget {
-             .or_default() += 1;
+@@ -808,14 +808,25 @@ impl EventTarget {
      }
  
-+    /// Applies a scroll the core asked for. A list stays pinned to an
-+    /// animated one's target until its report, and UIKit tells its delegate
-+    /// nothing of one that moves nothing.
+     /// Counts a scroll the core asked for, before applying it (UIKit
+-    /// reports the new offset synchronously).
+-    pub(crate) fn scroll_applied(&self, id: NodeId) {
+-        *self
+-            .ivars()
+-            .scrolls_applied
+-            .borrow_mut()
+-            .entry(id)
+-            .or_default() += 1;
++    /// reports the new offset synchronously). Returns how many it makes.
++    pub(crate) fn scroll_applied(&self, id: NodeId) -> u32 {
++        let mut applied = self.ivars().scrolls_applied.borrow_mut();
++        let applied = applied.entry(id).or_default();
++        *applied += 1;
++        *applied
++    }
++
++    /// Applies a scroll the core asked for. UIKit tells its delegate nothing
++    /// of one that moves nothing (`EngineControl::scroll_unmoved`).
 +    pub(crate) fn scroll_to(&self, scroll: &UIScrollView, offset: CGPoint, animated: bool) {
-+        self.scroll_applied(scroll.tag() as NodeId);
-+        let there = animated && {
-+            let from = scroll.contentOffset();
-+            (from.x - offset.x).abs() < 1.0 && (from.y - offset.y).abs() < 1.0
-+        };
-+        self.set_offset(scroll, offset, animated);
-+        if there {
-+            self.report_offset(scroll);
-+        }
-+    }
-+
-+    /// Reports where `scroll` is, with the core's scrolls it has applied.
-+    fn report_offset(&self, scroll: &UIScrollView) {
 +        let id = scroll.tag() as NodeId;
-+        let offset = scroll.contentOffset();
-+        let applied = self
-+            .ivars()
-+            .scrolls_applied
-+            .borrow()
-+            .get(&id)
-+            .copied()
-+            .unwrap_or(0);
-+        self.ivars()
-+            .control
-+            .scroll(id, point(px(offset.x as f32), px(offset.y as f32)), applied);
-+    }
-+
++        let applied = self.scroll_applied(id);
++        let at = scroll.contentOffset();
++        if animated && (at.x - offset.x).abs() < 1.0 && (at.y - offset.y).abs() < 1.0 {
++            let at = point(px(at.x as f32), px(at.y as f32));
++            self.ivars().control.scroll_unmoved(id, at, applied);
++        }
++        self.set_offset(scroll, offset, animated);
+     }
+ 
      /// Scrolls `scroll` to `offset`. The end of an animation this replaces
-     /// is not reported.
-     pub(crate) fn set_offset(&self, scroll: &UIScrollView, offset: CGPoint, animated: bool) {
 diff --git a/crates/nsh-platform-ios/tests/scroll_in_place/App.tsx b/crates/nsh-platform-ios/tests/scroll_in_place/App.tsx
 new file mode 100644
 index 000000000..ca512c6ae
@@ -273,66 +417,110 @@ index 000000000..b78fc0764
 +  "extends": "./.nsh/tsconfig.json",
 +  "include": ["**/*.ts", "**/*.tsx"]
 +}
+diff --git a/crates/nsh-platform-web/src/lib.rs b/crates/nsh-platform-web/src/lib.rs
+index 9ecbc043b..795ce162b 100644
+--- a/crates/nsh-platform-web/src/lib.rs
++++ b/crates/nsh-platform-web/src/lib.rs
+@@ -2621,6 +2621,13 @@ pub extern "C" fn nsh_scroll(id: u32, x: f32, y: f32, applied: u32) -> f64 {
+     })
+ }
+ 
++/// An animated scroll the core asked for left scroll view `id` where it is
++/// (`EngineControl::scroll_unmoved`).
++#[unsafe(no_mangle)]
++pub extern "C" fn nsh_scroll_unmoved(id: u32, x: f32, y: f32, applied: u32) -> f64 {
++    send(|app| app.control.scroll_unmoved(id, point(px(x), px(y)), applied))
++}
++
+ /// The user moved scroll view `id` with a scroll key, which the page
+ /// animates (`EngineControl::key_scrolled`; a list follows its end from
+ /// End on). `kind` is the key's move, as `scrollKey` of `web/nsh.js`
 diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
-index 409c0e301..7fcc541b9 100644
+index 409c0e301..2da0e89a9 100644
 --- a/crates/nsh-platform-web/web/nsh.js
 +++ b/crates/nsh-platform-web/web/nsh.js
-@@ -17512,6 +17512,10 @@ class Player {
+@@ -17512,6 +17512,15 @@ class Player {
        this.mirrorMoved(el);
        return;
      }
 +    // Nor does one follow an animation to where it is, but for a pixel's
 +    // rounding. Told as soon as the engine listens: a viewport that changes
-+    // before that would send the list back.
-+    if (this.scrolledTo(el, x, y, 1)) this.reportOffset(el);
++    // before that would send a list back.
++    if (this.scrolledTo(el, x, y, 1)) {
++      this.call((w) => {
++        if (this.view(el._id) !== el) return;
++        return w.nsh_scroll_unmoved(el._id, this.offsetX(el), el.scrollTop - (el._pull ?? 0), el._applied);
++      });
++    }
      // The animation below ends the scroll it takes over, so the glide
      // only stops.
      this.cancelGlide(el);
-@@ -17523,9 +17527,16 @@ class Player {
-   reportHeld(el) {
-     el._heldFrame ||= requestAnimationFrame(() => {
-       el._heldFrame = 0;
-+      this.reportOffset(el);
-+    });
-+  }
-+
-+  /** Reports where `el` is, as a scroll event would. */
-+  reportOffset(el) {
-+    this.call((w) => {
-       if (this.view(el._id) !== el) return;
-       const x = (el._told = this.offsetX(el));
--      this.call((w) => w.nsh_scroll(el._id, x, el.scrollTop - (el._pull ?? 0), el._applied));
-+      return w.nsh_scroll(el._id, x, el.scrollTop - (el._pull ?? 0), el._applied);
-     });
-   }
- 
-@@ -17586,11 +17597,11 @@ class Player {
+@@ -17586,11 +17595,12 @@ class Player {
      if (reached) this.ownEnd(el);
    }
  
 -  /** Whether `el` is where a scroll to (`x`, `y`) leaves it: browsers
 -   * clamp the offsets of scrolls. A fractional destination they round
-+  /** Whether `el` is where a scroll to (`x`, `y`) leaves it, within `slack`
-+   * px: browsers clamp the offsets of scrolls. A fractional destination they round
-    * away from lands elsewhere, and ends on the fallback below. */
+-   * away from lands elsewhere, and ends on the fallback below. */
 -  scrolledTo(el, x, y) {
 -    const at = (to, pos, max) => Math.min(Math.max(to, 0), max) === pos;
++  /** Whether `el` is within `slack` px of where a scroll to (`x`, `y`)
++   * leaves it: browsers clamp the offsets of scrolls. A fractional
++   * destination they round away from lands elsewhere, and ends on the
++   * fallback below. */
 +  scrolledTo(el, x, y, slack = 0) {
 +    const at = (to, pos, max) => Math.abs(Math.min(Math.max(to, 0), max) - pos) <= slack;
      return at(x, el.scrollLeft, el.scrollWidth - el.clientWidth) && at(y, el.scrollTop, el.scrollHeight - el.clientHeight);
    }
  
+diff --git a/crates/nsh-platform-web/web/scroll.test.mjs b/crates/nsh-platform-web/web/scroll.test.mjs
+index d4b6c0aee..fd4949e44 100644
+--- a/crates/nsh-platform-web/web/scroll.test.mjs
++++ b/crates/nsh-platform-web/web/scroll.test.mjs
+@@ -679,6 +679,7 @@ function scroller() {
+   p.wasm = {
+     nsh_scroll_ended: () => -1,
+     nsh_scroll: () => -1,
++    nsh_scroll_unmoved: () => -1,
+     nsh_key_scroll: (id, kind, amount) => (p.keyScrolls.push([id, kind, amount]), -1),
+   };
+   const el = new Node({
+@@ -767,6 +768,23 @@ test('a command the ends of the content hold in place reports where the view is'
+   assert.equal(reports.length, 3);
+ });
+ 
++test('an animated command to where the view is tells the engine alone', () => {
++  const { p } = scroller();
++  const reports = [];
++  p.wasm.nsh_scroll = () => assert.fail('nothing scrolled');
++  p.wasm.nsh_scroll_unmoved = (...report) => (reports.push(report), -1);
++  p.op_cmd(['cmd', 1, 'scrollTo', 0, 40, true]);
++  runFrames();
++  assert.deepEqual(reports, []);
++  // Within a pixel's rounding.
++  p.op_cmd(['cmd', 1, 'scrollTo', 0, 40.4, true]);
++  assert.deepEqual(reports, [[1, 0, 40, 2]]);
++  runFrames();
++  // An instant one is not waited for.
++  p.op_cmd(['cmd', 1, 'scrollTo', 0, 40, false]);
++  assert.equal(reports.length, 1);
++});
++
+ test('scroll keys tell the engine, End as End', (t) => {
+   t.mock.method(performance, 'now', () => clock);
+   const { p, el } = scroller();
 diff --git a/docs/dev/pitfalls.md b/docs/dev/pitfalls.md
-index b7b3f3f59..ee580ee78 100644
+index b7b3f3f59..9f92d603b 100644
 --- a/docs/dev/pitfalls.md
 +++ b/docs/dev/pitfalls.md
-@@ -171,6 +171,9 @@ Things that were found the hard way. Read the section of the area you change bef
+@@ -171,6 +171,10 @@ Things that were found the hard way. Read the section of the area you change bef
  - **Scroll reports can predate the core's own scrolls**: each report carries how many `ScrollBy` / list `ScrollTo` the view
    has applied (`EngineControl::scroll(.., applied)`), and the core adds the ones still pending; otherwise a stale offset
    moves the window (and fires `onLoadMore`) backwards.
-+  A list stays pinned to an animated scroll's target until its report, so a backend reports one to where the list is
-+  already too: UIKit, Android's scroll views and browsers tell only of an offset that changed. The app hears of a report
-+  only when something changed (`Message::Scroll`).
++  A list stays pinned to an animated scroll's target until its report. UIKit, Android's scroll views and browsers tell
++  only of an offset that changed, so their backends report one to where the list is already themselves
++  (`EngineControl::scroll_unmoved`). The app does not hear of it: two views that scroll each other in `onScroll` would
++  never stop.
  - **Unbound list cells still show their last item**: the core moves them out of sight (never with a NaN frame: cells that
    were never placed are skipped; UIKit throws on NaN geometry). Out of sight is not out of reach: the backends'
    accessibility trees go by props, not frames, and a browser keeps such a cell in its accessibility tree, as a Tab

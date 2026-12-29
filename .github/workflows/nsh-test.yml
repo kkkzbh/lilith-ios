@@ -28,11 +28,19 @@ jobs:
                   git fetch -q --depth 1 https://github.com/longbridge/nsh.git "$NSH_COMMIT" && git checkout -q FETCH_HEAD
                   mkdir -p examples/bench/tmp-scroll && cp ../bench/*.tsx ../bench/*.json examples/bench/tmp-scroll/
                   rustup target add aarch64-apple-ios-sim
-            - name: Processor time of the three versions, in turn
+            - name: Tests
               run: |
-                  cd nsh && cargo build -q -p nsh-cli
+                  cd nsh && git apply ../versions/now.patch && cargo build -q -p nsh-cli
+                  for t in scroll_in_place scroll_end scroll_into_view; do
+                      ./target/debug/nsh test crates/nsh-platform-ios/tests/$t --target ios || failed=1
+                  done
+                  git apply -R ../versions/now.patch
+                  exit ${failed:-0}
+            - name: Processor time of both versions, in turn
+              run: |
+                  cd nsh
                   ../bench/sample.sh > ../samples.txt & sampler=$!
-                  for v in main before now now before main before now main; do
+                  for v in now main main now now main; do
                       [ $v = main ] || git apply ../versions/$v.patch
                       ./target/debug/nsh test examples/bench/tmp-scroll/bench.test.tsx --target ios > ../bench-$v.txt 2>&1 || tail -20 ../bench-$v.txt
                       python3 ../bench/sum.py ../bench-$v.txt ../samples.txt $v
