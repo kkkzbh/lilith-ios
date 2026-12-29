@@ -36,9 +36,22 @@ jobs:
                   done
                   git apply -R ../versions/now.patch
                   exit ${failed:-0}
+    time:
+        runs-on: xcode-27
+        timeout-minutes: 100
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Get nsh
+              run: |
+                  git init -q nsh && cd nsh
+                  git fetch -q --depth 1 https://github.com/longbridge/nsh.git "$NSH_COMMIT" && git checkout -q FETCH_HEAD
+                  mkdir -p examples/bench/tmp-scroll && cp ../bench/*.tsx ../bench/*.json examples/bench/tmp-scroll/
+                  rustup target add aarch64-apple-ios-sim
             - name: Processor time of both versions, in turn
               run: |
-                  cd nsh
+                  cd nsh && cargo build -q -p nsh-cli
                   ../bench/sample.sh > ../samples.txt & sampler=$!
                   for v in now main main now now main; do
                       [ $v = main ] || git apply ../versions/$v.patch

@@ -1,5 +1,49 @@
+diff --git a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
+index 5b5d52cb1..3df73dac8 100644
+--- a/crates/nsh-core/src/core/list.rs
++++ b/crates/nsh-core/src/core/list.rs
+@@ -1642,6 +1642,11 @@ impl ListState {
+         replay_shown(reported, &self.pending)
+     }
+ 
++    /// The scrolls issued that no report shows applied yet, by number.
++    pub(super) fn pending(&self) -> &[(u32, PendingScroll)] {
++        &self.pending
++    }
++
+     /// No scroll the core issued (or uncommitted splice anchor) is waiting for
+     /// the platform.
+     pub(super) fn settled(&self) -> bool {
+diff --git a/crates/nsh-core/src/core/viewport.rs b/crates/nsh-core/src/core/viewport.rs
+index 2296e6498..f6326ffdd 100644
+--- a/crates/nsh-core/src/core/viewport.rs
++++ b/crates/nsh-core/src/core/viewport.rs
+@@ -194,6 +194,23 @@ impl<M: TextEngine> Core<M> {
+         }
+     }
+ 
++    /// An animated scroll the core asked for left `id` where it is, at
++    /// `offset`: what waits for it to land hears so. Once another animated
++    /// one is on its way, nothing waits for this one, and replaying that one
++    /// over `offset` would show the rows at its end before it is there.
++    pub fn scroll_unmoved(&mut self, id: NodeId, offset: Point<Points>, applied: u32) {
++        let Ok(key) = self.key(id) else { return };
++        let node = &self.nodes[key as usize];
++        let list = node.list.as_ref().map_or(&[][..], |list| list.pending());
++        let scroll = node.scroll.as_ref().map_or(&[][..], |s| &s.pending);
++        let replaced = list.iter().chain(scroll).any(|&(n, scroll)| {
++            n > applied && matches!(scroll, PendingScroll::To { animated: true, .. })
++        });
++        if !replaced {
++            self.set_scroll_offset(id, offset, applied);
++        }
++    }
++
+     /// Handles a scroll key for `id`. Native desktops request vertical
+     /// Home and End before moving; the core can expose the destination with
+     /// its rows. For keys the platform already moved, a list follows End
 diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
-index e57a19e5e..6934ff777 100644
+index e57a19e5e..87c298fc2 100644
 --- a/crates/nsh-engine/src/lib.rs
 +++ b/crates/nsh-engine/src/lib.rs
 @@ -2416,6 +2416,7 @@ enum Message {
@@ -39,16 +83,16 @@ index e57a19e5e..6934ff777 100644
              }
          }
 +        Message::ScrollUnmoved(id, offset, applied) => {
-+            state.core.set_scroll_offset(id, offset, applied);
++            state.core.scroll_unmoved(id, offset, applied);
 +        }
          Message::KeyScrolled(id, key_move) => state.core.key_scrolled(id, key_move),
          Message::Kept(nodes) => state.core.set_kept(&nodes),
          Message::AreaTexts(area, reach, reply) => {
 diff --git a/crates/nsh-engine/tests/engine/list.rs b/crates/nsh-engine/tests/engine/list.rs
-index dd745fdd4..5ad1dadcc 100644
+index dd745fdd4..4beaddde1 100644
 --- a/crates/nsh-engine/tests/engine/list.rs
 +++ b/crates/nsh-engine/tests/engine/list.rs
-@@ -1633,6 +1633,141 @@ mount(App);
+@@ -1633,6 +1633,211 @@ mount(App);
      );
  }
  
@@ -141,6 +185,76 @@ index dd745fdd4..5ad1dadcc 100644
 +    assert_eq!(app.texts.values().cloned().collect::<Vec<_>>(), heard);
 +    press(&app, "bar");
 +    assert_eq!(platform(&mut app, 332.0).0, 1668.0);
++}
++
++/// A report that an animated scroll moved nothing says nothing of the one
++/// sent after it: the list does not take itself to be where that one goes,
++/// and ask for more rows, before it is there.
++#[test]
++fn a_list_does_not_run_ahead_of_a_scroll_sent_after_one_that_moved_nothing() {
++    use nsh_core::{Command, EventKind, EventPayload, geometry::point};
++
++    let mut app = Paced::start(
++        r#"
++import { List, Text, View, mount, signal } from "nsh";
++const rows = Array.from({ length: 200 }, (_, i) => i);
++const log = signal("");
++let list;
++function App() {
++  return <View style={{ flex: 1 }}>
++    <Text>{log()}</Text>
++    <View testID="both" onPress={() => {
++      list.scrollToIndex({ index: 0, animated: true });
++      list.scrollToEnd({ animated: true });
++    }} />
++    <List ref={r => (list = r)} testID="list" each={rows} estimatedItemSize={50} style={{ height: 400 }}
++          onLoadMore={() => log.update(s => s + "more ")}>
++      {() => <View style={{ height: 50 }} />}
++    </List>
++  </View>;
++}
++mount(App);
++"#,
++    );
++    app.settle(|_, _| {});
++    let id = |app: &Paced, name: &str| {
++        app.items
++            .iter()
++            .find_map(|item| match item {
++                MountItem::ViewProps { id, props } if props.test_id.as_deref() == Some(name) => {
++                    Some(*id)
++                }
++                _ => None,
++            })
++            .unwrap()
++    };
++    let (list, both) = (id(&app, "list"), id(&app, "both"));
++    let control = app.engine.control();
++    let sent = app.items.len();
++    control.dispatch_event(both, EventKind::Press, EventPayload::None);
++    app.settle(|_, _| {});
++    let scrolls: Vec<f32> = app.items[sent..]
++        .iter()
++        .filter_map(|item| match item {
++            MountItem::Command {
++                id,
++                command:
++                    Command::ScrollTo {
++                        y, animated: true, ..
++                    },
++            } if *id == list => Some(y.0),
++            _ => None,
++        })
++        .collect();
++    assert_eq!(scrolls, [0.0, 9600.0]);
++    let texts = |app: &Paced| app.texts.values().cloned().collect::<Vec<_>>();
++    let before = texts(&app);
++    control.scroll_unmoved(list, point(px(0.0), px(0.0)), 1);
++    app.settle(|_, _| {});
++    assert_eq!(texts(&app), before);
++    control.scroll(list, point(px(0.0), px(9600.0)), 2);
++    app.settle(|_, _| {});
++    assert_ne!(texts(&app), before);
 +}
 +
 +/// A component that takes an offset as reached when it asks for it hears
