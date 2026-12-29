@@ -1,0 +1,45 @@
+name: Simulator test
+
+# Runs nsh's own iOS tests in a simulator, before and after a change to its iOS backend.
+on:
+    push:
+        branches: [nsh-test]
+
+permissions:
+    contents: read
+
+env:
+    NSH_COMMIT: 85c4d39692ca7edbf608d0efe6790d7740335dee
+    DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    CARGO_INCREMENTAL: '0'
+    CARGO_PROFILE_DEV_DEBUG: '0'
+
+jobs:
+    test:
+        runs-on: xcode-27
+        timeout-minutes: 60
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - name: Get nsh with the new test, without the change
+              run: |
+                  git init -q nsh && cd nsh
+                  git fetch -q --depth 1 https://github.com/longbridge/nsh.git "$NSH_COMMIT" && git checkout -q FETCH_HEAD
+                  git apply --include='crates/nsh-platform-ios/tests/*' ../nsh.patch
+                  rustup target add aarch64-apple-ios-sim
+                  xcrun simctl list devices available | head -20
+            - name: Build the tool
+              run: cd nsh && cargo build -q -p nsh-cli
+            - name: Before the change
+              run: cd nsh && ./target/debug/nsh test crates/nsh-platform-ios/tests/scroll_in_place --target ios
+              continue-on-error: true
+            - name: Apply the change
+              run: cd nsh && git checkout -q . && git clean -fdq crates && git apply ../nsh.patch && cargo build -q -p nsh-cli
+            - name: After the change
+              run: |
+                  cd nsh
+                  for t in scroll_in_place scroll_end scroll_into_view; do
+                      ./target/debug/nsh test crates/nsh-platform-ios/tests/$t --target ios || failed=1
+                  done
+                  exit ${failed:-0}
