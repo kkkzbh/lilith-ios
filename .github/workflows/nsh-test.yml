@@ -36,7 +36,7 @@ jobs:
                   done
                   git apply -R ../versions/now.patch
                   exit ${failed:-0}
-    time:
+    main:
         runs-on: xcode-27
         timeout-minutes: 100
         steps:
@@ -49,14 +49,10 @@ jobs:
                   git fetch -q --depth 1 https://github.com/longbridge/nsh.git "$NSH_COMMIT" && git checkout -q FETCH_HEAD
                   mkdir -p examples/bench/tmp-scroll && cp ../bench/*.tsx ../bench/*.json examples/bench/tmp-scroll/
                   rustup target add aarch64-apple-ios-sim
-            - name: Processor time of both versions, in turn
+            - name: The new test on main
               run: |
-                  cd nsh && cargo build -q -p nsh-cli
-                  ../bench/sample.sh > ../samples.txt & sampler=$!
-                  for v in now main main now now main; do
-                      [ $v = main ] || git apply ../versions/$v.patch
-                      ./target/debug/nsh test examples/bench/tmp-scroll/bench.test.tsx --target ios > ../bench-$v.txt 2>&1 || tail -20 ../bench-$v.txt
-                      python3 ../bench/sum.py ../bench-$v.txt ../samples.txt $v
-                      [ $v = main ] || git apply -R ../versions/$v.patch
+                  cd nsh && git apply ../versions/now.patch && git apply -R ../versions/core.patch && cargo build -q -p nsh-cli
+                  for t in scroll_in_place; do
+                      ./target/debug/nsh test crates/nsh-platform-ios/tests/$t --target ios || failed=1
                   done
-                  kill $sampler
+                  exit ${failed:-0}
