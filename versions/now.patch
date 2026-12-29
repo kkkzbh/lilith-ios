@@ -1,31 +1,15 @@
 diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
-index 55346191c..42ea7ad3d 100644
+index e57a19e5e..c76585706 100644
 --- a/crates/nsh-engine/src/lib.rs
 +++ b/crates/nsh-engine/src/lib.rs
-@@ -7446,20 +7446,25 @@ fn handle_in_app_points<M: TextEngine>(
-             state.core.set_scroll_offset(id, offset, applied);
-             let (x, y) = (offset.x.0, offset.y.0);
-             if let Some((throttle_ms, content, viewport, zoom)) = state.core.scroll_listener(id) {
-+                // Before its first report the app takes a view to be at its
-+                // start.
-                 let event = state.scroll_events.entry(id).or_insert(ScrollEvent {
--                    x,
--                    y,
-+                    x: 0.0,
-+                    y: 0.0,
-                     content,
-                     viewport,
--                    zoom,
-+                    zoom: 1.0,
-                     throttle: scroll_throttle(throttle_ms),
+@@ -7464,10 +7464,13 @@ fn handle_in_app_points<M: TextEngine>(
                      last: None,
--                    pending: true,
-+                    pending: false,
+                     pending: true,
                  });
 -                (event.x, event.y, event.content, event.viewport, event.zoom) =
 -                    (x, y, content, viewport, zoom);
-+                // A platform reports a scroll of the core's that moved
-+                // nothing too: the app hears only of what changed.
++                // A platform reports an animated scroll that moved nothing
++                // too: the app hears only of what changed.
 +                let at = (x, y, content, viewport, zoom);
 +                event.pending |=
 +                    at != (event.x, event.y, event.content, event.viewport, event.zoom);
@@ -36,16 +20,16 @@ index 55346191c..42ea7ad3d 100644
          }
          Message::KeyScrolled(id, key_move) => state.core.key_scrolled(id, key_move),
 diff --git a/crates/nsh-engine/tests/engine/list.rs b/crates/nsh-engine/tests/engine/list.rs
-index dd745fdd4..41db52c7a 100644
+index dd745fdd4..e4e45fda6 100644
 --- a/crates/nsh-engine/tests/engine/list.rs
 +++ b/crates/nsh-engine/tests/engine/list.rs
-@@ -1633,6 +1633,109 @@ mount(App);
+@@ -1633,6 +1633,53 @@ mount(App);
      );
  }
  
-+/// A platform reports a scroll command that moved nothing like any other.
-+/// The app does not hear of it, or two views that scroll each other in their
-+/// `onScroll` would never stop.
++/// A platform reports an animated scroll that moved nothing like any other.
++/// The app does not hear of it again, or two views that scroll each other in
++/// their `onScroll` would never stop.
 +#[test]
 +fn a_report_that_changes_nothing_runs_no_on_scroll() {
 +    use nsh_core::geometry::point;
@@ -82,65 +66,9 @@ index dd745fdd4..41db52c7a 100644
 +        app.settle(|_, _| {});
 +    }
 +    assert!(
-+        app.texts.values().any(|s| s.trim() == "at:5 at:6 at:5"),
-+        "{:?}",
 +        app.texts
-+    );
-+}
-+
-+/// An app that starts to listen after the view scrolled hears where it is
-+/// from the first report, though the core knows that offset already.
-+#[test]
-+fn a_listener_added_late_hears_where_the_view_is() {
-+    use nsh_core::geometry::point;
-+
-+    let mut app = Paced::start(
-+        r#"
-+import { Scroll, Text, View, mount, signal } from "nsh";
-+const log = signal("");
-+const listens = signal(false);
-+function App() {
-+  return <View style={{ flex: 1 }} onPress={() => listens.set(true)}>
-+    <Text>{log()}</Text>
-+    <Scroll
-+      testID="view"
-+      style={{ height: 100 }}
-+      onScroll={listens() ? e => log.update(s => s + "at:" + e.offset.y + " ") : undefined}
-+    >
-+      <View style={{ height: 1000 }} />
-+    </Scroll>
-+  </View>;
-+}
-+mount(App);
-+"#,
-+    );
-+    app.settle(|_, _| {});
-+    let view = app
-+        .items
-+        .iter()
-+        .find_map(|item| match item {
-+            MountItem::ViewProps { id, props } if props.test_id.as_deref() == Some("view") => {
-+                Some(*id)
-+            }
-+            _ => None,
-+        })
-+        .unwrap();
-+    let control = app.engine.control();
-+    let report = |y: f32| control.scroll(view, point(px(0.0), px(y)), u32::MAX);
-+    report(5.0);
-+    app.settle(|_, _| {});
-+    control.dispatch_event(
-+        app.pressable.unwrap(),
-+        nsh_core::EventKind::Press,
-+        nsh_core::EventPayload::None,
-+    );
-+    app.settle(|_, _| {});
-+    for _ in 0..2 {
-+        report(5.0);
-+        app.settle(|_, _| {});
-+    }
-+    assert!(
-+        app.texts.values().any(|s| s.trim() == "at:5"),
++            .values()
++            .any(|s| s.trim() == "at:0 at:5 at:6 at:5"),
 +        "{:?}",
 +        app.texts
 +    );
@@ -150,26 +78,26 @@ index dd745fdd4..41db52c7a 100644
  /// sizes through `onContentSizeChange({ size })` without scrolling, skips
  /// transient `estimatedItemSize` values while new visible rows bind, and
 diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/ScrollBox.java b/crates/nsh-platform-android/java/com/longbridge/nsh/ScrollBox.java
-index 5ae75ad84..72d41fee9 100644
+index 30c07da16..a842df4b2 100644
 --- a/crates/nsh-platform-android/java/com/longbridge/nsh/ScrollBox.java
 +++ b/crates/nsh-platform-android/java/com/longbridge/nsh/ScrollBox.java
-@@ -1700,6 +1700,11 @@ final class ScrollBox extends FrameLayout implements Node {
+@@ -1705,6 +1705,11 @@ final class ScrollBox extends FrameLayout implements Node {
          Glide glide = scroller instanceof VScroll ? ((VScroll) scroller).glide
                  : scroller instanceof HScroll ? ((HScroll) scroller).glide : null;
          if (glide != null) glide.stop();
-+        // The core waits for the report of each scroll it asks for, and the platform's listener hears nothing of one
-+        // that moves nothing.
-+        if (toX == scroller.getScrollX() && toY == scroller.getScrollY()) {
++        // A list stays pinned to an animated scroll's target until its report, and the platform's listener hears
++        // nothing of one that moves nothing.
++        if (animated && toX == scroller.getScrollX() && toY == scroller.getScrollY()) {
 +            mounter.scroll(id, toX / mounter.density, toY / mounter.density, applied);
 +        }
          if (animated && glide != null) {
              if (horizontal) glide.scrollTo(scroller.getScrollX(), toX);
              else glide.scrollTo(scroller.getScrollY(), toY);
 diff --git a/crates/nsh-platform-ios/src/mount.rs b/crates/nsh-platform-ios/src/mount.rs
-index 8d357b7c3..99daf53cd 100644
+index 2e786ed06..ccdf36bf0 100644
 --- a/crates/nsh-platform-ios/src/mount.rs
 +++ b/crates/nsh-platform-ios/src/mount.rs
-@@ -2795,8 +2795,7 @@ impl Mounter {
+@@ -2969,8 +2969,7 @@ impl Mounter {
                      (x.0 as CGFloat).clamp(-inset.left, max_x),
                      (y.0 as CGFloat).clamp(-inset.top, max_y),
                  );
@@ -180,10 +108,10 @@ index 8d357b7c3..99daf53cd 100644
              (Command::ScrollTo { y, animated, .. }, Native::Input(input)) => {
                  input.scroll_to(y, animated);
 diff --git a/crates/nsh-platform-ios/src/target.rs b/crates/nsh-platform-ios/src/target.rs
-index fc151563e..a1837465a 100644
+index 36b11c87f..d6cd32c46 100644
 --- a/crates/nsh-platform-ios/src/target.rs
 +++ b/crates/nsh-platform-ios/src/target.rs
-@@ -567,10 +567,7 @@ define_class!(
+@@ -570,10 +570,7 @@ define_class!(
                  }
              }
              // Lists need offsets to pick rows; the engine coalesces them.
@@ -192,10 +120,10 @@ index fc151563e..a1837465a 100644
 -                .control
 -                .scroll(id, point(px(offset.x as f32), px(offset.y as f32)), applied);
 +            self.report_offset(scroll);
-             self.with_mounter(move |m| m.scrolled(id, offset));
-             // The host's handle hears it in this frame, without the mounter
-             // (its listener may scroll, which calls back in).
-@@ -595,11 +592,7 @@ define_class!(
+             let discrete = self.ivars().discrete_scroll.get()
+                 && !scroll.isDragging()
+                 && !scroll.isDecelerating();
+@@ -601,11 +598,7 @@ define_class!(
              self.ivars().control.zoom(id, scroll.zoomScale() as f32);
              self.with_mounter(move |m| m.zoomed(id));
              // The new scale goes out with an offset report.
@@ -208,17 +136,21 @@ index fc151563e..a1837465a 100644
          }
  
          #[unsafe(method(scrollViewDidEndZooming:withView:atScale:))]
-@@ -808,6 +801,33 @@ impl EventTarget {
+@@ -818,6 +811,37 @@ impl EventTarget {
              .or_default() += 1;
      }
  
-+    /// Applies a scroll the core asked for. It waits for the report of each
-+    /// one, and UIKit tells its delegate nothing of one that moves nothing.
++    /// Applies a scroll the core asked for. A list stays pinned to an
++    /// animated one's target until its report, and UIKit tells its delegate
++    /// nothing of one that moves nothing.
 +    pub(crate) fn scroll_to(&self, scroll: &UIScrollView, offset: CGPoint, animated: bool) {
 +        self.scroll_applied(scroll.tag() as NodeId);
-+        let from = scroll.contentOffset();
++        let there = animated && {
++            let from = scroll.contentOffset();
++            (from.x - offset.x).abs() < 1.0 && (from.y - offset.y).abs() < 1.0
++        };
 +        self.set_offset(scroll, offset, animated);
-+        if (from.x - offset.x).abs() < 1.0 && (from.y - offset.y).abs() < 1.0 {
++        if there {
 +            self.report_offset(scroll);
 +        }
 +    }
@@ -280,10 +212,10 @@ index 000000000..ca512c6ae
 +mount(() => <App />);
 diff --git a/crates/nsh-platform-ios/tests/scroll_in_place/ScrollInPlace.test.tsx b/crates/nsh-platform-ios/tests/scroll_in_place/ScrollInPlace.test.tsx
 new file mode 100644
-index 000000000..e4b6217ad
+index 000000000..e6455a0d9
 --- /dev/null
 +++ b/crates/nsh-platform-ios/tests/scroll_in_place/ScrollInPlace.test.tsx
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,37 @@
 +// UIKit, Android and browsers tell of a scroll only when it moves something.
 +// The core waits for the report of every scroll it asks for: one that moves
 +// nothing must be reported too, or the list goes back to where it was sent
@@ -299,7 +231,8 @@ index 000000000..e4b6217ad
 +/** How far `row` ends above the end of the list, in points. */
 +function aboveEnd(app: App, row: string): number {
 +  const [list, last] = [app.layout("id:list")!, app.layout(`text:${row}`)!];
-+  return Math.round(list.y + list.height - last.y - last.height);
++  // `+ 0`: a hair past the end rounds to -0, which is not 0 to `toBe`.
++  return Math.round(list.y + list.height - last.y - last.height) + 0;
 +}
 +
 +test("a list follows its end after a scroll that moved nothing", async () => {
@@ -341,10 +274,10 @@ index 000000000..b78fc0764
 +  "include": ["**/*.ts", "**/*.tsx"]
 +}
 diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
-index 264f6b3de..c200e9d35 100644
+index 409c0e301..7fcc541b9 100644
 --- a/crates/nsh-platform-web/web/nsh.js
 +++ b/crates/nsh-platform-web/web/nsh.js
-@@ -17447,6 +17447,10 @@ class Player {
+@@ -17512,6 +17512,10 @@ class Player {
        this.mirrorMoved(el);
        return;
      }
@@ -355,7 +288,7 @@ index 264f6b3de..c200e9d35 100644
      // The animation below ends the scroll it takes over, so the glide
      // only stops.
      this.cancelGlide(el);
-@@ -17458,9 +17462,16 @@ class Player {
+@@ -17523,9 +17527,16 @@ class Player {
    reportHeld(el) {
      el._heldFrame ||= requestAnimationFrame(() => {
        el._heldFrame = 0;
@@ -373,7 +306,7 @@ index 264f6b3de..c200e9d35 100644
      });
    }
  
-@@ -17521,11 +17532,11 @@ class Player {
+@@ -17586,11 +17597,11 @@ class Player {
      if (reached) this.ownEnd(el);
    }
  
@@ -390,7 +323,7 @@ index 264f6b3de..c200e9d35 100644
    }
  
 diff --git a/docs/dev/pitfalls.md b/docs/dev/pitfalls.md
-index 7fc21cfc2..6a11082eb 100644
+index b7b3f3f59..ee580ee78 100644
 --- a/docs/dev/pitfalls.md
 +++ b/docs/dev/pitfalls.md
 @@ -171,6 +171,9 @@ Things that were found the hard way. Read the section of the area you change bef
