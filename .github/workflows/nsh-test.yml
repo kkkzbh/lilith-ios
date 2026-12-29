@@ -33,9 +33,9 @@ jobs:
                   cd nsh && cargo build -q -p nsh-cli
                   ../bench/sample.sh > ../samples.txt & sampler=$!
                   for v in main before now now before main before now main; do
-                      git checkout -q crates && git clean -fdq crates
                       [ $v = main ] || git apply ../versions/$v.patch
                       ./target/debug/nsh test examples/bench/tmp-scroll/bench.test.tsx --target ios > ../bench-$v.txt 2>&1 || tail -20 ../bench-$v.txt
                       python3 ../bench/sum.py ../bench-$v.txt ../samples.txt $v
+                      [ $v = main ] || git apply -R ../versions/$v.patch
                   done
                   kill $sampler
