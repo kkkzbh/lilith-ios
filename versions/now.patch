@@ -1,8 +1,8 @@
 diff --git a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
-index 5b5d52cb1..4eaccb971 100644
+index 5b5d52cb1..d14483632 100644
 --- a/crates/nsh-core/src/core/list.rs
 +++ b/crates/nsh-core/src/core/list.rs
-@@ -1634,6 +1634,26 @@ impl ListState {
+@@ -1634,6 +1634,27 @@ impl ListState {
          // after every already-issued scroll until `commit` emits its ScrollBy.
          let at = replay(offset, &self.pending) + self.splice_anchor;
          self.moved_to(at, self.settled());
@@ -15,13 +15,14 @@ index 5b5d52cb1..4eaccb971 100644
 +    /// nothing left to measure there: a platform reports no scroll that
 +    /// moves nothing, so none may tell of the landing. The platform's last
 +    /// report tells where that is (`offset` is where an animation goes),
-+    /// with the scrolls sent since and the `anchor` to be sent.
++    /// with the scrolls sent since and the `anchor` to be sent, no further
++    /// than a platform scrolls.
 +    pub(super) fn land_in_place(&mut self, reported: f32, anchor: f32) {
 +        // The view around a list in its parent's viewport scrolls, not it.
 +        if !self.parent
 +            && self.viewport > 0.0
 +            && let Some(pin) = self.pin.filter(|pin| pin.animating)
-+            && (self.shown_offset(reported) + anchor - pin.at).abs() <= PIN_SLACK
++            && (self.clamped(self.shown_offset(reported) + anchor) - pin.at).abs() <= PIN_SLACK
 +            && self.viewport_measured()
 +        {
 +            self.pin = None;
@@ -48,10 +49,10 @@ index 0568cb1e1..f3fbebd96 100644
          // window's overscan a round of this commit later, within the cap
          // their viewport's rows set); the runtime's pace their overscan.
 diff --git a/crates/nsh-engine/tests/engine/list.rs b/crates/nsh-engine/tests/engine/list.rs
-index dd745fdd4..1e7af9b4a 100644
+index dd745fdd4..12d29526a 100644
 --- a/crates/nsh-engine/tests/engine/list.rs
 +++ b/crates/nsh-engine/tests/engine/list.rs
-@@ -1738,3 +1738,110 @@ mount(App);
+@@ -1738,3 +1738,118 @@ mount(App);
      assert_eq!(last_text(&after_noop, "sizes:"), None);
      let _ = std::fs::remove_dir_all(&dir);
  }
@@ -61,19 +62,23 @@ index dd745fdd4..1e7af9b4a 100644
 +/// follows its end as its viewport shrinks.
 +#[test]
 +fn a_list_follows_its_end_after_an_animated_scroll_that_moved_nothing() {
-+    assert_eq!(end_after_scroll_in_place("show", 2000.0), (1600.0, 1668.0));
++    assert_eq!(end_after_scroll_in_place(&["show"]), (1600.0, 1668.0));
 +}
 +
 +/// The same for a row added in the same update: the list goes to its new end
 +/// by itself too, and the animation has nothing left to move.
 +#[test]
 +fn a_list_follows_its_end_after_an_animated_scroll_to_a_row_just_added() {
-+    assert_eq!(end_after_scroll_in_place("add", 2050.0), (1650.0, 1718.0));
++    assert_eq!(end_after_scroll_in_place(&["add"]), (1650.0, 1718.0));
++    // The second time the platform has an anchoring scroll behind it that
++    // was past its end, and did not report it either.
++    let twice = end_after_scroll_in_place(&["add", "add"]);
++    assert_eq!(twice, (1700.0, 1768.0));
 +}
 +
-+/// Where a list at its end is after `button` scrolls it to where it is, and
++/// Where a list at its end is after `buttons` scroll it to where it is, and
 +/// after its viewport shrinks by 68.
-+fn end_after_scroll_in_place(button: &str, content: f32) -> (f32, f32) {
++fn end_after_scroll_in_place(buttons: &[&str]) -> (f32, f32) {
 +    use nsh_core::{Command, EventKind, EventPayload, geometry::point};
 +
 +    let mut app = Paced::start(
@@ -154,9 +159,13 @@ index dd745fdd4..1e7af9b4a 100644
 +    };
 +    assert_eq!(platform(&mut app, 2000.0, 400.0), 1600.0);
 +    let heard = app.texts.values().cloned().collect::<Vec<_>>();
-+    press(&app, button);
-+    let there = platform(&mut app, content, 400.0);
-+    if there == 1600.0 {
++    let (mut content, mut there) = (2000.0, 0.0);
++    for button in buttons {
++        press(&app, button);
++        content += if *button == "add" { 50.0 } else { 0.0 };
++        there = platform(&mut app, content, 400.0);
++    }
++    if content == 2000.0 {
 +        assert_eq!(app.texts.values().cloned().collect::<Vec<_>>(), heard);
 +    }
 +    press(&app, "bar");
