@@ -1,51 +1,26 @@
-diff --git a/crates/nsh-core/src/core/viewport.rs b/crates/nsh-core/src/core/viewport.rs
-index 2296e6498..256e1c29b 100644
---- a/crates/nsh-core/src/core/viewport.rs
-+++ b/crates/nsh-core/src/core/viewport.rs
-@@ -144,10 +144,13 @@ impl<M: TextEngine> Core<M> {
- 
-     /// The platform scrolled a scroll view or list to `(x, y)`, having
-     /// applied `applied` of the scrolls the core issued to it
--    /// (`MountItem::ScrollBy` and `Command::ScrollTo` of lists).
--    pub fn set_scroll_offset(&mut self, id: NodeId, offset: Point<Points>, applied: u32) {
-+    /// (`MountItem::ScrollBy` and `Command::ScrollTo` of lists); whether that
-+    /// is elsewhere than it was.
-+    pub fn set_scroll_offset(&mut self, id: NodeId, offset: Point<Points>, applied: u32) -> bool {
-         let (x, y) = (offset.x.0, offset.y.0);
--        let Ok(key) = self.key(id) else { return };
-+        let Ok(key) = self.key(id) else {
-+            return false;
-+        };
-         let node = &mut self.nodes[key as usize];
-         let horizontal = node.scroll.as_ref().is_some_and(|s| s.horizontal);
-         let mut dependents = false;
-@@ -192,6 +195,7 @@ impl<M: TextEngine> Core<M> {
-         if moved && !self.overlays.is_empty() {
-             self.overlay_scrolled(key);
-         }
-+        moved
-     }
- 
-     /// Handles a scroll key for `id`. Native desktops request vertical
 diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
-index 55346191c..a8714748f 100644
+index 55346191c..42ea7ad3d 100644
 --- a/crates/nsh-engine/src/lib.rs
 +++ b/crates/nsh-engine/src/lib.rs
-@@ -7443,7 +7443,7 @@ fn handle_in_app_points<M: TextEngine>(
-             }
-         }
-         Message::Scroll(id, offset, applied) => {
--            state.core.set_scroll_offset(id, offset, applied);
-+            let moved = state.core.set_scroll_offset(id, offset, applied);
+@@ -7446,20 +7446,25 @@ fn handle_in_app_points<M: TextEngine>(
+             state.core.set_scroll_offset(id, offset, applied);
              let (x, y) = (offset.x.0, offset.y.0);
              if let Some((throttle_ms, content, viewport, zoom)) = state.core.scroll_listener(id) {
++                // Before its first report the app takes a view to be at its
++                // start.
                  let event = state.scroll_events.entry(id).or_insert(ScrollEvent {
-@@ -7454,12 +7454,15 @@ fn handle_in_app_points<M: TextEngine>(
-                     zoom,
+-                    x,
+-                    y,
++                    x: 0.0,
++                    y: 0.0,
+                     content,
+                     viewport,
+-                    zoom,
++                    zoom: 1.0,
                      throttle: scroll_throttle(throttle_ms),
                      last: None,
 -                    pending: true,
-+                    pending: moved || zoom != 1.0,
++                    pending: false,
                  });
 -                (event.x, event.y, event.content, event.viewport, event.zoom) =
 -                    (x, y, content, viewport, zoom);
@@ -61,10 +36,10 @@ index 55346191c..a8714748f 100644
          }
          Message::KeyScrolled(id, key_move) => state.core.key_scrolled(id, key_move),
 diff --git a/crates/nsh-engine/tests/engine/list.rs b/crates/nsh-engine/tests/engine/list.rs
-index dd745fdd4..927b1cb12 100644
+index dd745fdd4..41db52c7a 100644
 --- a/crates/nsh-engine/tests/engine/list.rs
 +++ b/crates/nsh-engine/tests/engine/list.rs
-@@ -1633,6 +1633,51 @@ mount(App);
+@@ -1633,6 +1633,109 @@ mount(App);
      );
  }
  
@@ -108,6 +83,64 @@ index dd745fdd4..927b1cb12 100644
 +    }
 +    assert!(
 +        app.texts.values().any(|s| s.trim() == "at:5 at:6 at:5"),
++        "{:?}",
++        app.texts
++    );
++}
++
++/// An app that starts to listen after the view scrolled hears where it is
++/// from the first report, though the core knows that offset already.
++#[test]
++fn a_listener_added_late_hears_where_the_view_is() {
++    use nsh_core::geometry::point;
++
++    let mut app = Paced::start(
++        r#"
++import { Scroll, Text, View, mount, signal } from "nsh";
++const log = signal("");
++const listens = signal(false);
++function App() {
++  return <View style={{ flex: 1 }} onPress={() => listens.set(true)}>
++    <Text>{log()}</Text>
++    <Scroll
++      testID="view"
++      style={{ height: 100 }}
++      onScroll={listens() ? e => log.update(s => s + "at:" + e.offset.y + " ") : undefined}
++    >
++      <View style={{ height: 1000 }} />
++    </Scroll>
++  </View>;
++}
++mount(App);
++"#,
++    );
++    app.settle(|_, _| {});
++    let view = app
++        .items
++        .iter()
++        .find_map(|item| match item {
++            MountItem::ViewProps { id, props } if props.test_id.as_deref() == Some("view") => {
++                Some(*id)
++            }
++            _ => None,
++        })
++        .unwrap();
++    let control = app.engine.control();
++    let report = |y: f32| control.scroll(view, point(px(0.0), px(y)), u32::MAX);
++    report(5.0);
++    app.settle(|_, _| {});
++    control.dispatch_event(
++        app.pressable.unwrap(),
++        nsh_core::EventKind::Press,
++        nsh_core::EventPayload::None,
++    );
++    app.settle(|_, _| {});
++    for _ in 0..2 {
++        report(5.0);
++        app.settle(|_, _| {});
++    }
++    assert!(
++        app.texts.values().any(|s| s.trim() == "at:5"),
 +        "{:?}",
 +        app.texts
 +    );

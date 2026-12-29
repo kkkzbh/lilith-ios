@@ -29,11 +29,6 @@ jobs:
                   git apply --include='crates/nsh-platform-ios/tests/*' ../nsh.patch
                   rustup target add aarch64-apple-ios-sim
                   xcrun simctl list devices available | head -20
-            - name: Build the tool
-              run: cd nsh && cargo build -q -p nsh-cli
-            - name: Before the change
-              run: cd nsh && ./target/debug/nsh test crates/nsh-platform-ios/tests/scroll_in_place --target ios
-              continue-on-error: true
             - name: Apply the change
               run: cd nsh && git checkout -q . && git clean -fdq crates && git apply ../nsh.patch && cargo build -q -p nsh-cli
             - name: After the change
