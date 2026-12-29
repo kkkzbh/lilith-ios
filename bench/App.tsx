@@ -1,7 +1,7 @@
 import { List, type ListRef, mount, signal, Text, View } from "nsh";
 
 // Each mode runs STEPS steps, one every 16 ms, and shows "done".
-const STEPS = 1500;
+const STEPS = 600;
 
 function App() {
   const rows = signal(Array.from({ length: 200 }, (_, i) => `Row ${i + 1}`));

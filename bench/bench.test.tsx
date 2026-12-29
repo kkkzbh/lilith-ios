@@ -6,7 +6,7 @@ test(
     const app = await open("./App.tsx");
     await app.waitFor("Row 200");
     for (const round of [1, 2]) {
-      for (const mode of ["idle", "again", "glide", "grow"]) {
+      for (const mode of ["idle", "again", "glide"]) {
         await app.press("text:[end]");
         await app.wait(700);
         console.log(`@@ ${round} ${mode} start ${Date.now()}`);

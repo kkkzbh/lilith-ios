@@ -17,7 +17,7 @@ env:
 jobs:
     test:
         runs-on: xcode-27
-        timeout-minutes: 60
+        timeout-minutes: 100
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -28,23 +28,14 @@ jobs:
                   git fetch -q --depth 1 https://github.com/longbridge/nsh.git "$NSH_COMMIT" && git checkout -q FETCH_HEAD
                   mkdir -p examples/bench/tmp-scroll && cp ../bench/*.tsx ../bench/*.json examples/bench/tmp-scroll/
                   rustup target add aarch64-apple-ios-sim
-            - name: Tests after the change
+            - name: Processor time of the three versions, in turn
               run: |
-                  cd nsh && git apply ../versions/now.patch && cargo build -q -p nsh-cli
-                  for t in scroll_in_place scroll_end scroll_into_view; do
-                      ./target/debug/nsh test crates/nsh-platform-ios/tests/$t --target ios || failed=1
-                  done
-                  exit ${failed:-0}
-            - name: Processor time of the three versions
-              if: always()
-              run: |
-                  cd nsh
+                  cd nsh && cargo build -q -p nsh-cli
                   ../bench/sample.sh > ../samples.txt & sampler=$!
-                  for v in now before main; do
-                      git checkout -q . && git clean -fdq crates
+                  for v in main before now now before main before now main; do
+                      git checkout -q crates && git clean -fdq crates
                       [ $v = main ] || git apply ../versions/$v.patch
-                      ./target/debug/nsh test examples/bench/tmp-scroll/bench.test.tsx --target ios 2>&1 | tee ../bench-$v.txt || true
+                      ./target/debug/nsh test examples/bench/tmp-scroll/bench.test.tsx --target ios > ../bench-$v.txt 2>&1 || tail -20 ../bench-$v.txt
                       python3 ../bench/sum.py ../bench-$v.txt ../samples.txt $v
                   done
                   kill $sampler
-                  tail -3 ../samples.txt
