@@ -1,0 +1,49 @@
+diff --git a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
+index 5b5d52cb1..3a54b2138 100644
+--- a/crates/nsh-core/src/core/list.rs
++++ b/crates/nsh-core/src/core/list.rs
+@@ -1881,6 +1881,20 @@ impl ListState {
+         self.pin.is_some()
+     }
+ 
++    /// Whether a scroll to `offset` leaves the list where it is, with
++    /// nothing left to correct: it is there, at rest, and every item in the
++    /// viewport is measured. A platform may not report such a scroll.
++    pub(super) fn rests_at(&self, offset: f32) -> bool {
++        (offset - self.offset).abs() <= PIN_SLACK
++            && !self.pin.is_some_and(|pin| pin.animating)
++            && !self
++                .pending
++                .iter()
++                .any(|(_, s)| matches!(s, PendingScroll::To { animated: true, .. }))
++            && self.viewport > 0.0
++            && self.viewport_measured()
++    }
++
+     /// Whether every item overlapping the viewport has its measured size.
+     pub(super) fn viewport_measured(&self) -> bool {
+         let start = self.natural_offset();
+diff --git a/crates/nsh-core/src/core/lists.rs b/crates/nsh-core/src/core/lists.rs
+index 0568cb1e1..a81477029 100644
+--- a/crates/nsh-core/src/core/lists.rs
++++ b/crates/nsh-core/src/core/lists.rs
+@@ -654,7 +654,9 @@ impl<M: TextEngine> Core<M> {
+                 _ => continue,
+             };
+             // An offset of the app's own ends the pin.
+-            list.pin(pin, offset, animated);
++            // Nothing to wait for where the list is already.
++            let rests = animated && list.rests_at(offset);
++            list.pin(pin.filter(|_| !rests), offset, animated);
+             // A new command replaces the pin's retargeting.
+             retarget = None;
+             if !animated {
+@@ -664,7 +666,7 @@ impl<M: TextEngine> Core<M> {
+                 outer_to = Some((o.start + offset, animated));
+                 continue;
+             }
+-            scrolls_to.push((offset, animated));
++            scrolls_to.push((offset, animated && !rests));
+             let (x, y) = if horizontal {
+                 (Points(offset), Points::ZERO)
+             } else {
