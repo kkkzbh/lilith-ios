@@ -1,4 +1,4 @@
-/** 右边一栏里的一页：里面的内容，和外面那一层照着写的标题、能做的事。 */
+/** 对话以外的一页：里面的内容，和外面那一层照着写的标题、能做的事。 */
 import type { JSX } from 'nsh';
 import type { AppButton } from '../../../src/host/app/contract';
 import type { BlockHost } from '../blocks/desk';
@@ -11,8 +11,8 @@ export interface Sheet {
     /** 从这一页再打开一页时，返回按钮上写的；没有时是标题。 */
     readonly back?: () => string | undefined;
     readonly steps: () => readonly AppButton[];
-    /** App 自己加在标题栏上的按钮。 */
-    readonly tool?: () => JSX.Element;
+    /** 标题栏由内容自己画，外面一条都不留。 */
+    readonly bare?: true;
     readonly host: BlockHost;
     readonly body: JSX.Element;
 }

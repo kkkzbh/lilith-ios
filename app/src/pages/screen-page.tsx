@@ -11,8 +11,9 @@ import {
     untracked,
     View,
 } from 'nsh';
-import type { AppButton } from '../../../src/host/app/contract';
+import type { AppBlock, AppButton, AppScreen } from '../../../src/host/app/contract';
 import { type BlockHost, Blocks } from '../blocks/blocks';
+import { isHeaded } from '../blocks/headed';
 import { Room } from '../blocks/room';
 import { Seen } from '../blocks/seen';
 import { type Page, pageAt } from '../bot/screens';
@@ -29,7 +30,9 @@ export const NONE: readonly AppButton[] = [];
 export function screenSheet(route: ScreenRoute): Sheet {
     const { page, host, seen } = opened(route);
     return {
-        title: () => page.screen()?.title ?? '',
+        // 第一张卡的标题栏上写着同一个名字，不重复
+        title: () => (headed(page.screen()) ? '' : (page.screen()?.title ?? '')),
+        back: () => page.screen()?.title,
         steps: () => page.screen()?.steps ?? NONE,
         host,
         body: (
@@ -44,6 +47,11 @@ export function screenSheet(route: ScreenRoute): Sheet {
         ),
     };
 }
+
+const headed = (screen: AppScreen | null): boolean => {
+    const first = screen?.blocks[0];
+    return first !== undefined && isHeaded(first) && first.title === screen!.title;
+};
 
 /** 就地打开的一页，内容不会自己变。 */
 export function inlineSheet(route: InlineRoute): Sheet {
@@ -80,16 +88,13 @@ export function opened(route: ScreenRoute): {
     return { page, host: hostOf(route), seen };
 }
 
-/**
- * 一页的内容，拉到底接着读更早的。`top` 摆在内容上面，跟着一起滚，不满一屏时由它占满；`under` 是它的下边斜了多少，
- * 内容接着它。
- */
+/** 一页的内容，拉到底接着读更早的。`top` 摆在内容上面，跟着一起滚；`blocks` 是只画其中几块时的那几块。 */
 export function Reader(props: {
     page: Page;
     host: BlockHost;
     seen: () => boolean;
     top?: JSX.Element;
-    under?: number;
+    blocks?: () => readonly AppBlock[];
 }) {
     const { page, host, seen } = untracked(() => ({
         page: props.page,
@@ -97,18 +102,14 @@ export function Reader(props: {
         seen: props.seen,
     }));
     // `Page` 比打开着它的部件活得久，算好的结果放在这里
-    const blocks = computed(() => page.blocks());
+    const blocks = untracked(() => props.blocks) ?? computed(() => page.blocks());
     return (
         <Column onNearEnd={() => void page.extend()} again={page.again()}>
             {props.top}
             {/* 读不到新的时，上次看到的还留着 */}
             <Missed problem={page.problem()} onRetry={() => page.retry()} />
             <Seen.Provider value={seen}>
-                <Blocks
-                    blocks={blocks}
-                    host={host}
-                    under={page.problem() ? 0 : (props.under ?? 0)}
-                />
+                <Blocks blocks={blocks} host={host} />
             </Seen.Provider>
             <Missed problem={page.stuck()} onRetry={() => page.extendAgain()} />
         </Column>
@@ -116,7 +117,7 @@ export function Reader(props: {
 }
 
 /** 能滚的一栏，宽的屏幕上不撑满。`onNearEnd` 在快到底时叫，内容不满一屏也算；`again` 变了时再看一次。 */
-function Column(props: { onNearEnd?: () => void; again?: number; children?: JSX.Element }) {
+export function Column(props: { onNearEnd?: () => void; again?: number; children?: JSX.Element }) {
     /** 露出来的一段有多高。 */
     const shown = signal(0);
     const seen = { top: 0, height: 0 };
@@ -147,7 +148,7 @@ function Column(props: { onNearEnd?: () => void; again?: number; children?: JSX.
             }}
         >
             <View
-                class="w-full max-w-[640px] gap-3 self-center px-4 pt-2"
+                class="w-full max-w-[712px] gap-4 self-center px-4 pt-2"
                 style={{ minHeight: shown(), paddingBottom: 24 + safeArea().bottom }}
                 onLayout={({
                     bounds: {

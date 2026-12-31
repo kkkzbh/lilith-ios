@@ -238,3 +238,22 @@ test('叫她回来以后关掉 App，下次打开她还在窗口里；没叫回�
     await last.waitFor('label:到桌面上');
     expect(visible(last, 'figure')).toBe(false);
 });
+
+test('她去了桌面，窗口里不给她留位子：侧栏里换成叫她回来，收起后顶上只写名字；回来又是头像', async () => {
+    const app = await outside();
+    await app.wait(1_000);
+    expect(app.shows('role:button[小助手]')).toBe(false);
+    expect(app.texts().join()).not.toContain('在桌面上');
+    await app.press('label:收起');
+    await app.wait(1_000);
+    const strip = app.layout('label:/打开任务和设置/')!;
+    expect(strip.height).toBe(44);
+    expect(app.shows('text:小助手')).toBe(true);
+    await app.press('label:/打开任务和设置/');
+    await app.press('text:叫她回来');
+    await app.wait(1_000);
+    expect(app.shows('role:button[小助手]')).toBe(true);
+    await app.press('label:收起');
+    await app.wait(1_000);
+    expect(app.layout('label:/打开任务和设置/')!.height).toBe(80);
+});

@@ -36,10 +36,9 @@ import { clockOf, type Row, timeLabel } from '../bot/rows';
 import { toggleVoice, voiceOf } from '../bot/voice';
 import { openScreen } from '../routes';
 import { type Action, Actions } from '../ui/actions';
-import { Bubble, LINE } from '../ui/bubble';
+import { Bubble } from '../ui/bubble';
 import { HOVER } from '../ui/hover';
 import { Icon } from '../ui/icon';
-import qq from '../ui/icons/qq.svg';
 import { FADE, GROW, rise } from '../ui/motion';
 import { Press } from '../ui/press';
 import { Attachments } from './attachments';
@@ -47,6 +46,7 @@ import { Card, Choice } from './card';
 import { FileActions } from './file-actions';
 import { foundIn } from './find';
 import { COLUMN, isFlying, landingReady } from './flight';
+import { FromQQ } from './from-qq';
 import { isMarked, Markdown } from './markdown';
 import { selectIn } from './select-text';
 import { Written } from './written';
@@ -150,7 +150,8 @@ export function Message(props: { row: () => Row }) {
                             ) : (
                                 <Card item={item} row={() => row} />
                             )}
-                            <If when={item().via === 'qq'}>
+                            {/* 文字和选项自己放：它们不止一个框 */}
+                            <If when={shape() !== 'text' && shape() !== 'choice'}>
                                 <FromQQ item={item} />
                             </If>
                         </View>
@@ -159,34 +160,6 @@ export function Message(props: { row: () => Row }) {
                     <If when={gapOf(item())}>{(gap) => <View class={`shrink-0 ${gap()}`} />}</If>
                 </View>
             )}
-        </View>
-    );
-}
-
-/** 从 QQ 来，或者也发到了 QQ：角上一个小标。没送到时一圈是红的。 */
-function FromQQ(props: Of) {
-    const failed = () => props.item().state === 'undelivered';
-    return (
-        <View
-            accessible
-            accessibilityLabel={
-                failed() ? '未送达 QQ' : props.item().side === 'mine' ? '来自 QQ' : '发往 QQ'
-            }
-            class={`absolute items-center justify-center rounded-full bg-card ${failed() ? 'border-destructive' : 'border-line'}`}
-            style={{
-                bottom: -5 - LINE,
-                ...(props.item().side === 'mine' ? { left: -5 - LINE } : { right: -5 - LINE }),
-                width: 16 + LINE * 2,
-                height: 16 + LINE * 2,
-                borderWidth: LINE,
-            }}
-        >
-            <Image
-                src={qq}
-                accessible={false}
-                fadeDuration={0}
-                style={{ width: 12, height: 12, objectFit: 'contain' }}
-            />
         </View>
     );
 }
@@ -325,7 +298,15 @@ function Words(props: Of) {
               : 'text-[15px] leading-[23px] text-theirs-foreground';
     return (
         <View class={`max-w-full gap-[6px] ${mine() ? 'items-end' : 'items-start'}`}>
-            <Attachments files={props.item().files} end={mine()} />
+            <Attachments
+                files={props.item().files}
+                end={mine()}
+                mark={() => (
+                    <If when={!props.item().text}>
+                        <FromQQ item={props.item} />
+                    </If>
+                )}
+            />
             <If when={props.item().text}>
                 {(text) => (
                     // 手机上菜单自己有一层，不给它定个宽，一长串不断的字符会把它撑出去
@@ -357,6 +338,7 @@ function Words(props: Of) {
                                 </Bubble>
                             )}
                         </MessageActions>
+                        <FromQQ item={props.item} />
                     </View>
                 )}
             </If>

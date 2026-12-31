@@ -6,7 +6,9 @@ import type {
     AppBlock,
     AppCard,
     AppItem,
+    AppModels,
     AppPick,
+    AppRow,
     AppScreen,
 } from '../src/host/app/contract';
 import { API, choosing, fileOf, FIRST, frame, item, paired, type Network } from './testing';
@@ -612,8 +614,8 @@ test('点不开的一行把字写全，点得开的只写一行', async () => {
     await app.waitFor(`text:${words}！`);
     expect(app.layout(`text:${words}！`)!.height).toBe(20);
     expect(app.layout(`text:${words} >> nth=0`)!.height).toBeGreaterThan(20);
-    expect(app.layout(`text:${words} >> nth=1`)!.height).toBeGreaterThan(17);
-    expect(app.layout(`text:${words} >> nth=2`)!.height).toBe(17);
+    expect(app.layout(`text:${words} >> nth=1`)!.height).toBeGreaterThan(20);
+    expect(app.layout(`text:${words} >> nth=2`)!.height).toBeLessThan(20);
 });
 
 test('读屏时一组选项能一个个走到，现在的值和说明都读得出', async () => {
@@ -651,9 +653,7 @@ test('读屏时一组选项能一个个走到，现在的值和说明都读得�
     ]) {
         expect([one, app.shows(one)]).toEqual([one, true]);
     }
-    const tile = app.accessibility('role:button[/定时/]')!;
-    expect(tile.name).toContain('9:00');
-    expect(tile.name).toContain('喝水');
+    expect(app.shows('label:定时，9:00，喝水')).toBe(true);
 });
 
 /** 设置里选模型的一页，连着几个模型很多的服务。 */
@@ -784,66 +784,173 @@ const page = (title: string, blocks: readonly AppBlock[]) => ({
     body: { title, blocks } satisfies AppScreen,
 });
 
-test('格子里的每一行去它自己那里，点别处去整格的那一页', async () => {
+/** 首页上的一张卡，和点开以后的整张列表。 */
+const tasks = (rows: readonly AppRow[]): AppBlock => ({
+    kind: 'cell',
+    title: '任务',
+    icon: 'tasks',
+    page: 'tasks',
+    blocks: [{ kind: 'rows', rows }],
+});
+const TASKS: readonly AppRow[] = [
+    { id: 't1', title: '订餐厅', progress: 'waiting', page: 'tasks/t1/brief', note: '等你回应' },
+    { id: 't2', title: '整理照片', progress: 'done', page: 'tasks/t2/brief' },
+];
+const TASK_PAGES: Network = home(
+    { title: '小助手', blocks: [tasks(TASKS.map((row) => ({ ...row, within: 'tasks' })))] },
+    {
+        [`GET ${API}/screens/tasks`]: page('任务', [
+            tasks(TASKS.map((row) => ({ ...row, fold: 'shut' }))),
+        ]),
+        [`GET ${API}/screens/tasks/t1/brief`]: page('订餐厅', [
+            text('订哪一家？'),
+            { kind: 'buttons', buttons: [{ label: '回聊天里说', chat: true }] },
+        ]),
+        [`GET ${API}/screens/tasks/t2/brief`]: page('整理照片', [text('整理好了')]),
+    },
+);
+
+test('点标题栏打开整张列表，点一条打开列表并展开那一条，再点合上', async () => {
+    const app = await paired(TASK_PAGES, { platform: 'linux' });
+    await openHome(app);
+    await app.press('label:任务');
+    await app.waitFor('text:返回');
+    expect(app.shows('text:订哪一家？')).toBe(false);
+    await app.back();
+    await app.waitFor('text:返回', { state: 'gone' });
+
+    await app.press('text:订餐厅');
+    await app.waitFor('text:订哪一家？');
+    // 展开另一条，这一条合上
+    await app.press('text:整理照片');
+    await app.waitFor('text:整理好了');
+    await app.press('text:整理照片');
+    await app.waitFor('text:整理好了', { state: 'gone' });
+});
+
+test('回聊天里说：回到对话，电脑上接着就能打字', async () => {
+    const app = await paired(TASK_PAGES, { platform: 'linux', width: 1200, height: 900 });
+    await openHome(app);
+    await app.press('text:订餐厅');
+    await app.press('text:回聊天里说');
+    await app.waitFor('text:订哪一家？', { state: 'gone' });
+    await app.wait(600);
+    await app.keyboard.press('a');
+    expect(app.value('label:消息')).toBe('a');
+});
+
+/** 首页上换模型的菜单：主模型和做任务两处，一共四十个模型。 */
+const menuOf = (main: string, task = '', short = ['a', 'b']): AppModels => {
+    const options = [
+        { value: 'a', label: 'glm-5', group: '中转' },
+        { value: 'b', label: 'glm-6', group: '中转' },
+        ...Array.from({ length: 38 }, (_, at) => ({ value: `m${at}`, label: `Model ${at}` })),
+    ];
+    const labelOf = (value: string) => options.find((one) => one.value === value)?.label;
+    return {
+        kind: 'models',
+        uses: [
+            { name: '主模型', act: 'models/main', picked: main, label: labelOf(main) ?? '', short },
+            {
+                name: '做任务',
+                act: 'models/task',
+                picked: task,
+                label: labelOf(task) ?? '跟随主模型',
+                none: '跟随主模型',
+                short: ['a', 'b'],
+            },
+        ],
+        options,
+        marks: {},
+        typed: [],
+        add: { label: '添加连接', page: 'settings/connections' },
+    };
+};
+const first = (block: AppBlock): AppScreen => ({ title: '小助手', blocks: [block] });
+
+test('模型菜单先列最近用过的几个，点一项就换；开着和收起的路上顺序不变，再打开才照新的排', async () => {
     const app = await paired(
-        home(
-            {
-                title: '小助手',
-                blocks: [
-                    {
-                        kind: 'tiles',
-                        tiles: [
-                            {
-                                title: '定时',
-                                page: 'schedules',
-                                about: 'schedules/s1',
-                                icon: 'schedules',
-                                big: '21:30',
-                                lines: ['晚安提醒'],
-                                note: '今天',
-                            },
-                            {
-                                title: '任务',
-                                page: 'tasks',
-                                icon: 'tasks',
-                                lines: ['周报'],
-                                items: [
-                                    {
-                                        title: '周报',
-                                        page: 'tasks/t1',
-                                        tone: 'good',
-                                        note: '已完成',
-                                    },
-                                    {
-                                        title: '照片',
-                                        page: 'tasks/t2',
-                                        tone: 'danger',
-                                        note: '失败',
-                                    },
-                                ],
-                            },
-                        ],
-                    },
-                ],
+        home(first(menuOf('a')), {
+            [`POST ${API}/act`]: {
+                body: { screen: first(menuOf('b', '', ['b', 'a'])) } satisfies AppActed,
             },
-            {
-                [`GET ${API}/screens/tasks/t2`]: page('照片', [text('照片这个任务')]),
-                [`GET ${API}/screens/tasks`]: page('任务', [text('全部任务')]),
-                [`GET ${API}/screens/schedules/s1`]: page('定时', [text('这一条定时')]),
-            },
-        ),
+        }),
+        { platform: 'linux' },
     );
     await openHome(app);
-    for (const [where, there] of [
-        ['label:照片，失败', 'text:照片这个任务'],
-        ['label:21:30，晚安提醒', 'text:这一条定时'],
-        ['label:任务', 'text:全部任务'],
-    ] as const) {
-        await app.press(where, { position: { x: 60, y: 10 } });
-        await app.waitFor(there);
-        await app.back();
-        await app.waitFor(there, { state: 'gone' });
-    }
+    await app.press('label:主模型，glm-5');
+    expect(app.count('role:radio')).toBe(2);
+    await app.press('role:radio[/^glm-6/]');
+    await app.waitFor('label:主模型，glm-6');
+    expect(acted(app)).toEqual([{ act: 'models/main', values: ['b'] }]);
+    await app.waitFor('role:radio', { state: 'gone' });
+    await app.press('label:主模型，glm-6');
+    const [b, a] = ['role:radio[/^glm-6/]', 'role:radio[/^glm-5/]'].map((one) => app.layout(one)!);
+    expect(b!.y).toBeLessThan(a!.y);
+});
+
+test('别的用途在菜单里往下展开，一次一处，选了就收回那一行', async () => {
+    const app = await paired(
+        home(first(menuOf('a')), {
+            [`POST ${API}/act`]: {
+                body: { screen: first(menuOf('a', 'b')) } satisfies AppActed,
+            },
+        }),
+        { platform: 'linux', width: 1200, height: 900 },
+    );
+    await openHome(app);
+    await app.press('label:主模型，glm-5');
+    await app.press('text:其他用途的模型');
+    await app.wait(600);
+    // 主模型的几个还看得到
+    expect(app.count('role:radio')).toBe(2);
+    await app.press('label:做任务，跟随主模型');
+    await app.wait(600);
+    expect(app.accessibility('role:radio[跟随主模型]')?.checked).toBe('true');
+    expect(app.count('role:radio')).toBe(5);
+    await app.press('role:radio[/^glm-6/] >> nth=1');
+    await app.waitFor('label:做任务，glm-6');
+    expect(acted(app)).toEqual([{ act: 'models/task', values: ['b'] }]);
+    await app.wait(600);
+    expect(app.count('role:radio')).toBe(2);
+});
+
+test('全部模型在菜单里检索，按退出键先退回上一层；从别的用途进去的改那一处', async () => {
+    const app = await paired(
+        home(first(menuOf('a')), {
+            [`POST ${API}/act`]: {
+                body: { screen: first(menuOf('a', 'm31')) } satisfies AppActed,
+            },
+        }),
+        { platform: 'linux', width: 1200, height: 900 },
+    );
+    await openHome(app);
+    await app.press('label:主模型，glm-5');
+    await app.press('label:全部模型');
+    await app.waitFor('label:检索');
+    await app.keyboard.press('Escape');
+    await app.waitFor('label:检索', { state: 'gone' });
+    expect(app.count('role:radio')).toBe(2);
+
+    await app.press('text:其他用途的模型');
+    await app.press('label:做任务，跟随主模型');
+    await app.press('label:做任务，全部模型');
+    await app.type('label:检索', 'model 31');
+    await app.press('role:radio[/^Model 31/]');
+    await app.waitFor('label:做任务，Model 31');
+    expect(app.shows('label:检索')).toBe(false);
+    expect(acted(app)).toEqual([{ act: 'models/task', values: ['m31'] }]);
+});
+
+test('一个能用的模型都没有时，点了直接去添加连接', async () => {
+    const app = await paired(
+        home(first({ ...menuOf(''), options: [] }), {
+            [`GET ${API}/screens/settings/connections`]: page('连接', [text('还没有连接')]),
+        }),
+    );
+    await openHome(app);
+    await app.press('label:主模型，添加连接');
+    await app.waitFor('text:还没有连接');
 });
 
 test('一行在原处展开，做着的那一轮一开始就展开，变了跟着变', async () => {

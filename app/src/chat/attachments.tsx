@@ -1,10 +1,10 @@
 /** 消息和卡片里带的文件：图片直接显示，别的写名字。框和气泡一样圆，只有线，没有影子。 */
-import { Image, platform, signal, Text, View, type ViewRef } from 'nsh';
+import { Image, type JSX, platform, signal, Text, View, type ViewRef } from 'nsh';
 import type { AppFile } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
 import { fetchAgain, isHere, MISSED, missOf, previewOf, view } from '../bot/downloads';
 import { openFile, openPhotos } from '../routes';
-import { FILLING, FRAME } from '../ui/bubble';
+import { drawnLine, Edge, filling, FRAME } from '../ui/bubble';
 import { IconButton } from '../ui/button';
 import { InkIcon } from '../ui/ink-icon';
 import { Press } from '../ui/press';
@@ -13,21 +13,32 @@ import { receiving, useSaving } from '../ui/take-out';
 import { FileActions } from './file-actions';
 import { iconOf, kindOf, sizeLabel } from './files';
 
-/** 图片在前，别的一行一个。`end` 时靠右。 */
-export function Attachments(props: { files: readonly AppFile[]; end?: boolean }) {
+/** 图片在前，别的一行一个。`end` 时靠右，`mark` 是贴在最后一个角上的。 */
+export function Attachments(props: {
+    files: readonly AppFile[];
+    end?: boolean;
+    mark?: () => JSX.Element;
+}) {
     const pictures = () => props.files.filter(({ preview }) => preview);
     const others = () => props.files.filter(({ preview }) => !preview);
+    const last = () => others().at(-1) ?? pictures().at(-1);
+    const marked = (file: () => AppFile, shown: JSX.Element) => (
+        <View class="max-w-full shrink">
+            {shown}
+            <If when={file().id === last()?.id}>{props.mark?.()}</If>
+        </View>
+    );
     return (
         <>
             <If when={pictures().length > 0}>
                 <View class={`flex-row flex-wrap gap-[6px] ${props.end ? 'justify-end' : ''}`}>
                     <Each of={pictures()} key={({ id }) => id}>
-                        {(file) => <Picture file={file()} group={pictures()} />}
+                        {(file) => marked(file, <Picture file={file()} group={pictures()} />)}
                     </Each>
                 </View>
             </If>
             <Each of={others()} key={({ id }) => id}>
-                {(file) => <Document file={file()} />}
+                {(file) => marked(file, <Document file={file()} />)}
             </Each>
         </>
     );
@@ -57,16 +68,16 @@ function Picture(props: { file: AppFile; group: readonly AppFile[] }) {
                         if (missOf(file)) return fetchAgain(file);
                         openPhotos(group, group.indexOf(file));
                     }}
-                    class={`shrink border-line bg-muted active:opacity-80 ${
+                    class={`shrink bg-muted active:opacity-80 ${
                         missOf(props.file) ? 'group' : 'cursor-zoom-in'
                     }`}
-                    style={FRAME}
+                    style={{ padding: drawnLine(), borderRadius: FRAME.borderRadius }}
                 >
                     <Image
                         src={previewOf(connected(), props.file)() ?? undefined}
                         sharedElement={`photo-${props.file.id}`}
                         class="max-w-full"
-                        style={{ ...size(), objectFit: 'cover', borderRadius: FILLING }}
+                        style={{ ...size(), objectFit: 'cover', borderRadius: filling() }}
                     />
                     <If when={missOf(props.file)}>
                         {(how) => (
@@ -82,6 +93,7 @@ function Picture(props: { file: AppFile; group: readonly AppFile[] }) {
                             </View>
                         )}
                     </If>
+                    <Edge class="border-line" />
                 </Press>
             )}
         </FileActions>
@@ -147,7 +159,7 @@ function Document(props: { file: AppFile }) {
                         disabled={isHere(props.file) && platform.os !== 'ios'}
                         onPress={press}
                         class="group min-w-0 shrink flex-row items-center gap-[10px] py-2 pr-4 pl-3 active:bg-muted"
-                        style={{ borderRadius: FILLING }}
+                        style={{ borderRadius: filling() }}
                     >
                         <InkIcon name={iconOf(props.file)} size={26} />
                         <View class="min-w-0 shrink">

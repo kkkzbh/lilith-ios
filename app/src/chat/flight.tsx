@@ -1,6 +1,6 @@
 /**
- * 刚发出的气泡从输入框移到对话里：一开始就是输入框的位置和大小，字也在原处，边移动边收成气泡。写了字的输入框和
- * 气泡是同一个样子，所以路上只变位置和大小。
+ * 刚发出的气泡从输入框移到对话里：一开始就是输入框的位置和大小，字也在原处，边移动边收成气泡，颜色
+ * 也从输入框的慢慢换成气泡的。
  *
  * 对话里真正的气泡先占好位置、不显示，到了才换成它。刚发出的一条总在对话最底下，所以这一层贴着对话的底边：她探头、
  * 对话让出一条时一起移动，路上不用改去处，也不用等列表滚完。
@@ -8,6 +8,7 @@
 import {
     batch,
     computed,
+    createMotion,
     effect,
     reduceMotion,
     signal,
@@ -16,8 +17,8 @@ import {
     View,
     type ViewRef,
 } from 'nsh';
-import { LINE, shapeOf } from '../ui/bubble';
-import { SETTLE, SETTLE_MS } from '../ui/motion';
+import { drawnLine, Edge, shapeOf, type Tone } from '../ui/bubble';
+import { SETTLE, SETTLE_MS, SHED } from '../ui/motion';
 
 interface Box {
     readonly left: number;
@@ -28,6 +29,8 @@ interface Box {
 
 /** 从哪里出发：输入框，和里面第一行字的左上角。横着从 {@link COLUMN} 的左边算起，竖着从对话发出以后的底边算起。 */
 export interface Takeoff {
+    /** 输入框那时是哪种颜色。 */
+    readonly tone: Tone;
     readonly box: Box;
     readonly text: { readonly left: number; readonly top: number };
 }
@@ -107,18 +110,18 @@ function Flying(props: { flight: Flight }) {
         return () => clearTimeout(timer);
     });
     const shape = shapeOf('mine', SHADE);
+    const before = shapeOf(from.tone, SHADE);
+    const shed = createMotion({ enter: SHED });
+    const line = drawnLine();
     const words = () =>
         to()
-            ? { left: INSET.left, top: INSET.top }
-            : {
-                  left: from.text.left - from.box.left - LINE,
-                  top: from.text.top - from.box.top - LINE,
-              };
+            ? { left: line + INSET.left, top: line + INSET.top }
+            : { left: from.text.left - from.box.left, top: from.text.top - from.box.top };
     // 一开始就按气泡的宽度折行，路上不重排
     const width = () => {
         const landed = to();
         const box = landed ?? from.box;
-        return Math.ceil(box.width - LINE * 2 - SHADE - INSET.left - INSET.right) + 1;
+        return Math.ceil(box.width - line * 2 - SHADE - INSET.left - INSET.right) + 1;
     };
     return (
         <View
@@ -128,6 +131,15 @@ function Flying(props: { flight: Flight }) {
             style={{ ...shape.outer, ...(to() ?? from.box), pointerEvents: 'none' }}
         >
             <View class={`flex-1 ${shape.inside}`} style={shape.inner} />
+            <Edge class={shape.line} />
+            {/* 输入框的颜色盖在气泡的上面，渐渐隐去 */}
+            <View
+                class={`absolute inset-0 ${before.outside}`}
+                style={{ ...before.outer, ...shed.style }}
+            >
+                <View class={`flex-1 ${before.inside}`} style={before.inner} />
+                <Edge class={before.line} />
+            </View>
             <Text
                 class="absolute text-[15px] leading-[22px] text-mine-foreground select-none"
                 style={{ ...words(), width: width() }}

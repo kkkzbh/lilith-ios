@@ -20,7 +20,7 @@ import type { AppBlock, AppOption, AppPick } from '../../../src/host/app/contrac
 import { write } from '../figure/beside';
 import { Bubble } from '../ui/bubble';
 import { feel } from '../ui/feel';
-import { Option, OptionFace, OptionLine } from '../ui/option';
+import { Option, OptionFace, OptionLine, pressable } from '../ui/option';
 import { MenuButton } from '../ui/press';
 import { roomy } from '../ui/roomy';
 import { Failure } from './failure';
@@ -71,7 +71,7 @@ const SAME = {
 const SURE = '\n确定';
 
 /** 挑到哪里了、点了怎么办，几种排法共用。 */
-function picking(block: () => AppPick, at: Place) {
+export function picking(block: () => AppPick, at: Place) {
     const { desk, path } = at;
     const picked = () => desk.ticks()[path] ?? block().picked;
     const locked = () => block().locked === true;
@@ -126,7 +126,8 @@ export function Pick(props: PartProps<'pick'>) {
                     class={
                         layout() === 'chips'
                             ? 'flex-row flex-wrap items-center gap-2'
-                            : 'items-start gap-[6px]'
+                            : // 宽度跟着最长的一项，几项一样宽
+                              'max-w-full gap-[6px]'
                     }
                 >
                     <Each of={props.block().options} key={({ value }) => value}>
@@ -158,10 +159,11 @@ export function Pick(props: PartProps<'pick'>) {
 }
 
 function Chip(props: { option: () => AppOption; picks: Picking }) {
-    const { block, lookOf, press } = props.picks;
+    const { block, at, lookOf, press } = props.picks;
     const look = lookOf(props.option);
     return (
         <Option
+            flat={at.where === 'page'}
             label={props.option().label}
             role={block().multiple ? 'checkbox' : 'radio'}
             box={block().multiple}
@@ -216,6 +218,7 @@ function Confirm(props: { picks: Picking; end?: boolean }) {
         <If when={block().multiple}>
             <View class={props.end ? 'self-end' : ''}>
                 <Option
+                    flat={at.where === 'page'}
                     label={label()}
                     tone="primary"
                     working={shining(at, SURE)}
@@ -258,9 +261,10 @@ function Choices(props: { picks: Picking }) {
                     ...(current() ? { checked: value === current()!.value } : {}),
                 }))}
                 onSelect={({ id }) => press(id)}
-                class={`shrink rounded-[16px] ${off() && !next() ? 'opacity-38' : ''}`}
+                class={`shrink ${pressable(at.where === 'page')} ${off() && !next() ? 'opacity-38' : ''}`}
             >
                 <OptionFace
+                    flat={at.where === 'page'}
                     label={(next() ?? current())?.label ?? block().label}
                     after="unfold"
                     working={next() !== undefined && shining(at, next()!.value)}
@@ -280,6 +284,7 @@ function Folded(props: { picks: Picking }) {
     };
     return (
         <Option
+            flat={at.where === 'page'}
             label={now()}
             spoken={`${block().label}，${now()}`}
             after="chevron"
@@ -308,7 +313,11 @@ function entriesOf(options: readonly AppOption[]): readonly Entry[] {
  * 全部摊开：输入的每个词都出现在组名、名字或者说明里的才留下；列不出来的几组，写什么就用什么。电脑上用键盘也能
  * 挑：上下键移动、回车选中。和网页选模型一样。
  */
-function Whole(props: { picks: Picking }) {
+export function Whole(props: {
+    picks: Picking;
+    /** 在菜单里：自己滚，列表这么高，外面不再套框。 */
+    height?: number;
+}) {
     const { block, at, press } = props.picks;
     const words = signal('');
     const found = computed(() => {
@@ -356,9 +365,34 @@ function Whole(props: { picks: Picking }) {
         const option = found()[held()];
         if (option && !at.desk.busy()) press(option.value);
     };
+    /** 整页上跟着页面滚，菜单里自己滚；都只画露出来的几行。 */
+    const lines = () => (
+        <List
+            ref={(view: ListRef) => {
+                list = view;
+            }}
+            {...(props.height === undefined
+                ? { viewport: 'parent' as const }
+                : { style: { height: props.height } })}
+            each={entries()}
+            keyExtractor={(entry) => ('option' in entry ? entry.option.value : `\n${entry.above}`)}
+            estimatedItemSize={42}
+        >
+            {(entry, index) => (
+                <EntryLine
+                    entry={entry()}
+                    first={index() === 0}
+                    held={held()}
+                    picks={props.picks}
+                />
+            )}
+        </List>
+    );
     return (
         <View class="gap-3 self-stretch">
-            <View class="flex-row items-center gap-2">
+            <View
+                class={`flex-row items-center gap-2 ${props.height === undefined ? '' : 'px-[10px]'}`}
+            >
                 <Input
                     accessibilityLabel="检索"
                     placeholder="检索"
@@ -389,29 +423,16 @@ function Whole(props: { picks: Picking }) {
                     </Text>
                 }
             >
-                <Bubble tone="plain" class="p-0" filled>
-                    {/* 跟着整页滚，只画露出来的几行 */}
-                    <List
-                        ref={(view: ListRef) => {
-                            list = view;
-                        }}
-                        viewport="parent"
-                        each={entries()}
-                        keyExtractor={(entry) =>
-                            'option' in entry ? entry.option.value : `\n${entry.above}`
-                        }
-                        estimatedItemSize={42}
-                    >
-                        {(entry, index) => (
-                            <EntryLine
-                                entry={entry()}
-                                first={index() === 0}
-                                held={held()}
-                                picks={props.picks}
-                            />
-                        )}
-                    </List>
-                </Bubble>
+                <If
+                    when={props.height !== undefined}
+                    else={
+                        <Bubble tone="plain" class="p-0" filled>
+                            {lines()}
+                        </Bubble>
+                    }
+                >
+                    <View class="border-t border-border">{lines()}</View>
+                </If>
             </If>
         </View>
     );

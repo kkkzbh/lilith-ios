@@ -2,6 +2,7 @@
  * 她旁边展开的对话。平时是一页纸，以靠她那边为书脊翻开，下面还压着一页；屏幕上正全屏放着东西时没有纸，只有气泡浮着。窗口
  * 四周留着空白，给翻页的动作和影子用。
  */
+import { onceDrawn } from '../ui/drawn';
 import {
     cleanup,
     computed,
@@ -19,7 +20,6 @@ import { ChatPage } from '../pages/chat-page';
 import { Shell } from '../pages/shell';
 import { look, picking, place } from '../place';
 import { FOLD, GLIDE_MS, LEAN, OPEN } from '../ui/motion';
-import { outlineOf } from '../ui/slant';
 import { attentive, BESIDE, hovering, spread } from './beside';
 import { covered, held } from './desktop';
 import type { Point } from './ground';
@@ -81,7 +81,9 @@ function Page(props: { open: boolean; onFolded: () => void }) {
         let current = true;
         void lean.timing(open ? 1 : 0, { ...(open ? LEAN : FOLD), ...swift });
         void out.timing(open ? 1 : 0, { ...(open ? OPEN : FOLD), ...swift }).then(() => {
-            if (!open) drawn(() => current && props.onFolded());
+            if (!open)
+                // 等合上以后那空着的一帧也画出去了再关窗：系统关窗时会把最后画的一帧留着淡出
+                onceDrawn(() => current && props.onFolded());
         });
         return () => (current = false);
     });
@@ -155,9 +157,12 @@ function Page(props: { open: boolean; onFolded: () => void }) {
     );
 }
 
-/** 一页纸：一圈线，里面的内容跟着斜边裁掉。 */
+/** 一页纸：一圈线，里面的内容跟着斜边裁掉。`slope` 是上边左端往下多少，负的是右端。 */
 function Sheet(props: { slope: number; children: JSX.Element }) {
-    const clip = () => ({ clipPath: outlineOf({ top: props.slope }) });
+    const clip = () => {
+        const [left, right] = [Math.max(0, props.slope), Math.max(0, -props.slope)];
+        return { clipPath: `polygon(0px ${left}px, 100% ${right}px, 100% 100%, 0px 100%)` };
+    };
     return (
         <>
             <View class="absolute inset-0 bg-line" style={clip()} />
@@ -166,11 +171,6 @@ function Sheet(props: { slope: number; children: JSX.Element }) {
             </View>
         </>
     );
-}
-
-/** 等合上以后那空着的一帧也画出去了再关窗：系统关窗时会把最后画的一帧留着淡出。 */
-function drawn(then: () => void): void {
-    requestAnimationFrame(() => requestAnimationFrame(then));
 }
 
 /** 她换了姿势、脚下的窗口动了，对话跟着滑过去。 */

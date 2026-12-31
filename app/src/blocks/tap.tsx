@@ -22,13 +22,17 @@ export const spotOf = (at: Place, row: AppRow) => `${at.path}/${row.id}`;
 
 export function Tap(props: TapProps) {
     return (
-        <If when={props.row.page !== undefined} else={<Still {...props} />}>
+        <If
+            when={(props.row.page ?? props.row.within ?? props.row.act) !== undefined}
+            else={<Still {...props} />}
+        >
             <Press
                 inset
                 accessibilityState={
                     props.expanded === undefined ? undefined : { expanded: props.expanded }
                 }
                 tooltip={props.tooltip}
+                disabled={props.row.act !== undefined && props.at.desk.busy()}
                 onPress={props.onPress}
                 class={`active:bg-muted ${HOVER} ${props.class}`}
             >

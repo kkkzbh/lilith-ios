@@ -32,6 +32,7 @@ import {
 } from '../bot/downloads';
 import { sizeLabel } from '../chat/files';
 import { goBack } from '../routes';
+import { DragStrip, headroom } from '../ui/top-row';
 import { hint } from '../ui/hint';
 import { Icon, type IconName } from '../ui/icon';
 import { ZOOM } from '../ui/motion';
@@ -57,8 +58,8 @@ export function PhotoViewer(props: { files: readonly AppFile[]; index: number })
     /** 图片放在里面的那一块，四边留多少；上面是标题和按钮。 */
     const inset = () =>
         roomSize().width <= NARROW
-            ? { top: 64, side: 8, bottom: 8 }
-            : { top: 64, side: several ? 80 : 32, bottom: 32 };
+            ? { top: 64 + headroom(), side: 8, bottom: 8 }
+            : { top: 64 + headroom(), side: several ? 80 : 32, bottom: 32 };
     const room = () => {
         const { width, height } = roomSize();
         const { top, side, bottom } = inset();
@@ -253,8 +254,8 @@ export function PhotoViewer(props: { files: readonly AppFile[]; index: number })
                 {(how) => <Missed file={file()} how={how()} />}
             </If>
             <View
-                class="absolute top-0 right-0 left-0 flex-row items-center gap-3 bg-linear-to-b from-[#0a0b0e]/70 to-[#0a0b0e]/0 py-[10px] pr-3 pl-5"
-                style={{ pointerEvents: 'box-none' }}
+                class="absolute top-0 right-0 left-0 flex-row items-center gap-3 bg-linear-to-b from-[#0a0b0e]/70 to-[#0a0b0e]/0 pr-3 pb-[10px] pl-5"
+                style={{ paddingTop: 10 + headroom(), pointerEvents: 'box-none' }}
             >
                 <View class="min-w-0 flex-1 gap-px" style={{ pointerEvents: 'none' }}>
                     <Text
@@ -311,6 +312,7 @@ export function PhotoViewer(props: { files: readonly AppFile[]; index: number })
                     <Tool icon="close" label="关闭" keys="Esc" onPress={goBack} />
                 </View>
             </View>
+            <DragStrip />
             {several && <Turn icon="back" label="上一张" onPress={() => go(-1)} />}
             {several && <Turn icon="chevron" label="下一张" onPress={() => go(1)} />}
         </View>

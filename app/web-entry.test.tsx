@@ -250,3 +250,38 @@ test('网页只连自己的地址，服务端说的别的地址一个也不试',
     await app.wait(500);
     expect(new Set(app.requests().map(({ url }) => new URL(url).origin))).toEqual(new Set([BASE]));
 });
+
+test('浏览器没有系统菜单，自己画一张来挑', async () => {
+    const menu = item(3, {
+        ...{ side: 'theirs', kind: 'card', text: '' },
+        card: {
+            ...{ kind: 'panel', from: '异环', title: '' },
+            blocks: [
+                {
+                    ...{ kind: 'pick', label: '哪一个', act: 'one', style: 'menu' },
+                    options: [
+                        { value: 'a', label: '标准' },
+                        { value: 'b', label: '详细', note: '多写几句' },
+                    ],
+                    picked: ['a'],
+                },
+            ],
+        },
+    });
+    const app = await start(
+        { setup: null, password: true },
+        {
+            [`GET ${API}/stream*`]: {
+                body: frame({ ...FIRST, items: [...FIRST.items!, menu] }),
+                open: true,
+            },
+            [`POST ${API}/act`]: { body: { items: [] } },
+        },
+        { paired: true },
+    );
+    await app.press('text:标准');
+    await app.waitFor('text:多写几句');
+    await app.press('text:详细');
+    await app.waitUntil(() => sent(app, '/act').length === 1);
+    expect(sent(app, '/act')).toMatchObject([{ act: 'one', values: ['b'] }]);
+});

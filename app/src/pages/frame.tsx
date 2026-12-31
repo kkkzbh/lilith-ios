@@ -1,6 +1,6 @@
 /**
- * Bot 给的内容外面的那一层：标题和返回用系统的标题栏，标题旁边放能做的事。电脑上没有系统标题栏，自己画一条。排在右边
- * 一栏里时，最右边多一个收起。
+ * Bot 给的内容外面的那一层：标题和返回用系统的标题栏，标题旁边放能做的事。电脑上没有系统标题栏，自己画一条。右边一栏里
+ * 的第一页没有返回，是收起。
  */
 import {
     computed,
@@ -8,7 +8,6 @@ import {
     inputModality,
     type JSX,
     platform,
-    safeArea,
     signal,
     Text,
     untracked,
@@ -18,9 +17,11 @@ import {
 import { createNavStack, NavPage, NavStack } from 'nsh/base';
 import type { AppButton } from '../../../src/host/app/contract';
 import type { BlockHost } from '../blocks/blocks';
-import { fold, goBack, split } from '../routes';
+import { backInSettings, fold, goBack, settingsOpen, split } from '../routes';
 import { sure, tell } from '../ui/ask';
 import { IconButton } from '../ui/button';
+import { TopRow } from '../ui/top-row';
+import { Icon } from '../ui/icon';
 import { Press } from '../ui/press';
 
 /** 有没有系统的标题栏。 */
@@ -48,126 +49,138 @@ export function Upright(props: { children: JSX.Element }) {
     );
 }
 
+/** 对话以外的页都是这个底色，和右边一栏一样。 */
+const SURFACE = 'bg-panel';
+
 export function Frame(props: {
     title: string;
     /** 从这一页再打开一页时，返回按钮上写的；省略时是标题。 */
     back?: string;
     steps: readonly AppButton[];
-    tool?: () => JSX.Element;
     host: BlockHost;
+    /** 标题栏由内容自己画。 */
+    bare?: boolean;
     /** 是这一栏里的第一页，再退就是收起。 */
     first?: boolean;
     /** 是现在最上面的一页。 */
     top?: boolean;
     /** 不要系统推入一页的动作：窗口变宽变窄，正开着的几页换到另一栏。 */
     still?: boolean;
+    /** 从一张卡打开的：那张卡滑过来，别的淡入。 */
+    grown?: boolean;
     children?: JSX.Element;
 }) {
     const last = () => split() && props.first === true;
-    const surface = () => (split() ? 'bg-panel' : 'bg-background');
-    /** 首页上什么都不用写，收起的按钮放在她那一格里，不另占一条。 */
-    const bare = computed(() => last() && props.title === '' && props.steps.length === 0);
     /** 标题旁边有没有东西；没有时不能给一个空的，iPhone 会照样垫一块玻璃。 */
-    const furnished = computed(() => props.steps.length > 0 || props.tool !== undefined || split());
-    /** 标题栏上退回去的那个按钮：返回，退到头了是收起。 */
-    let lead: ViewRef | undefined;
-    // 用键盘换了页，焦点跟过来：原来按的那一处已经不在了，不跟的话再按 Tab 又从对话开头走起。读到标题以后按钮换了
-    // 地方，再跟一次。这一刻新的一页还没摆上去，接不住焦点，要等到量得出大小
-    effect(() => {
-        bare();
-        if (!props.top || untracked(inputModality) !== 'keyboard') return;
-        const button = lead;
-        void button?.measure().then(() => lead === button && button.focus());
-    });
+    const furnished = computed(() => props.steps.length > 0 || last());
+    const lead = followFocus(() => props.top === true);
     return (
         <NavPage
-            headerVisible={!(SYSTEM_HEADER && bare())}
+            headerVisible={!(SYSTEM_HEADER && props.bare)}
             title={props.title}
             headerBackTitle={props.back}
-            headerClass={`${surface()} text-foreground tint-primary-strong`}
+            headerClass={`${SURFACE} text-foreground tint-primary-strong`}
             headerShadowVisible={false}
-            animation={props.still ? 'none' : undefined}
+            animation={props.still ? 'none' : props.grown ? 'shared' : undefined}
             ios={UPRIGHT}
-            popOnBack={!last()}
-            onBackPress={() => last() && fold()}
+            // 设置盖在这一栏上面时，系统的返回仍可能交给这一栏，转给设置
+            popOnBack={!last() && !settingsOpen()}
+            onBackPress={() => {
+                if (settingsOpen()) backInSettings();
+                else if (last()) fold();
+            }}
             // 展开成一个对象的话，每读一个属性都会把里面的部件重新建一遍
             headerRight={
-                SYSTEM_HEADER && furnished() ? (
+                SYSTEM_HEADER && !props.bare && furnished() ? (
                     <View class="flex-row items-center gap-1">
                         <Steps steps={props.steps} host={props.host} />
-                        {props.tool?.()}
-                        <Fold />
+                        <If when={last()}>
+                            <IconButton icon="fold" label="收起" onPress={fold} />
+                        </If>
                     </View>
                 ) : undefined
             }
             header={
                 SYSTEM_HEADER ? undefined : (
-                    <If when={!bare()}>
-                        <Bar
-                            title={props.title}
-                            first={last()}
-                            class={surface()}
-                            back={(view) => (lead = view)}
-                        >
+                    <If when={!props.bare}>
+                        <Bar title={props.title} first={last()} class={SURFACE} back={lead}>
                             <Steps steps={props.steps} host={props.host} />
-                            <Fold ref={(view) => last() && (lead = view)} />
                         </Bar>
                     </If>
                 )
             }
         >
-            <View class={`flex-1 ${surface()}`} style={{ paddingTop: bare() ? safeArea().top : 0 }}>
-                {props.children}
-                <If when={bare()}>
-                    <View
-                        class="absolute right-[25px] flex-row items-center gap-1"
-                        style={{ top: 17 + safeArea().top }}
-                    >
-                        {props.tool?.()}
-                        <Fold ref={(view) => (lead = view)} />
-                    </View>
-                </If>
-            </View>
+            <View class={`flex-1 ${SURFACE}`}>{props.children}</View>
         </NavPage>
     );
 }
 
-/** 收起右边一栏；只有一栏时没有。 */
-function Fold(props: { ref?: (view: ViewRef) => void }) {
-    return (
-        <If when={split()}>
-            <IconButton ref={props.ref} icon="close" label="收起" onPress={fold} />
-        </If>
-    );
+/**
+ * 用键盘换了页，焦点跟到这一页上退回去的那个按钮：原来按的那一处已经不在了，不跟的话再按 Tab 又从对话开头走起。
+ *
+ * @param top - 是不是现在最上面的一页。
+ * @returns 交给那个按钮的 `ref`；读到标题以后按钮换了，再跟一次。
+ */
+export function followFocus(top: () => boolean): (view: ViewRef) => void {
+    const lead = signal<ViewRef | null>(null);
+    effect(() => {
+        const button = lead();
+        if (!button || !top() || untracked(inputModality) !== 'keyboard') return;
+        // 这一刻新的一页还没摆上去，接不住焦点，要等到量得出大小
+        void button.measure().then(() => untracked(lead) === button && button.focus());
+    });
+    return (view) => lead.set(view);
 }
 
-/** 自己画的标题栏，`children` 是标题旁边能做的事。 */
+/** 自己画的标题栏；`children` 是标题旁边能做的事。没有标题时返回按钮上写着字。 */
 export function Bar(props: {
     title: string;
-    /** 再退就没有了，不画返回。 */
+    /** 再退就没有了，左边是收起。 */
     first?: boolean;
+    /** 怎么退一页，省略时直接退。 */
+    onBack?: () => void;
     class?: string;
     /** 返回按钮。 */
     back?: (view: ViewRef) => void;
     children?: JSX.Element;
 }) {
+    const leave = () => (props.onBack ?? goBack)();
     return (
-        <View class={`h-[52px] flex-row items-center gap-2 px-3 ${props.class ?? 'bg-background'}`}>
-            <If when={!props.first}>
-                <IconButton ref={props.back} icon="back" label="返回" onPress={goBack} />
+        <TopRow class={props.class ?? 'bg-background'}>
+            <If
+                when={!props.first}
+                else={<IconButton ref={props.back} icon="fold" label="收起" onPress={fold} />}
+            >
+                <If
+                    when={props.title}
+                    else={
+                        <Press
+                            ref={props.back}
+                            onPress={leave}
+                            class="h-[34px] flex-row items-center gap-1 rounded-[12px] pr-3 pl-[6px] transition-transform duration-150 hover:bg-card active:scale-[0.96]"
+                        >
+                            <Icon name="back" size={18} />
+                            <Text class="text-[14px] leading-[21px] font-semibold text-foreground">
+                                返回
+                            </Text>
+                        </Press>
+                    }
+                >
+                    <IconButton ref={props.back} icon="back" label="返回" onPress={leave} />
+                </If>
             </If>
             <Text
                 role="header"
-                class={`line-clamp-1 min-w-0 flex-1 text-[16px] font-bold text-foreground ${props.first ? 'pl-1' : ''}`}
+                class="line-clamp-1 min-w-0 flex-1 text-[16px] font-bold text-foreground"
             >
                 {props.title}
             </Text>
             {props.children}
-        </View>
+        </TopRow>
     );
 }
 
-function Steps(props: { steps: readonly AppButton[]; host: BlockHost }) {
+export function Steps(props: { steps: readonly AppButton[]; host: BlockHost }) {
     return (
         <View class="flex-row items-center gap-1">
             <Each of={props.steps} key={({ label }) => label}>

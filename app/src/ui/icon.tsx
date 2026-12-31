@@ -7,6 +7,7 @@ import chevron from './icons/chevron.svg';
 import close from './icons/close.svg';
 import down from './icons/down.svg';
 import expand from './icons/expand.svg';
+import fold from './icons/fold.svg';
 import menu from './icons/menu.svg';
 import muted from './icons/muted.svg';
 import outward from './icons/outward.svg';
@@ -32,6 +33,7 @@ const ICONS = {
     close,
     down,
     expand,
+    fold,
     menu,
     muted,
     outward,

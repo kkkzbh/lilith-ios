@@ -4,20 +4,10 @@
  *
  * 开着哪些页只有 `routes.ts` 那一份，两种摆法都照它画。每一页的内容在这里建好，换摆法时挪过去，不重来。
  */
-import {
-    cleanup,
-    effect,
-    type JSX,
-    safeArea,
-    signal,
-    untracked,
-    View,
-    type ViewRef,
-    windowSize,
-} from 'nsh';
+import { pageAt } from '../bot/screens';
+import { cleanup, effect, type JSX, signal, untracked, View, type ViewRef, windowSize } from 'nsh';
 import { createNavStack, NavPage, NavStack } from 'nsh/base';
 import { agent } from '../bot/chat';
-import { out as onDesktop } from '../figure/desktop';
 import { DOCK_FACE, DOCK_MIDDLE, glanceAt } from '../chat/dock';
 import {
     arrange,
@@ -26,14 +16,19 @@ import {
     isSide,
     openPages,
     type Route,
+    settingsOpen,
+    settingsPages,
     type SideRoute,
     sidePages,
+    GENERAL,
+    SETTINGS,
     split,
     topPage,
     unfolded,
 } from '../routes';
 import { room } from '../place';
 import { mood } from '../portrait/live';
+import { headroom } from '../ui/top-row';
 import { Face } from '../ui/portrait';
 import { addressSheet } from './address-page';
 import { ChatPage } from './chat-page';
@@ -43,7 +38,16 @@ import { homeSheet } from './home-page';
 import { HtmlPage } from './html-page';
 import { PhotoPage } from './photo-page';
 import { ScanPage } from './scan-page';
+import { hostOf } from './host';
+import { followPresence } from './presence';
 import { inlineSheet, screenSheet } from './screen-page';
+import {
+    generalSheet,
+    SettingsFrame,
+    SettingsLayer,
+    SettingsPage,
+    settingsSheet,
+} from './settings-layer';
 import type { Sheet } from './sheet';
 import {
     flying,
@@ -56,7 +60,7 @@ import {
     seat,
     sideWidth,
 } from './side';
-import { Ring, SIZE } from './splash';
+import { Ring, SIZE } from './head';
 import { TakeoverPage } from './takeover-page';
 
 /** 窗口这么宽就摆得下两栏，和网页一样。手机横过来也有这么宽，但是没有这么高，仍按一栏。 */
@@ -64,11 +68,13 @@ const [WIDE, TALL] = [768, 480];
 /** 右边一栏的左边缘，能拖的一条有多宽；方向键一次调多宽。 */
 const [GRIP, NUDGE] = [9, 24];
 /** 两栏之间的线。 */
-const LINE = 2;
+const LINE = 1;
 
 function sheetOf(route: SideRoute): Sheet {
     if (route.page === 'inline') return inlineSheet(route);
     if (route.page === 'address') return addressSheet(route);
+    if (route.address === SETTINGS) return settingsSheet(route);
+    if (route.address === GENERAL) return generalSheet(hostOf(route));
     return route.home ? homeSheet(route) : screenSheet(route);
 }
 
@@ -81,6 +87,8 @@ export function Shell() {
     const sheets = new Map<SideRoute, Sheet>();
     const whole = createNavStack<Route>([CHAT]);
     const side = createNavStack<SideRoute>([]);
+    /** 占满窗口的设置里，右边开着的几页。 */
+    const inner = createNavStack<SideRoute>([]);
     /** 正在换摆法。 */
     const still = signal(false);
     effect(() => {
@@ -98,34 +106,60 @@ export function Shell() {
     // 内容都建好了才轮到这里
     effect(() => {
         const [two, sides, all] = [split(), sidePages(), openPages()];
+        const [first, ...rest] = settingsPages();
         untracked(() => {
             whole.setRoutes(two ? all.filter((route) => !isSide(route)) : [...all]);
             side.setRoutes(two ? [...sides] : []);
+            // 设置自己那一页就是“通用”，换到别的几类时不压在它上面
+            inner.setRoutes(rest.length > 0 ? rest : first ? [first] : []);
         });
     });
     /** 对方用系统的返回退掉的，这里也关掉。 */
     const follow = (mine: (route: Route) => boolean) => (event: { routes: readonly Route[] }) =>
         closePages(...openPages().filter((route) => mine(route) && !event.routes.includes(route)));
     const page = (route: SideRoute, first: () => boolean) => {
-        const { title, back, steps, tool, host, body } = sheets.get(route)!;
+        const { title, back, steps, bare, host, body } = sheets.get(route)!;
+        if (route.page === 'screen' && route.address === SETTINGS && !split()) {
+            return (
+                <SettingsPage route={route} still={still()}>
+                    {body}
+                </SettingsPage>
+            );
+        }
         return (
             <Frame
                 title={title()}
                 back={back?.()}
                 steps={steps()}
-                tool={tool}
+                bare={bare}
+                host={host}
+                first={first()}
+                top={topPage() === route}
+                still={still()}
+                grown={route.page === 'screen' && route.from?.card === true}
+            >
+                {body}
+            </Frame>
+        );
+    };
+    const settingsPage = (route: SideRoute, first: () => boolean) => {
+        const { title, steps, host, body } = sheets.get(route)!;
+        return (
+            <SettingsFrame
+                title={title()}
+                steps={steps()}
                 host={host}
                 first={first()}
                 top={topPage() === route}
                 still={still()}
             >
                 {body}
-            </Frame>
+            </SettingsFrame>
         );
     };
     return (
         <View class="flex-1">
-            <Each of={sidePages()}>
+            <Each of={[...sidePages(), ...settingsPages()]}>
                 {(item) => {
                     const route = untracked(item);
                     sheets.set(route, sheetOf(route));
@@ -152,11 +186,29 @@ export function Shell() {
                     if (route.page === 'scan') return <ScanPage route={route} />;
                     if (route.page !== 'chat') return page(route, () => false);
                     return (
-                        <Front>
+                        <Front
+                            settings={
+                                <SettingsLayer still={still()}>
+                                    <NavStack
+                                        state={inner}
+                                        style={{ flex: 1 }}
+                                        onChange={follow((one) => {
+                                            // 换到别的几类以后，设置自己那一页不在这一叠里，不算退掉了
+                                            const [first, ...rest] = settingsPages();
+                                            return (rest.length > 0 ? rest : [first]).includes(
+                                                one as SideRoute,
+                                            );
+                                        })}
+                                    >
+                                        {(one, index) => settingsPage(one, () => index() === 0)}
+                                    </NavStack>
+                                </SettingsLayer>
+                            }
+                        >
                             <NavStack
                                 state={side}
                                 style={{ flex: 1 }}
-                                onChange={follow((one) => isSide(one) && split())}
+                                onChange={follow((one) => sidePages().includes(one as SideRoute))}
                             >
                                 {(one, index) => page(one, () => index() === 0)}
                             </NavStack>
@@ -168,9 +220,17 @@ export function Shell() {
     );
 }
 
-/** 对话，和两栏时右边的一栏；`children` 是那一栏里的页面。 */
-function Front(props: { children: JSX.Element }) {
+/** 对话，两栏时右边的一栏，和盖住它们的设置；`children` 是那一栏里的页面。 */
+function Front(props: { settings: JSX.Element; children: JSX.Element }) {
     let talk: ViewRef | undefined;
+    followPresence();
+    effect(() => {
+        const home = agent()?.home;
+        if (!home) return;
+        // 设置占满窗口时，几类排在左边，和它一起露出来
+        const soon = split() ? [home, SETTINGS] : [home];
+        untracked(() => soon.forEach((address) => void pageAt(address).prepare()));
+    });
     followSide((motion) => talk?.animateLayout(motion));
     return (
         <NavPage headerVisible={false} headerBackTitle="对话" ios={UPRIGHT}>
@@ -181,8 +241,10 @@ function Front(props: { children: JSX.Element }) {
                 onTouchMoveCapture={({ pageX, pageY }) => glanceAt(pageX, pageY)}
                 onMouseMove={({ pagePosition: { x, y } }) => glanceAt(x, y)}
             >
+                {/* 设置盖着的时候，读屏不读到底下 */}
                 <View
                     ref={talk}
+                    accessibilityElementsHidden={settingsOpen()}
                     class="absolute top-0 bottom-0 left-0"
                     style={{ right: roomForSide() }}
                 >
@@ -194,6 +256,7 @@ function Front(props: { children: JSX.Element }) {
                 <If when={flying()}>
                     <Flight />
                 </If>
+                <If when={split() && settingsPages().length > 0}>{props.settings}</If>
             </View>
         </NavPage>
     );
@@ -207,6 +270,7 @@ function Side(props: { children: JSX.Element }) {
     return (
         <View
             accessibilityLabel={agent()?.name}
+            accessibilityElementsHidden={settingsOpen()}
             class="absolute top-0 right-0 bottom-0 z-20 bg-panel"
             style={{
                 width: sideWidth(),
@@ -214,7 +278,7 @@ function Side(props: { children: JSX.Element }) {
                 pointerEvents: unfolded() ? 'auto' : 'none',
             }}
         >
-            <View class="absolute top-0 bottom-0 bg-line" style={{ left: -LINE, width: LINE }} />
+            <View class="absolute top-0 bottom-0 bg-border" style={{ left: -LINE, width: LINE }} />
             <View class="flex-1" style={{ opacity: inside }}>
                 {props.children}
             </View>
@@ -266,7 +330,7 @@ function Grip() {
 function Flight() {
     const from = untracked(() => ({
         x: windowSize().width / 2,
-        y: DOCK_MIDDLE + safeArea().top,
+        y: DOCK_MIDDLE + headroom(),
     }));
     const along = (start: number, end: typeof seat.x) => end.sub(start).mul(out).add(start);
     return (
@@ -284,9 +348,7 @@ function Flight() {
             }}
         >
             <Ring />
-            <If when={!onDesktop()}>
-                <Face size={SIZE} faded={mood() === 'offline'} />
-            </If>
+            <Face size={SIZE} faded={mood() === 'offline'} />
         </View>
     );
 }

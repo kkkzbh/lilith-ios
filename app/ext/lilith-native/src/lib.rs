@@ -3,6 +3,8 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod album;
+#[cfg(target_os = "android")]
+mod android;
 mod away;
 mod desk;
 mod device;

@@ -8,8 +8,13 @@ const HOME: AppScreen = {
     blocks: [
         {
             kind: 'tiles',
-            tiles: [{ title: '记忆', page: 'memory', icon: 'memory', lines: ['喜欢喝水'] }],
+            style: 'bar',
+            tiles: [
+                { title: '记忆', page: 'memory', icon: 'memory', lines: [] },
+                { title: '设置', page: 'settings', icon: 'settings', lines: [] },
+            ],
         },
+        { kind: 'text', text: '喜欢喝水' },
     ],
 };
 const MEMORY: AppScreen = {
@@ -23,6 +28,30 @@ const MEMORY: AppScreen = {
         },
     ],
 };
+const SETTINGS: AppScreen = {
+    title: '设置',
+    blocks: [
+        {
+            kind: 'tiles',
+            style: 'list',
+            tiles: [
+                {
+                    title: '连接',
+                    page: 'settings/connections',
+                    icon: 'server',
+                    lines: [],
+                    note: 'DeepSeek',
+                },
+                { title: '设备与安全', page: 'settings/security', icon: 'password', lines: [] },
+            ],
+        },
+    ],
+};
+const CONNECTIONS: AppScreen = {
+    title: '连接',
+    blocks: [{ kind: 'rows', rows: [{ id: 'add', title: '添加连接', act: 'settings/add' }] }],
+};
+const SECURITY: AppScreen = { title: '设备与安全', blocks: [{ kind: 'text', text: '登录密码' }] };
 const DUE: AppScreen = { title: '喝水', blocks: [{ kind: 'text', text: '每天 9:00' }] };
 const SCREENS: Network = {
     [`GET ${API}/stream*`]: {
@@ -42,6 +71,9 @@ const SCREENS: Network = {
     },
     [`GET ${API}/screens/home`]: { body: HOME },
     [`GET ${API}/screens/memory`]: { body: MEMORY },
+    [`GET ${API}/screens/settings`]: { body: SETTINGS },
+    [`GET ${API}/screens/settings/connections`]: { body: CONNECTIONS },
+    [`GET ${API}/screens/settings/security`]: { body: SECURITY },
     [`GET ${API}/screens/schedules/s_1`]: { body: DUE },
 };
 const WIDE = { platform: 'linux', width: 1200, height: 900 } as const;
@@ -170,7 +202,7 @@ test('放大的图片盖住整个窗口，关掉后右边一栏还在', async ()
     expect(app.shows('text:在呢')).toBe(true);
 });
 
-test('平板上首页从状态栏底下开始，收起的按钮放在她那一格里', async () => {
+test('平板上首页从状态栏底下开始，最上面一排是收起和几个图标', async () => {
     const app = await paired(SCREENS, {
         platform: 'android',
         width: 960,
@@ -179,10 +211,23 @@ test('平板上首页从状态栏底下开始，收起的按钮放在她那一�
     });
     await enter(app);
     await settle(app);
-    expect(app.layout('id:screen')!.y).toBe(24);
-    const fold = app.layout('label:收起')!;
+    const [fold, memory] = [app.layout('label:收起')!, app.layout('label:记忆')!];
     expect(fold.y).toBeGreaterThan(24);
-    expect(fold.y).toBeLessThan(24 + 52);
+    expect(fold.y).toBeLessThan(24 + 44);
+    expect(memory.y).toBe(fold.y);
+    expect(app.layout('id:screen')!.y).toBe(24 + 44);
+});
+
+test('窗口按钮所在的一条也是侧栏的底色，里面的东西从它下面开始', async () => {
+    // 不画界面的测试里没有窗口按钮，用同样算法的状态栏代替
+    const app = await paired(SCREENS, { ...WIDE, safeArea: { top: 34, bottom: 0 } });
+    await enter(app);
+    await settle(app);
+    await app.press('label:设置');
+    await app.waitFor('id:categories');
+    const [column, back] = [app.layout('id:categories')!, app.layout('label:返回')!];
+    expect([column.y, column.height]).toEqual([0, 900]);
+    expect(back.y).toBeGreaterThanOrEqual(34);
 });
 
 test('手机横过来仍是一栏', async () => {
@@ -238,4 +283,90 @@ test('宽窗口里右边开着时，对话照常收发', async () => {
     await app.press('label:发送');
     await app.waitFor('text:帮我记一下');
     expect(app.shows('text:喜欢喝水')).toBe(true);
+});
+
+test('宽窗口里设置占满整个窗口，左边挑一类，里面打开的一层层退，最后回到原来那里', async () => {
+    const app = await paired(
+        {
+            ...SCREENS,
+            [`POST ${API}/act`]: {
+                body: { next: { title: '添加连接', blocks: [{ kind: 'text', text: '填密钥' }] } },
+            },
+        },
+        WIDE,
+    );
+    await enter(app);
+    await settle(app);
+    await app.press('label:设置');
+    await app.waitFor('role:tab[连接]');
+    await settle(app);
+    // 先是只管这台设备的几样
+    expect(app.shows('text:这三项只影响这台设备')).toBe(true);
+
+    await app.press('role:tab[连接]');
+    await app.press('text:添加连接');
+    await app.waitFor('text:填密钥');
+    expect(app.shows('role:tab[设备与安全]')).toBe(true);
+    await app.back();
+    await app.waitFor('text:填密钥', { state: 'gone' });
+    await app.press('role:tab[设备与安全]');
+    await app.waitFor('text:登录密码');
+    await app.back();
+    await settle(app);
+    expect(app.shows('role:tab[连接]')).toBe(false);
+    expect(app.shows('text:喜欢喝水')).toBe(true);
+    expect(talk(app)).toBe(1200 - 420);
+});
+
+test('设置收回去的路上再点图标，折返展开', async () => {
+    const app = await paired(SCREENS, WIDE);
+    await enter(app);
+    await settle(app);
+    await app.press('label:设置');
+    await settle(app);
+    await app.press('label:返回');
+    await app.wait(150);
+    await app.press('label:设置');
+    await app.wait(1_500);
+    expect(app.shows('role:tab[连接]')).toBe(true);
+});
+
+test('设置开着时窗口变窄变宽，还在挑中的那一类', async () => {
+    const app = await paired(SCREENS, WIDE);
+    await enter(app);
+    await app.press('label:设置');
+    await app.press('role:tab[设备与安全]');
+    await app.waitFor('text:登录密码');
+    await app.setViewport(390, 844);
+    await app.waitUntil(() => !app.shows('role:tab[连接]'));
+    expect(app.shows('text:登录密码')).toBe(true);
+    await app.press('label:返回');
+    await app.waitFor('text:DeepSeek');
+    await app.press('text:通用');
+    await app.waitFor('text:这三项只影响这台设备');
+    await app.setViewport(1200, 900);
+    await app.waitFor('role:tab[连接]');
+    expect(app.shows('text:这三项只影响这台设备')).toBe(true);
+});
+
+test('主题、亮暗和字号记在这台设备上，下次打开还是', async () => {
+    const app = await paired(SCREENS, WIDE);
+    await enter(app);
+    await app.press('label:设置');
+    await app.press('role:radio[/^绯红/]');
+    await app.press('role:radio[暗]');
+    await app.press('role:radio[110%]');
+    await settle(app);
+    const picked = (from: App) =>
+        ['role:radio[/^绯红/]', 'role:radio[暗]', 'role:radio[110%]'].map(
+            (one) => from.accessibility(one)?.checked === 'true',
+        );
+    expect(picked(app)).toEqual([true, true, true]);
+
+    const again = await open('./App.tsx', { ...WIDE, storage: app.storage(), network: SCREENS });
+    await again.waitFor('text:在呢');
+    await enter(again);
+    await again.press('label:设置');
+    await again.waitFor('role:radio[暗]');
+    expect(picked(again)).toEqual([true, true, true]);
 });

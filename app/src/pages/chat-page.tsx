@@ -32,6 +32,7 @@ import { followTurns } from '../chat/turns';
 import { look } from '../place';
 import { chatShown, latestWanted, topPage } from '../routes';
 import { Halftone } from '../ui/halftone';
+import { headroom } from '../ui/top-row';
 import { Icon } from '../ui/icon';
 import { FADE, makeRoom } from '../ui/motion';
 import { Press } from '../ui/press';
@@ -183,7 +184,7 @@ export function ChatPage() {
                             away.set(end - offset.y > size.height * AWAY);
                         }}
                         contentStyle={{
-                            paddingTop: dockRoom() - 24 + safeArea().top,
+                            paddingTop: dockRoom() - 24 + headroom(),
                             paddingHorizontal: SIDE,
                             paddingBottom: FOOT,
                         }}
@@ -215,7 +216,8 @@ export function ChatPage() {
                         )}
                     </List>
                 </If>
-                <If when={away() || unseen() > 0}>
+                {/* 命令列表也开在输入框上方，短的盖不住它，露出半个 */}
+                <If when={(away() || unseen() > 0) && !listing()}>
                     <Latest
                         unseen={unseen()}
                         onPress={() => list?.scrollToEnd({ animated: true })}
@@ -257,7 +259,7 @@ export function ChatPage() {
     );
 }
 
-/** 对话右下角的圆按钮，回到最新的一条；有没看到的就写着几条。和对话在同一层，在下面那层会被对话挡着按不到。 */
+/** 输入框上方正中的圆按钮，回到最新的一条；有没看到的就写着几条。和对话在同一层，在下面那层会被对话挡着按不到。 */
 function Latest(props: { unseen: number; onPress: () => void }) {
     const motion = createMotion({ enter: FADE });
     return (
@@ -265,7 +267,7 @@ function Latest(props: { unseen: number; onPress: () => void }) {
             class="absolute inset-x-0 bottom-3 px-4"
             style={{ pointerEvents: 'box-none', ...motion.style }}
         >
-            <View class={`${COLUMN} items-end`} style={{ pointerEvents: 'box-none' }}>
+            <View class={`${COLUMN} items-center`} style={{ pointerEvents: 'box-none' }}>
                 <View>
                     <Press
                         accessibilityLabel={

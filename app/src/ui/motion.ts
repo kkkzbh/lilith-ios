@@ -3,16 +3,21 @@
  * 减弱动态效果时，都直接到位。
  *
  * 对话页里会变的东西：
- * - 新的一条：她的从左下角长出来，自己发的就是输入框变成气泡移过去，见 `chat/flight.tsx`，只有打开之后新到的才动，翻旧的不动；
+ * - 新的一条：她的从左下角长出来，自己发的就是输入框变成气泡移过去、颜色跟着换，见 `chat/flight.tsx`，只有打开之后新到的才动，翻旧的不动；
  * - 发送和停下：按钮上的图标换掉，按下去缩小一点；
- * - 写了字：输入框换成对方气泡的颜色，和发出去的一个样子；
  * - 正在做什么：她从输入框后面探出头来，对话让出一条，做完缩回去再落回来；
  * - 头像：有事在做时一段光沿着外圈转；她自己的动作由 `lilith-native` 画；
- * - 点了要等一会儿才好的：面板底下一条斜纹往前走，别处是按钮里的星芒在呼吸，除此以外都不循环；
+ * - 点了要等一会儿才好的：面板底下一条斜纹往前走，别处是按钮里的星芒在呼吸；
  * - 她随口说的一句：从她那边放大出来；
  * - 对话滚到哪里、键盘升降：系统自己的动作，不另加；
  * - 宽窗口里右边那一栏：从右边滑进来，对话跟着让开，她的头像从顶上飞进去，中途再点就折返，见 `pages/side.ts`；
+ * - 她去桌面和回来：头像缩没、长出来，名字跟着挪，见 `pages/presence.ts`；
  * - 她旁边的一页纸：以靠她那边为书脊翻开，最近的几条依次冒出来，见 `figure/paper.tsx`；
+ * - 点开首页上的一张卡：卡滑到页面最上面、展成整张列表，返回时缩回原处，见 `blocks/headed.tsx`；点一行，内容在它
+ *   下面展开；
+ * - 任务：等对方回应的红点在跳，正在做的一圈在转，做完时画上勾；
+ * - 设置：从图标那里圆着展开，占满窗口，换一类时底色滑过去，见 `pages/settings-layer.tsx`；
+ * - 换主题和亮暗：一道影子扫过去，颜色慢慢变，见 `ui/appearance.ts`；
  * - 打开图片：从对话里的位置放大；打开网页：系统推入一页的动作。
  */
 import type { MotionSpec, TimingConfig, ViewRef } from 'nsh';
@@ -30,6 +35,12 @@ export const GROW: MotionSpec = {
 /** 发出的气泡从输入框移到对话里：和网页同一条曲线，起步快、收尾慢、不回弹，走完要 {@link SETTLE_MS}。 */
 export const SETTLE = { type: 'spring', stiffness: 400, damping: 40, mass: 1 } as const;
 export const SETTLE_MS = 500;
+/** 路上输入框的颜色隐去，露出气泡的。 */
+export const SHED: MotionSpec = {
+    keyframes: { opacity: [1, 0] },
+    duration: 300,
+    easing: 'easeInOut',
+};
 /** 气泡带着字离开以后，输入框里的提示才淡入。 */
 export const REFILL: MotionSpec = {
     keyframes: [{ opacity: 0 }, { opacity: 0, offset: 0.15 }, { opacity: 1 }],
@@ -103,6 +114,79 @@ export const makeRoom = (by: number): MotionSpec => ({
 /** 右边一栏展开和收起：和网页同一条曲线，比对话里的移动慢一档，走完要 {@link UNFOLD_MS}。 */
 export const UNFOLD = { type: 'spring', stiffness: 196, damping: 28, mass: 1 } as const;
 export const UNFOLD_MS = 650;
+/** 点开的一张卡滑到页面最上面、展成整张列表，返回时缩回去。 */
+export const ENLARGE: Parameters<ViewRef['animateLayout']>[0] = {
+    type: 'bezier',
+    bezier: [0.22, 0.85, 0.2, 1],
+    duration: 520,
+};
+/** 在一行下面展开和收起，走完要 {@link REVEAL_MS}。 */
+export const REVEAL = { stiffness: 260, damping: 32, mass: 1 } as const;
+export const REVEAL_MS = 420;
+/** 鼠标指到标题栏上，前面的图标点一下头。 */
+export const NOD: MotionSpec = {
+    keyframes: {
+        rotate: [0, { offset: 0.4, value: -10 }, 0],
+        scale: [1, { offset: 0.4, value: 1.08 }, 1],
+    },
+    duration: 500,
+    easing: [0.2, 0, 0, 1],
+};
+/** 等对方回应的红点一下一下地跳，正在做的一圈一直在转。慢，帧数低一些看不出来。 */
+export const BEAT: MotionSpec = {
+    keyframes: { scale: [1, 1.35, 1] },
+    duration: 1_600,
+    easing: 'easeInOut',
+    iterations: Infinity,
+};
+export const SPIN: MotionSpec = {
+    keyframes: { rotate: [0, 360] },
+    duration: 1_800,
+    easing: 'linear',
+    iterations: Infinity,
+};
+/** 刚做完的一件画上勾。 */
+export const TICK: MotionSpec = {
+    keyframes: [
+        { opacity: 0, scale: 0.4 },
+        { opacity: 1, scale: 1 },
+    ],
+    duration: 400,
+    easing: [0.2, 0.9, 0.3, 1.2],
+};
+/** 换了一类设置，内容从下面一点浮上来。 */
+export const RISE: MotionSpec = {
+    keyframes: [
+        { opacity: 0, translateY: 8 },
+        { opacity: 1, translateY: 0 },
+    ],
+    duration: 300,
+    easing: [0.2, 0, 0, 1],
+};
+/** 设置从图标那里圆着展开，收回去时快一些；用户定的，展开不能太快。毫秒。 */
+export const UNVEIL_MS = 650;
+export const VEIL_MS = 550;
+export const UNVEIL =
+    'transition-[clip-path] duration-[650ms] ease-[cubic-bezier(0.45,0.05,0.45,0.95)]';
+export const VEIL = 'transition-[clip-path] duration-[550ms] ease-[cubic-bezier(0.22,0.85,0.2,1)]';
+/** 换主题和亮暗：颜色从原来的走到新的要多久（毫秒），走到几成按 {@link eased}；一道影子同时扫过去。 */
+export const RECOLOR_MS = 500;
+export const eased = (share: number): number => 1 - (1 - share) ** 3;
+export const SWEEP: TimingConfig = { duration: 750, easing: [0.5, 0, 0.3, 1] };
+/**
+ * 她去桌面：头像缩没，名字晚一点挪到它的位置上；回来反过来，名字先让开，头像从小长大，略微回弹。对话顶上的一小条在她走了、
+ * 侧栏收起以后才露出来。见 `pages/presence.ts`。
+ */
+export const LEAVE: TimingConfig = { duration: 380, easing: [0.5, 0, 0.8, 0.3] };
+export const ARRIVE: TimingConfig = { duration: 500, delay: 120, easing: [0.2, 0.9, 0.3, 1.1] };
+export const TAKE_PLACE: TimingConfig = { duration: 500, delay: 200, easing: [0.22, 0.85, 0.2, 1] };
+export const MAKE_WAY: TimingConfig = { duration: 500, easing: [0.22, 0.85, 0.2, 1] };
+export const SHOW_STRIP: TimingConfig = {
+    duration: 420,
+    delay: 220,
+    easing: [0.2, 0.9, 0.3, 1.15],
+};
+export const HIDE_STRIP: TimingConfig = { duration: 300, easing: [0.2, 0, 0, 1] };
 /** 看图时点按钮、双击放大和缩小；滚轮和拖动跟着手，不另加动作。 */
 export const ZOOM: Parameters<ViewRef['animateLayout']>[0] = {
     type: 'bezier',

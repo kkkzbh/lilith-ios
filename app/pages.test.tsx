@@ -1,6 +1,13 @@
 /** 对话以外的页面：从头像进去，看、翻、做事，内容变了自己换新。 */
 import { type App, expect, open, test } from 'nsh/test';
-import type { AppActed, AppItem, AppRow, AppScreen, AppUpdate } from '../src/host/app/contract';
+import type {
+    AppActed,
+    AppButton,
+    AppItem,
+    AppRow,
+    AppScreen,
+    AppUpdate,
+} from '../src/host/app/contract';
 import {
     API,
     BASE,
@@ -20,12 +27,13 @@ const HOME: AppScreen = {
     title: '小助手',
     blocks: [
         {
-            kind: 'tiles',
-            tiles: [
-                { title: '定时', page: 'schedules', icon: 'schedules', lines: ['喝水'] },
-                { title: '任务', page: 'tasks', icon: 'tasks', lines: [] },
-            ],
+            kind: 'cell',
+            title: '定时',
+            icon: 'minding',
+            page: 'schedules',
+            blocks: [{ kind: 'text', text: '喝水' }],
         },
+        { kind: 'cell', title: '任务', icon: 'tasks', page: 'tasks', blocks: [] },
     ],
 };
 const DUE: AppScreen = { title: '喝水', blocks: [{ kind: 'text', text: '每天 9:00' }] };
@@ -58,9 +66,13 @@ const deeds = (app: App) =>
         .filter(({ url }) => url === `${API}/act`)
         .map(({ body }) => JSON.parse(body!) as Record<string, unknown>);
 
-/** 标题旁边只有一件能做的事的首页。 */
-const ONE: AppScreen = { ...HOME, steps: [{ label: '导入', act: 'skills/add' }] };
-const DONE: AppScreen = { ...HOME, steps: [{ label: '移除', act: 'skills/remove' }] };
+/** 只有一件能做的事的首页。 */
+const able = (...buttons: readonly AppButton[]): AppScreen => ({
+    ...HOME,
+    blocks: [{ kind: 'buttons', buttons }],
+});
+const ONE = able({ label: '导入', act: 'skills/add' });
+const DONE = able({ label: '移除', act: 'skills/remove' });
 const offline: Reply = { error: '网络断了' };
 /** 依次给出几种回答，最后一种一直用。 */
 const inTurn = (...replies: readonly Exclude<Reply, Function>[]): Reply => {
@@ -185,8 +197,9 @@ test('做一件事带上正开着的那一页，照返回的样子换', async ()
 
 test('没做成时说明原因，页面不变', async () => {
     const app = await paired({
-        [`GET ${API}/screens/home`]: {
-            body: { ...HOME, steps: [{ label: '暂停全部', act: 'schedules/pause/true' }] },
+        [`GET ${API}/screens/home`]: { body: HOME },
+        [`GET ${API}/screens/schedules`]: {
+            body: { ...DUE, steps: [{ label: '暂停全部', act: 'schedules/pause/true' }] },
         },
         [`POST ${API}/act`]: {
             status: 400,
@@ -195,6 +208,7 @@ test('没做成时说明原因，页面不变', async () => {
     });
     app.onDialog(({ buttons }) => buttons[0]!);
     await enter(app);
+    await app.press('role:button[/^定时/]');
     await app.press('text:暂停全部');
     await app.waitUntil(() => app.dialogs().length > 0);
     expect(app.dialogs()[0]!.title).toBe('现在停不了');
@@ -257,11 +271,10 @@ test('一直问不到才报错，原样再点沿用编号，做成以后再点�
         },
         { clock: {} },
     );
-    app.onDialog(() => '好');
     await enter(app);
     await app.press('text:导入');
     await app.wait(60_000);
-    expect(app.dialogs().map(({ title }) => title)).toEqual(['无法连接 Lilith']);
+    expect(app.shows('text:无法连接 Lilith')).toBe(true);
     const lost = deeds(app);
 
     up = true;
@@ -289,11 +302,10 @@ test('Bot 也不知道做成没有时照它说的写，再点是新的一件', a
         },
         { clock: {} },
     );
-    app.onDialog(() => '好');
     await enter(app);
     await app.press('text:导入');
     await app.wait(5_000);
-    expect(app.dialogs().map(({ title }) => title)).toEqual(['不知道做成没有']);
+    expect(app.shows('text:不知道做成没有')).toBe(true);
     await app.press('text:导入');
     await app.wait(1_000);
     const [first, , last] = deeds(app);
@@ -506,13 +518,18 @@ test('就地打开的内容做成了就关掉，还要决定的接着打开', as
     const sent: unknown[] = [];
     const memory = (text: string): AppScreen => ({
         title: '记忆',
-        blocks: [{ kind: 'text', text }],
-        steps: [
+        blocks: [
+            { kind: 'text', text },
             {
-                label: '编辑',
-                open: [
-                    { kind: 'text', text: '改成什么' },
-                    { kind: 'buttons', buttons: [{ label: '保存', act: 'memory/save' }] },
+                kind: 'buttons',
+                buttons: [
+                    {
+                        label: '编辑',
+                        open: [
+                            { kind: 'text', text: '改成什么' },
+                            { kind: 'buttons', buttons: [{ label: '保存', act: 'memory/save' }] },
+                        ],
+                    },
                 ],
             },
         ],
@@ -550,18 +567,13 @@ test('做的工夫里打开了接管窗口，做成后窗口留着，填过的�
     const app = await paired(
         {
             [`GET ${API}/screens/home`]: {
-                body: {
-                    ...HOME,
-                    steps: [
-                        {
-                            label: '添加连接',
-                            open: [
-                                { kind: 'buttons', buttons: [{ label: '添加', act: 'add' }] },
-                                { kind: 'takeover', label: '打开接管窗口', act: 'done' },
-                            ],
-                        },
+                body: able({
+                    label: '添加连接',
+                    open: [
+                        { kind: 'buttons', buttons: [{ label: '添加', act: 'add' }] },
+                        { kind: 'takeover', label: '打开接管窗口', act: 'done' },
                     ],
-                } satisfies AppScreen,
+                }),
             },
             [`POST ${API}/act`]: { body: { screen: DONE } satisfies AppActed, delay: 5_000 },
             [`GET ${API}/takeover/pages`]: { body: { pages: [] } },
@@ -583,7 +595,7 @@ test('做的工夫里打开了接管窗口，做成后窗口留着，填过的�
 test('做完一件事带来的网页交给浏览器，页面停在能看到进展的那一页', async () => {
     const app = await paired({
         [`GET ${API}/screens/home`]: {
-            body: { ...HOME, steps: [{ label: '登录', act: 'sign-in' }] } satisfies AppScreen,
+            body: able({ label: '登录', act: 'sign-in' }),
         },
         [`GET ${API}/screens/account`]: { body: { title: '账号', blocks: [] } },
         [`POST ${API}/act`]: {
@@ -623,6 +635,8 @@ test('首页也说明没读到的原因，能再试；太久没有回应也算�
     const app = await paired(
         {
             [`GET ${API}/screens/home`]: inTurn(
+                // 连上以后提前读的那一次；还没打开，不用说
+                { status: 502, body: 'Bad Gateway' },
                 { status: 502, body: 'Bad Gateway' },
                 { body: HOME, delay: 600_000 },
                 { body: HOME },
@@ -826,24 +840,16 @@ test('首页上的她能静音，点一下有回应', async () => {
     await app.waitFor('text:怎么啦');
 });
 
-test('首页上她那一格不够高时靠左，话在右边，声音开关不被名字盖住', async () => {
-    const network = lively({ touch: [{ text: '怎么啦' }] });
-    const many = Array.from({ length: 20 }, (_, index) => row(`第 ${index} 行`));
-    const app = await paired({
-        ...network,
-        [`GET ${API}/screens/home`]: {
-            body: { ...HOME, blocks: [{ kind: 'rows', rows: many }] },
-        },
-    });
-    await app.setViewport(480, 800);
+test('首页上名字、模型和她说的话都在她右边，声音开关不被盖住', async () => {
+    const app = await paired(lively({ touch: [{ text: '怎么啦' }] }));
     await enter(app);
-    const [sound, name] = [app.layout('label:静音')!, app.layout('text:在线')!];
-    expect(sound.y + sound.height).toBeLessThan(name.y);
     await app.press('role:button[小助手]');
     await app.waitFor('text:怎么啦');
-    const [her, words] = [app.layout('role:button[小助手]')!, app.layout('text:怎么啦')!];
+    const at = (one: string) => app.layout(one)!;
+    const [her, words, sound] = [at('role:button[小助手]'), at('text:怎么啦'), at('label:静音')];
     expect(words.x).toBeGreaterThan(her.x + her.width);
-    expect(words.y + words.height).toBeGreaterThan(her.y);
+    expect(words.y + words.height).toBeLessThan(her.y + her.height + 8);
+    expect(sound.x).toBeGreaterThan(words.x + words.width);
 });
 
 test('开着接管窗口时办完的事，回来她再说', async () => {

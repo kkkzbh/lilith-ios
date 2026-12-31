@@ -1096,3 +1096,138 @@ test('看图的时候按 Ctrl+F 不在底下开出查找', async () => {
     await app.keyboard.press('escape');
     expect([app.shows('id:photo'), app.shows('id:find')]).toEqual([false, false]);
 });
+
+/** 她问一句，下面给两个选项。 */
+const asked = (over: Parameters<typeof item>[1] = {}): Parameters<typeof item>[1] => ({
+    kind: 'choice',
+    text: '那我算你做完了吗？',
+    choice: {
+        kind: 'pick',
+        label: '那我算你做完了吗？',
+        act: 'choices/3',
+        style: 'bubbles',
+        options: [
+            { value: '0', label: '交了' },
+            { value: '1', label: '还不确定，接着提醒，过一会儿再来问我一次' },
+        ],
+        picked: [],
+    },
+    ...over,
+});
+
+for (const [platform, width] of [
+    ['linux', 1100],
+    ['ios', 440],
+] as const) {
+    test(`${platform} 上 QQ 角标贴着话或者最后一个附件的角，不落在空白处`, async () => {
+        const file = (id: string, name: string, preview?: AppFile['preview']): AppFile => ({
+            id,
+            name,
+            mime: preview ? 'image/png' : 'application/zip',
+            size: 3_000,
+            url: `/api/app/v1/files/${id}`,
+            ...(preview && { preview }),
+        });
+        const wide = file('w', '宽.png', { url: '/api/app/v1/files/w', width: 280, height: 90 });
+        const files = [file('a', '名字很长很长的一个文件.zip'), file('b', '短.zip')];
+        const app = await paired(
+            stream([
+                { text: '平常的一句', via: 'qq' },
+                asked({ via: 'qq' }),
+                { side: 'mine', text: '我说的一句', via: 'qq' },
+                { side: 'mine', text: '看', files: [wide], via: 'qq' },
+                { side: 'mine', text: '', files, via: 'qq' },
+                {
+                    text: '',
+                    files: files.map((one) => ({ ...one, name: `她的${one.name}` })),
+                    via: 'qq',
+                },
+            ]),
+            { platform, width, height: 1600 },
+        );
+        const middle = (selector: string) => {
+            const { x, y, width: wide, height } = app.layout(selector)!;
+            return { x: x + wide / 2, y: y + height / 2 };
+        };
+        /** 角标的中心离那几个字的角多远：她的是右下角，自己的是左下角。 */
+        const away = (label: string, nth: number, text: string) => {
+            const mark = middle(`label:${label} >> nth=${nth}`);
+            const words = app.layout(`text:${text}`)!;
+            const corner = label === '来自 QQ' ? words.x : words.x + words.width;
+            return [mark.x - corner, mark.y - words.y - words.height].map(Math.round);
+        };
+        expect(away('发往 QQ', 1, '那我算你做完了吗？')).toEqual(away('发往 QQ', 0, '平常的一句'));
+        expect(away('来自 QQ', 1, '看')).toEqual(away('来自 QQ', 0, '我说的一句'));
+        // 附件的框比字大一圈，角标在最后一个的边上
+        const near = (label: string, nth: number, name: string) => {
+            const [across, down] = away(label, nth, name);
+            return Math.abs(across!) < 90 && Math.abs(down!) < 40;
+        };
+        expect(near('来自 QQ', 2, '短.zip')).toBe(true);
+        expect(near('发往 QQ', 2, '她的短.zip')).toBe(true);
+    });
+}
+
+test('竖着排的选项一样宽，左右对齐，不铺满整行', async () => {
+    const app = await paired(stream([asked()]), { platform: 'linux', width: 1100 });
+    const [short, long] = ['交了', '还不确定，接着提醒，过一会儿再来问我一次'].map(
+        (label) => app.layout(`role:radio[${label}]`)!,
+    );
+    expect([short!.x, short!.width]).toEqual([long!.x, long!.width]);
+    expect(long!.width).toBeLessThan(500);
+    expect(long!.y - short!.y - short!.height).toBe(6);
+});
+
+for (const [platform, width] of [
+    ['linux', 1400],
+    ['ios', 390],
+] as const) {
+    test(`${platform} 上回到最新的按钮在输入框上方正中`, async () => {
+        const long = Array.from({ length: 40 }, (_, at) => ({ text: `第 ${at} 句` }));
+        const app = await paired(stream(long), { platform, width, height: 4_000 });
+        await app.setViewport(width, 700);
+        await app.scroll('id:messages', -1_000);
+        await app.waitFor('label:回到最新');
+        const button = app.layout('label:回到最新')!;
+        expect(button.x + button.width / 2).toBe(width / 2);
+        expect(button.y + button.height).toBeLessThan(app.layout('label:消息')!.y);
+    });
+}
+
+test('写了字、带了附件、正在处理，输入框的颜色都不变', async () => {
+    const app = await paired(
+        {
+            [`GET ${API}/stream*`]: {
+                body: frame(FIRST),
+                parts: [
+                    {
+                        delay: 3_000,
+                        body: frame({
+                            cursor: 'e.2',
+                            now: { doing: '搜索中…', thinking: false, tasks: [] },
+                        }),
+                    },
+                ],
+                open: true,
+            },
+        },
+        { platform: 'linux', clock: {} },
+    );
+    /** 影子、底色和描边。 */
+    const look = () =>
+        ['composer', 'composer-inside', 'composer-line'].map((id) => app.viewStyle(`id:${id}`)!);
+    // 光标先放进去：没有光标时边是另一个颜色
+    await app.type('label:消息', '一');
+    await app.clear('label:消息');
+    const empty = look();
+    await app.type('label:消息', '吃什么');
+    expect(look()).toEqual(empty);
+    await app.clear('label:消息');
+    await choose(app, '作业.txt', '第一题');
+    await app.waitFor('text:作业.txt');
+    expect(look()).toEqual(empty);
+    await app.press('label:拿掉');
+    await app.clock!.runFor(4_000);
+    await app.waitFor('text:搜索中…');
+    expect(look()).toEqual(empty);
+});

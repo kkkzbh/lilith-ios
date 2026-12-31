@@ -12,7 +12,7 @@ import { type Coming, pick, SOURCES, whyNot } from '../chat/attach';
 import { openScanner, openTakeover } from '../routes';
 import { sure } from '../ui/ask';
 import { browse } from '../ui/browse';
-import { BrandOption, Option, OptionFace, QuietOption } from '../ui/option';
+import { BrandOption, Option, OptionFace, pressable, QuietOption } from '../ui/option';
 import { MenuButton, Press } from '../ui/press';
 import { roomy } from '../ui/roomy';
 import { slot } from './desk';
@@ -24,6 +24,7 @@ export function Buttons(props: PartProps<'buttons'>) {
     const { at } = props;
     const press = async (button: AppButton) => {
         if (button.open) return at.desk.host.open(button.label, button.open);
+        if (button.chat) return at.desk.host.talk?.();
         const { act, label } = button;
         if (act !== undefined && (await sure(button))) {
             await at.desk.run(at.path, label, act, () => []);
@@ -46,6 +47,7 @@ export function Buttons(props: PartProps<'buttons'>) {
                                     when={button().tone === 'brand'}
                                     else={
                                         <Option
+                                            flat={at.where === 'page'}
                                             label={button().label}
                                             note={button().note}
                                             role={button().on === undefined ? 'button' : 'switch'}
@@ -185,7 +187,9 @@ function Filled(props: PartProps<'form'>) {
                                     </View>
                                     <If when={field().scan && !platform.desktop}>
                                         <Option
+                                            flat={at.where === 'page'}
                                             label="扫描"
+                                            dim={desk.busy()}
                                             disabled={desk.busy()}
                                             onPress={() =>
                                                 openScanner((words) => {
@@ -203,6 +207,7 @@ function Filled(props: PartProps<'form'>) {
             </Each>
             <View class="flex-row">
                 <Option
+                    flat={at.where === 'page'}
                     label={props.block().label}
                     tone="primary"
                     working={shining(at, SUBMIT)}
@@ -292,6 +297,7 @@ const FROM_PHONE = SOURCES.filter(({ id }) => id !== 'files');
 /** 从手机里选一张图，提交时才传。 */
 function PictureField(props: { field: AppInput; at: Place }) {
     const { desk, path } = props.at;
+    const flat = props.at.where === 'page';
     const key = () => slot(path, props.field.label);
     const chosen = () => desk.pictures()[key()] ?? null;
     const choose = async (source: string) => {
@@ -306,7 +312,7 @@ function PictureField(props: { field: AppInput; at: Place }) {
         }
     };
     const face = () => (
-        <If when={chosen()} else={<OptionFace label="选一张" />}>
+        <If when={chosen()} else={<OptionFace flat={flat} label="选一张" />}>
             {(one) => (
                 <Image
                     src={one().src}
@@ -325,6 +331,7 @@ function PictureField(props: { field: AppInput; at: Place }) {
                     disabled={desk.busy()}
                     items={[...FROM_PHONE]}
                     onSelect={({ id }) => void choose(id)}
+                    class={pressable(flat)}
                 >
                     {face()}
                 </MenuButton>
@@ -333,6 +340,7 @@ function PictureField(props: { field: AppInput; at: Place }) {
                     accessibilityLabel={props.field.label}
                     disabled={desk.busy()}
                     onPress={() => void choose('files')}
+                    class={pressable(flat)}
                 >
                     {face()}
                 </Press>
@@ -348,6 +356,7 @@ const AT_ONCE = 50;
 function Several(props: PartProps<'form'>) {
     const { at } = props;
     const { desk, path } = at;
+    const flat = at.where === 'page';
     /** 还剩几张；0 是没有在交。 */
     const left = signal(0);
     /** 交一张，返回没做成的原因。抄的那一份交完就不用留了。 */
@@ -386,6 +395,7 @@ function Several(props: PartProps<'form'>) {
     };
     const face = () => (
         <OptionFace
+            flat={flat}
             label={left() > 0 ? `还剩 ${left()} 张` : props.block().label}
             tone="primary"
             disabled={left() > 0}
@@ -399,6 +409,7 @@ function Several(props: PartProps<'form'>) {
                     disabled={left() > 0 || desk.busy()}
                     items={[...FROM_PHONE]}
                     onSelect={({ id }) => void choose(id)}
+                    class={pressable(flat)}
                 >
                     {face()}
                 </MenuButton>
@@ -407,6 +418,7 @@ function Several(props: PartProps<'form'>) {
                     accessibilityLabel={props.block().label}
                     disabled={left() > 0 || desk.busy()}
                     onPress={() => void choose('files')}
+                    class={pressable(flat)}
                 >
                     {face()}
                 </Press>
@@ -428,6 +440,7 @@ export function Outward(props: PartProps<'link'>) {
     return (
         <View class="flex-row">
             <Option
+                flat={props.at.where === 'page'}
                 label={props.block().label}
                 after="outward"
                 onPress={() => browse(props.block().url)}
@@ -441,6 +454,7 @@ export function Takeover(props: PartProps<'takeover'>) {
     return (
         <View class="flex-row">
             <Option
+                flat={props.at.where === 'page'}
                 label={props.block().label}
                 tone="primary"
                 after="chevron"

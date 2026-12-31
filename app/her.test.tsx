@@ -187,8 +187,8 @@ test('断开期间错过的，连上以后只出字，也不从头一句句说',
         await app.clock!.runFor(500);
         said.add(told(app));
     }
-    // 对话没开着，才请对方去看
-    expect([...said].filter((text) => /句(，|$)/.test(text))).toEqual([
+    // 对话没开着，才请对方去看；字是一个个出来的，只看写完的
+    expect([...said].filter((text) => /^第 \d+ 句$|查看$/.test(text))).toEqual([
         '前面还有 2 句，点击查看',
         ...missed.slice(2).map(({ text }) => text),
     ]);

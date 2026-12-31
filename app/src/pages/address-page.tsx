@@ -41,7 +41,7 @@ export function addressSheet(route: AddressRoute): Sheet {
         host,
         body: (
             <Scroll style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
-                <View class="w-full max-w-[640px] self-center px-4 pt-2">
+                <View class="w-full max-w-[712px] self-center px-4 pt-2">
                     <Blocks blocks={() => blocks} host={host} />
                 </View>
             </Scroll>

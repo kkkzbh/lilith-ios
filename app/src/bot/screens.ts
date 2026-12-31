@@ -10,6 +10,8 @@ import { type Bot, BotError, reasonOf } from './client';
 
 /** 最多留着这么多页；都还开着时可以更多。 */
 const KEPT = 40;
+/** 提前读好的，这么久以内打开不用再读（毫秒）。 */
+const FRESH_MS = 10_000;
 /** 更早的没读到，隔多久再读（毫秒）。 */
 const AGAIN_MS = 3_000;
 /** 更早的连着这么多次没读到，就不再自己读，说明原因。 */
@@ -36,6 +38,8 @@ export class Page {
     /** 有几处正看着它。 */
     private watching = 0;
     private stale = true;
+    /** 什么时候替它读好的，见 {@link prepare}。 */
+    private aheadAt = -Infinity;
     /** 在路上的那次读取；没有时为 null。 */
     private reading: AbortController | null = null;
     private extending = false;
@@ -72,7 +76,9 @@ export class Page {
 
     /** 打开了：先显示上次看到的，一露出来就读新的。 */
     open(): void {
-        this.stale = true;
+        // 刚替它读好的不用再读；这之后又变了的话，已经记着要读了
+        if (Date.now() - this.aheadAt > FRESH_MS) this.stale = true;
+        this.aheadAt = -Infinity;
     }
 
     /** 关掉了：只留下第一段，下次打开时先显示它。别处正看着时不动。 */
@@ -91,6 +97,17 @@ export class Page {
         return () => {
             this.watching -= 1;
         };
+    }
+
+    /** 多半马上就要看：一次也没读到过的先读好，打开时内容一次就齐。 */
+    async prepare(): Promise<void> {
+        if (untracked(this.screen)) return;
+        this.watching += 1;
+        await this.refresh();
+        this.watching -= 1;
+        // 没读好的不用说，打开时会再读
+        if (this.watching === 0) this.problemNow.set(null);
+        if (!this.stale) this.aheadAt = Date.now();
     }
 
     /** 内容变了。 */

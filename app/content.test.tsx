@@ -250,7 +250,6 @@ test('一周七天排在一行里', async () => {
         home(
             page({
                 kind: 'tiles',
-                style: 'low',
                 tiles: [
                     { title: '下次', page: '', icon: 'schedules', big: '09:30', lines: ['明天'] },
                     { title: '重复', page: '', icon: '', lines: ['每周 09:30'], marks },

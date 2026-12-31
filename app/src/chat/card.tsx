@@ -27,6 +27,7 @@ import { Icon } from '../ui/icon';
 import { FADE } from '../ui/motion';
 import { Press } from '../ui/press';
 import { Stripes } from '../ui/stripes';
+import { FromQQ } from './from-qq';
 import { HtmlCard } from './html-card';
 import { turned } from './turns';
 import { Written } from './written';
@@ -67,7 +68,7 @@ function stateOf(id: string): CardState {
             entered.set([...path, title]);
             turns.update((count) => count + 1);
         },
-        go: openScreen,
+        go: (page) => openScreen(page),
     };
     const state: CardState = { desk: deskOf(host), entered, turns, seen: () => BLANK };
     states.set(id, state);
@@ -290,13 +291,17 @@ function Options(props: { id: string; item: () => AppItem }) {
     });
     return (
         <View class="items-start gap-[6px]">
-            <Bubble tone="theirs">
-                <Written
-                    id={props.id}
-                    text={props.item().text}
-                    class="text-[15px] leading-[23px] text-theirs-foreground"
-                />
-            </Bubble>
+            {/* 角标比选项高一层，选项很宽时不会盖住它 */}
+            <View class="z-10 max-w-full">
+                <Bubble tone="theirs">
+                    <Written
+                        id={props.id}
+                        text={props.item().text}
+                        class="text-[15px] leading-[23px] text-theirs-foreground"
+                    />
+                </Bubble>
+                <FromQQ item={props.item} />
+            </View>
             <View class="self-stretch">
                 <Stack blocks={blocks} at={{ desk, where: 'ask', depth: 0, path: '' }} />
             </View>

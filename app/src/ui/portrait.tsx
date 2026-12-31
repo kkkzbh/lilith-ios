@@ -16,7 +16,7 @@ const cutout = (size: number) => ({
 });
 
 /** Bot 没有头像。 */
-const plain = () => agent() !== null && agent()!.avatar === null;
+export const plain = () => agent() !== null && agent()!.avatar === null;
 
 /** 不动的头像用的图；没有头像、还没下载好又没有随包带上的时为 null。 */
 export function faceImage(): { readonly src: string; readonly cutout: boolean } | null {

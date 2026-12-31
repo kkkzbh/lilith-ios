@@ -14,7 +14,21 @@ export interface BlockHost {
     /** 就地打开按钮里带的内容，或者一份太长的列表。 */
     open(title: string, blocks: readonly AppBlock[]): void;
     /** 打开一页。 */
-    go(page: string): void;
+    go(page: string, from?: From): void;
+    /** 回到对话里说；不在页面上的没有。 */
+    talk?(): void;
+    /** 这一串内容自己是哪一页；不是页面的没有。 */
+    readonly page?: string;
+    /** 一打开就展开着的那一行。 */
+    readonly row?: string;
+}
+
+/** 从哪里打开一页。 */
+export interface From {
+    /** 从一张标题写在里面的卡：它滑过去，展成那一页。 */
+    readonly card?: true;
+    /** 点的是哪一行，打开以后展开着。 */
+    readonly row?: string;
 }
 
 /** 多久还没做完才显示进度（毫秒），多数一下就好。 */
@@ -34,7 +48,11 @@ interface Failed extends Spot {
 
 type Kept<T> = Readonly<Record<string, T>>;
 
+let made = 0;
+
 export class Desk {
+    /** 每一串内容各有一个，不重复。 */
+    readonly id = (made += 1);
     /** 正在做的；没有时为 null。 */
     private readonly doing = signal<Spot | null>(null);
     private readonly late = signal(false);

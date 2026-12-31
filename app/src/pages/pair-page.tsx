@@ -38,6 +38,7 @@ import { listen, nearby, refused } from '../bot/nearby';
 import { FIELD } from '../blocks/field';
 import { browse } from '../ui/browse';
 import { Button } from '../ui/button';
+import { headroom } from '../ui/top-row';
 import { HOVER } from '../ui/hover';
 import { Icon } from '../ui/icon';
 import { Face } from '../ui/portrait';
@@ -90,7 +91,7 @@ export function Page(props: { title: string; children: JSX.Element }) {
         <View
             class="flex-1 bg-background"
             style={{
-                paddingTop: 'env(safe-area-inset-top)',
+                paddingTop: headroom(),
                 paddingBottom: 'env(keyboard-inset-height)',
             }}
         >

@@ -6,25 +6,31 @@ import {
     Image,
     type JSX,
     List,
+    linkedSignal,
     signal,
     Text,
     untracked,
     View,
 } from 'nsh';
-import { Input } from 'nsh/base';
+import { Collapsible, Input } from 'nsh/base';
 import type { AppBlock, AppRow } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
 import { picture } from '../bot/downloads';
 import { pageAt } from '../bot/screens';
 import { write } from '../figure/beside';
 import { Brand } from '../ui/brand';
+import { Bubble } from '../ui/bubble';
 import { Glyph } from '../ui/glyph';
 import { Icon } from '../ui/icon';
+import { InkIcon } from '../ui/ink-icon';
+import { inkNamed } from '../ui/ink-icons';
+import { REVEAL, REVEAL_MS } from '../ui/motion';
 import { roomy } from '../ui/roomy';
 import { Failure } from './failure';
 import { FIELD } from './field';
 import { Avatar, Grid } from './grid';
-import { type PartProps, type Place, roundedIn } from './place';
+import type { PartProps, Place } from './place';
+import { Near, Progress } from './progress';
 import { Seen } from './seen';
 import { noteOf, Nothing, spotOf, Tap } from './tap';
 import { GROUNDS, WORDS } from './tones';
@@ -39,7 +45,8 @@ const MANY = 30;
 export function Rows(props: PartProps<'rows'> & { draw: Draw }) {
     const { depth, flat } = props.at;
     const framed = depth === 0 || flat === true;
-    const frame = depth === 0 ? 'border-2 border-line' : 'border-[1.5px] border-input';
+    /** 一串惦记的事，上下多留一点。 */
+    const strung = () => props.block().rows.some(({ when }) => when !== undefined);
     const words = signal('');
     const rows = steady(() => props.block().rows);
     /** 输入的每个词都出现在名字或者小字里的才留下。 */
@@ -57,13 +64,15 @@ export function Rows(props: PartProps<'rows'> & { draw: Draw }) {
     const line = (row: () => AppRow, index: () => number) => (
         <Row
             row={row()}
+            index={index()}
+            count={found().length}
             lined={index() > 0 || (!framed && props.below())}
             at={props.at}
             draw={props.draw}
         />
     );
-    return (
-        <View class={framed ? `bg-card ${frame} ${roundedIn(props.at)}` : ''}>
+    const all = () => (
+        <View class={strung() ? 'py-[3px]' : ''}>
             <If when={props.block().search}>
                 {(asked) => (
                     <Input
@@ -112,6 +121,16 @@ export function Rows(props: PartProps<'rows'> & { draw: Draw }) {
             </If>
         </View>
     );
+    if (!framed) return all();
+    return depth === 0 && !flat ? (
+        <Bubble tone="plain" class="p-0" filled>
+            {all()}
+        </Bubble>
+    ) : (
+        <View class="overflow-hidden rounded-[12px] border-[1.5px] border-input bg-card">
+            {all()}
+        </View>
+    );
 }
 
 /** 能挑的几行，开着的工夫里各留在原处：挑完就按新的重排，改错了要再去找它。 */
@@ -129,136 +148,244 @@ function steady(rows: () => readonly AppRow[]): () => readonly AppRow[] {
     });
 }
 
-function Row(props: { row: AppRow; lined: boolean; at: Place; draw: Draw }) {
-    const nested = props.at.depth > 1;
+function Row(props: {
+    row: AppRow;
+    index: number;
+    count: number;
+    lined: boolean;
+    at: Place;
+    draw: Draw;
+}) {
     const { desk } = untracked(() => props.at);
     const spot = () => spotOf(props.at, props.row);
-    /** 展开着没有；做着的一开始就展开，做完收起来。 */
-    const open = () => {
-        const { fold } = props.row;
-        const turned = desk.turned()[spot()];
-        return turned && turned.from === fold ? turned.open : fold === 'open';
-    };
     const folds = () => props.row.page !== undefined && props.row.fold !== undefined;
-    /** 点不开的没有别处能看全，就都写出来；0 是不限。 */
-    const lines = () => (props.row.page && !open() ? 1 : 0);
-    const line = () => (nested ? 'border-input' : 'border-line');
-    const tone = () => props.row.tone;
+    /** 展开着没有；做着的、从别处点的就是它的，一开始就展开。 */
+    const open = () => {
+        const { fold, id } = props.row;
+        if (!folds()) return false;
+        const turned = desk.turned()[spot()];
+        if (turned && turned.from === fold) return turned.open;
+        return fold === 'open' || desk.host.row === id;
+    };
     const press = () => {
-        const { fold: from, page } = props.row;
-        if (!folds()) return desk.host.go(page!);
+        const { fold: from, page, within, act, id } = props.row;
+        if (within !== undefined) return desk.host.go(within, { card: true, row: id });
+        if (page === undefined) return void desk.run(spot(), id, act!, () => []);
+        if (!folds()) return desk.host.go(page);
         const to = { from, open: !open() };
         desk.turned.update((all) => ({ ...all, [spot()]: to }));
     };
+    /** 点不开的没有别处能看全，就都写出来；0 是不限。 */
+    const lines = () => (props.row.page && !open() ? 1 : 0);
+    const look = (): Look => {
+        const { progress, when } = props.row;
+        if (progress !== undefined) return 'progress';
+        return when !== undefined ? 'near' : 'plain';
+    };
     return (
-        <>
+        <Unfolding
+            page={open() ? props.row.page! : null}
+            at={props.at}
+            row={props.row}
+            inset={INSETS[look()]}
+            draw={props.draw}
+        >
             <Tap
                 row={props.row}
                 at={props.at}
                 expanded={folds() ? open() : undefined}
                 onPress={press}
-                class={`min-h-[44px] flex-row items-stretch ${props.lined ? `border-t ${line()}` : ''}`}
+                class={`${props.lined && look() !== 'near' ? 'border-t border-border' : ''} ${
+                    look() === 'plain'
+                        ? 'min-h-[48px] flex-row items-stretch'
+                        : 'flex-row gap-[10px] pr-4 pl-[14px]'
+                }`}
             >
                 {() => (
                     <>
-                        <If when={props.row.time}>
-                            {(time) => (
-                                <View
-                                    class={`justify-center border-r bg-muted ${line()}`}
-                                    style={{ width: roomy(64) }}
-                                >
-                                    <If when={tone() && GROUNDS[tone()!]}>
-                                        {(ground) => (
-                                            <View class={`absolute inset-0 ${ground()}`} />
-                                        )}
-                                    </If>
-                                    <Text
-                                        class="text-center text-[13px] leading-[17px] font-semibold text-foreground"
-                                        style={{ fontVariant: ['tabular-nums'] }}
-                                    >
-                                        {time()}
-                                    </Text>
-                                    <If when={props.row.day}>
-                                        {(day) => (
-                                            <Text class="text-center text-[11px] leading-[17px] font-medium text-muted-foreground">
-                                                {day()}
-                                            </Text>
-                                        )}
-                                    </If>
-                                </View>
-                            )}
+                        <If when={look() === 'progress'}>
+                            <Working row={props.row} open={open()} />
                         </If>
-                        <Sign row={props.row} />
-                        <View
-                            class={`min-w-0 flex-1 justify-center pr-3 ${props.row.large ? 'py-[14px]' : 'py-[7px]'} ${
-                                signed(props.row)
-                                    ? 'pl-2'
-                                    : props.row.time || props.row.picture
-                                      ? 'pl-3'
-                                      : 'pl-[14px]'
-                            }`}
-                        >
+                        <If when={look() === 'near'}>
+                            <Near
+                                near={props.row.near ?? 0}
+                                first={props.index === 0}
+                                last={props.index === props.count - 1}
+                            />
                             <Text
-                                class={`${titleOf(props.row)} ${
-                                    tone() === 'muted' ? 'text-muted-foreground' : 'text-foreground'
-                                }`}
-                                style={{ numberOfLines: lines() }}
+                                class={`py-[10px] text-[13px] leading-[20px] font-semibold ${wordsOf(props.row)}`}
+                                style={{ width: roomy(46), numberOfLines: 1 }}
+                            >
+                                {props.row.when!}
+                            </Text>
+                            <Text
+                                class={`min-w-0 flex-1 py-[10px] text-[14px] leading-[20px] ${wordsOf(props.row)}`}
                             >
                                 {props.row.title}
                             </Text>
-                            <If when={props.row.line}>
-                                {(words) => (
-                                    <Text
-                                        class={`${props.row.large ? 'mt-[2px] text-[13px] leading-[19px]' : 'text-[12px] leading-[17px]'} ${
-                                            tone() === 'danger' ? WORDS.danger : WORDS.muted
-                                        }`}
-                                        style={{ numberOfLines: lines() }}
-                                    >
-                                        {words()}
-                                    </Text>
-                                )}
-                            </If>
-                        </View>
-                        <View class="max-w-[45%] flex-row items-center gap-1 pr-[14px]">
-                            <If when={noteOf(props.row, props.at)}>
-                                {(note) => (
-                                    <Text
-                                        class={`shrink text-[12px] leading-[18px] ${WORDS[tone() ?? 'muted']}`}
-                                        style={{ numberOfLines: 1, fontVariant: ['tabular-nums'] }}
-                                    >
-                                        {note()}
-                                    </Text>
-                                )}
-                            </If>
-                            <If when={props.row.page && !props.row.large}>
-                                <View
-                                    class="transition-transform duration-150"
-                                    style={{ transform: [{ rotate: open() ? '90deg' : '0deg' }] }}
-                                >
-                                    <Icon name="chevron" size={14} class="tint-muted-foreground" />
-                                </View>
-                            </If>
-                            <If when={props.row.menu && !props.row.page}>
-                                <Icon name="unfold" size={14} class="tint-muted-foreground" />
-                            </If>
-                        </View>
+                        </If>
+                        <If when={look() === 'plain'}>
+                            <Plain row={props.row} at={props.at} open={open()} lines={lines()} />
+                        </If>
                     </>
                 )}
             </Tap>
             <Failure desk={desk} block={spot()} class="px-[14px] pb-2" />
-            {/* 行会挪给别的一件用，展开着的跟着它是哪一页走 */}
-            <Each of={folds() && open() ? [props.row] : NONE} key={({ page }) => page!}>
-                {(row) => <Unfolded row={row()} at={props.at} draw={props.draw} />}
-            </Each>
+        </Unfolding>
+    );
+}
+
+/** 三种行：任务做到哪里、惦记的事离得多近，和别的。 */
+type Look = 'progress' | 'near' | 'plain';
+/** 展开的内容左边让出多少，和这一行的字对齐；平常的行自己留空。 */
+const INSETS: Readonly<Record<Look, number>> = { progress: 38, near: 94, plain: 0 };
+
+const wordsOf = ({ tone }: AppRow) =>
+    tone === 'muted' ? 'text-secondary-foreground' : 'text-foreground';
+/** 行尾的小字。 */
+const noteTone = ({ tone }: AppRow) =>
+    tone && tone !== 'muted' ? WORDS[tone] : 'text-secondary-foreground';
+
+/** 一个任务：做完的淡下去，等着的和在做的写得重一些，在做的下面写着正在做哪一步。 */
+function Working(props: { row: AppRow; open: boolean }) {
+    const done = () => props.row.progress === 'done';
+    return (
+        <>
+            <View class={done() ? 'py-[9px]' : 'py-[11px]'}>
+                <Progress at={props.row.progress!} />
+            </View>
+            <View class={`min-w-0 flex-1 ${done() ? 'py-[9px]' : 'py-[11px]'}`}>
+                <View class="flex-row items-start gap-3">
+                    <Text
+                        class={`min-w-0 flex-1 text-[14px] leading-[21px] ${
+                            done() ? 'text-secondary-foreground' : 'font-semibold text-foreground'
+                        }`}
+                    >
+                        {props.row.title}
+                    </Text>
+                    <If when={props.row.note}>
+                        {(note) => (
+                            <Text
+                                class={`text-[13px] leading-[21px] ${done() ? '' : 'font-semibold'} ${noteTone(props.row)}`}
+                            >
+                                {note()}
+                            </Text>
+                        )}
+                    </If>
+                </View>
+                {/* 展开以后下面写着同一句 */}
+                <If when={props.open ? undefined : props.row.line}>
+                    {(line) => (
+                        <Text
+                            class="text-[13px] leading-[19px] text-primary-strong"
+                            style={{ numberOfLines: 1 }}
+                        >
+                            {line()}
+                        </Text>
+                    )}
+                </If>
+            </View>
         </>
     );
 }
 
-const NONE: readonly AppRow[] = [];
+/** 平常的一行：时刻、图标或者图片，标题和下面的小字，行尾的几个字。 */
+function Plain(props: { row: AppRow; at: Place; open: boolean; lines: number }) {
+    const adds = () => props.row.act !== undefined;
+    return (
+        <>
+            <If when={props.row.time}>
+                {(time) => (
+                    <View
+                        class="justify-center border-r border-border bg-muted"
+                        style={{ width: roomy(64) }}
+                    >
+                        <If when={props.row.tone && GROUNDS[props.row.tone]}>
+                            {(ground) => <View class={`absolute inset-0 ${ground()}`} />}
+                        </If>
+                        <Text
+                            class="text-center text-[13px] leading-[17px] font-semibold text-foreground"
+                            style={{ fontVariant: ['tabular-nums'] }}
+                        >
+                            {time()}
+                        </Text>
+                        <If when={props.row.day}>
+                            {(day) => (
+                                <Text class="text-center text-[11px] leading-[17px] font-medium text-secondary-foreground">
+                                    {day()}
+                                </Text>
+                            )}
+                        </If>
+                    </View>
+                )}
+            </If>
+            <If when={adds()} else={<Sign row={props.row} />}>
+                <View class="w-10 items-end justify-center pr-1">
+                    <Icon name="plus" size={18} class="tint-primary-strong" />
+                </View>
+            </If>
+            <View
+                class={`min-w-0 flex-1 justify-center py-2 pr-3 ${
+                    signed(props.row) || adds()
+                        ? 'pl-2'
+                        : props.row.time || props.row.picture
+                          ? 'pl-3'
+                          : 'pl-4'
+                }`}
+            >
+                <Text
+                    class={`${titleOf(props.row)} ${adds() ? 'text-primary-strong' : wordsOf(props.row)}`}
+                    style={{ numberOfLines: props.lines }}
+                >
+                    {props.row.title}
+                </Text>
+                <If when={props.row.line}>
+                    {(words) => (
+                        <Text
+                            class={`text-[13px] leading-[19px] ${
+                                props.row.tone === 'danger'
+                                    ? WORDS.danger
+                                    : 'text-secondary-foreground'
+                            }`}
+                            style={{ numberOfLines: props.lines }}
+                        >
+                            {words()}
+                        </Text>
+                    )}
+                </If>
+            </View>
+            <View class="max-w-[45%] flex-row items-center gap-2 pr-[14px]">
+                <If when={noteOf(props.row, props.at)}>
+                    {(note) => (
+                        <Text
+                            class={`shrink text-[13px] leading-[20px] ${noteTone(props.row)}`}
+                            style={{ numberOfLines: 1, fontVariant: ['tabular-nums'] }}
+                        >
+                            {note()}
+                        </Text>
+                    )}
+                </If>
+                <If when={props.row.page}>
+                    <View
+                        class="transition-transform duration-200"
+                        style={{ transform: [{ rotate: props.open ? '90deg' : '0deg' }] }}
+                    >
+                        <Icon name="chevron" size={14} class="tint-secondary-foreground" />
+                    </View>
+                </If>
+                <If when={props.row.menu && !props.row.page}>
+                    <Icon name="unfold" size={14} class="tint-secondary-foreground" />
+                </If>
+            </View>
+        </>
+    );
+}
 
-const titleOf = ({ code, large }: AppRow) => {
-    if (large) return 'text-[17px] leading-[24px] font-bold';
-    return code ? 'font-mono text-[13px] leading-[20px]' : 'text-[14px] leading-[20px]';
+/** 点了去别处的写得重一些，和只是列着的分开。 */
+const titleOf = ({ code, page, act, fold, time }: AppRow) => {
+    if (code) return 'font-mono text-[13px] leading-[20px]';
+    const leads = act !== undefined || (page !== undefined && fold === undefined && !time);
+    return `text-[14px] leading-[20px] ${leads ? 'font-semibold' : ''}`;
 };
 
 const signed = ({ icon, mark }: AppRow) => icon !== undefined || mark !== undefined;
@@ -271,7 +398,14 @@ function Sign(props: { row: AppRow }) {
                 <View class="w-10 items-end justify-center pr-1">
                     <If
                         when={props.row.mark}
-                        else={<Glyph name={props.row.icon ?? ''} size={20} />}
+                        else={
+                            <If
+                                when={inkNamed(props.row.icon)}
+                                else={<Glyph name={props.row.icon ?? ''} size={20} />}
+                            >
+                                {(name) => <InkIcon name={name()} size={24} />}
+                            </If>
+                        }
                     >
                         {(mark) => <Brand mark={mark()} size={20} />}
                     </If>
@@ -288,7 +422,7 @@ function Sign(props: { row: AppRow }) {
                         <Image
                             src={picture(connected(), address())() ?? undefined}
                             accessible={false}
-                            class="border-[1.5px] border-input bg-muted"
+                            class="rounded-[8px] border-[1.5px] border-input bg-muted"
                             style={{ width: 44, height: 44, objectFit: 'contain' }}
                         />
                     </View>
@@ -298,37 +432,94 @@ function Sign(props: { row: AppRow }) {
     );
 }
 
-/** 展开在一行下面的那一页，开着的时候跟着变。 */
-function Unfolded(props: { row: AppRow; at: Place; draw: Draw }) {
-    const {
-        row,
-        at,
-        draw: Draw,
-    } = untracked(() => ({
-        row: props.row,
-        at: props.at,
-        draw: props.draw,
-    }));
-    const page = pageAt(row.page!);
+/**
+ * 一行，和展开在它下面的那一页。读到了才展开，高度一次到位；收起时等合上了再拿掉。
+ */
+function Unfolding(props: {
+    /** 展开着的是哪一页；收着时为 null。 */
+    page: string | null;
+    row: AppRow;
+    at: Place;
+    inset: number;
+    draw: Draw;
+    children: JSX.Element;
+}) {
+    /** 里面画着哪一页，合上的路上还在。 */
+    /** 合上了；换了一页就重新算。 */
+    const gone = linkedSignal(() => props.page === undefined);
+    const kept = computed<string | null>((last) => props.page ?? (gone() ? null : (last ?? null)));
+    const ready = signal(false);
+    effect(() => {
+        if (props.page !== null) return;
+        const timer = setTimeout(() => gone.set(true), REVEAL_MS);
+        return () => clearTimeout(timer);
+    });
+    return (
+        <Collapsible
+            reveal
+            revealSpring={REVEAL}
+            open={props.page !== null && props.page === kept() && ready()}
+            content={
+                <Each of={kept() === null ? [] : [kept()!]} key={(page) => page}>
+                    {(page) => (
+                        <Unfolded
+                            page={untracked(page)}
+                            row={props.row.id}
+                            at={props.at}
+                            inset={props.inset}
+                            draw={props.draw}
+                            onReady={(now) => ready.set(now)}
+                        />
+                    )}
+                </Each>
+            }
+        >
+            {props.children}
+        </Collapsible>
+    );
+}
+
+/** 展开着的那一页，开着的时候跟着变。`inset` 不为 0 时四边都由这里留空。 */
+function Unfolded(props: {
+    page: string;
+    row: string;
+    at: Place;
+    inset: number;
+    draw: Draw;
+    onReady: (ready: boolean) => void;
+}) {
+    const { page: address, row, at, inset, draw: Draw } = untracked(() => ({ ...props }));
+    const page = pageAt(address);
     const seen = Seen();
     page.open();
     effect(() => {
         if (seen()) return untracked(() => page.watch());
     });
-    cleanup(() => page.close());
+    cleanup(() => {
+        page.close();
+        props.onReady(false);
+    });
     const blocks = computed(() => page.blocks());
+    effect(() => {
+        if (blocks().length > 0 || page.problem()) untracked(() => props.onReady(true));
+    });
     const inner: Place = {
         ...at,
         depth: at.depth + 1,
-        path: `${at.path}/${row.id}`,
+        path: `${at.path}/${row}`,
         unfolded: true,
-        flat: undefined,
+        flat: inset > 0 ? true : undefined,
     };
     return (
-        <View class={`border-t ${at.depth > 1 ? 'border-input' : 'border-line'}`}>
+        <View
+            class={inset > 0 ? 'bg-muted pt-[10px] pr-4 pb-[14px]' : 'border-t border-border'}
+            style={{ paddingLeft: inset }}
+        >
             <If when={page.problem()}>
                 {(problem) => (
-                    <Text class="px-[14px] py-3 text-[13px] leading-[19px] text-muted-foreground">
+                    <Text
+                        class={`text-[13px] leading-[19px] text-secondary-foreground ${inset > 0 ? '' : 'px-[14px] py-3'}`}
+                    >
                         {problem()}
                     </Text>
                 )}

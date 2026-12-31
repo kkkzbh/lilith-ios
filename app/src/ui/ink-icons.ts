@@ -25,6 +25,10 @@ export const INK_DRAWINGS = {
         shape: 'M12 5.5a7.5 7.5 0 0 1 0 15a7.5 7.5 0 0 1 0-15z',
         lines: 'M12 9.2V13l2.6 1.8M2.8 6.6l3.6-3.4M21.2 6.6l-3.6-3.4',
     },
+    minding: {
+        shape: 'M7.2 15.5a4.3 4.3 0 0 1-.7-8.5A5.6 5.6 0 0 1 17.2 6a4.8 4.8 0 0 1 .3 9.5Z',
+        lines: 'M9.3 18.7a.9.9 0 1 0 .01 0M6 21.2a.4.4 0 1 0 .01 0',
+    },
     memory: {
         shape: 'M6 3h12a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 18 21H6a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 6 3z',
         lines: 'M8.5 3v18M12.5 3v7.2l2.2-1.8 2.2 1.8V3',
@@ -88,3 +92,7 @@ export const INK_DRAWINGS = {
 } satisfies Record<string, InkDrawing>;
 
 export type InkIconName = keyof typeof INK_DRAWINGS;
+
+/** Lilith 给的名字；不认识的为 null。 */
+export const inkNamed = (name: string | undefined): InkIconName | null =>
+    name !== undefined && Object.hasOwn(INK_DRAWINGS, name) ? (name as InkIconName) : null;

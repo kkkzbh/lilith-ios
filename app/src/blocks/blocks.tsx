@@ -4,17 +4,13 @@
  */
 import { computed, type JSX, Text, untracked, View } from 'nsh';
 import type { AppBlock } from '../../../src/host/app/contract';
-import { INK_DRAWINGS, type InkIconName } from '../ui/ink-icons';
-import { Brand } from '../ui/brand';
-import { Cap } from '../ui/cap';
-import { FocusLines } from '../ui/focus-lines';
-import { InkIcon } from '../ui/ink-icon';
-import { Slant } from '../ui/slant';
+import { Bubble } from '../ui/bubble';
 import { Stripes } from '../ui/stripes';
 import { type BlockHost, deskOf } from './desk';
 import { Failure } from './failure';
+import { Headed, isHeaded } from './headed';
 import { isWhole, longLists, Pick } from './pick';
-import { type PartProps, type Place, roundedIn } from './place';
+import type { PartProps, Place } from './place';
 import { Rows } from './rows';
 import { Buttons, Form, Outward, Takeover } from './steps';
 import { Code, Drawing, Files, Head, Prose, Said, Stamp, Words } from './things';
@@ -22,21 +18,15 @@ import { Tiles } from './tiles';
 
 export type { BlockHost } from './desk';
 
+/** 主模型的菜单由首页画在她的名字旁边，见 `pages/model-menu.tsx`。 */
+type Drawn = Exclude<AppBlock['kind'], 'models'>;
 const PARTS: {
-    readonly [Kind in AppBlock['kind']]: (props: PartProps<Kind>) => JSX.Element;
+    readonly [Kind in Drawn]: (props: PartProps<Kind>) => JSX.Element;
 } = {
     head: Head,
     cell: Cell,
     tiles: Tiles,
-    rows: (props) => (
-        <Rows
-            block={props.block}
-            at={props.at}
-            below={props.below}
-            under={props.under}
-            draw={Stack}
-        />
-    ),
+    rows: (props) => <Rows block={props.block} at={props.at} below={props.below} draw={Stack} />,
     text: Words,
     markdown: Prose,
     say: Said,
@@ -51,37 +41,18 @@ const PARTS: {
 };
 const isKnown = ({ kind }: AppBlock) => Object.hasOwn(PARTS, kind);
 /** 铺到格子边上的，自己带着线。 */
-const isFlush = ({ kind }: AppBlock) => kind === 'rows' || kind === 'tiles';
+const isFlush = ({ kind }: AppBlock) => kind === 'rows';
 
-/** 上边能照着上一块斜下来的。 */
-const joins = ({ kind }: AppBlock) => kind === 'tiles' || kind === 'cell';
-const isLead = (block: AppBlock | undefined) => block?.kind === 'cell' && block.lead === true;
-/** 画在格子右上角的按钮。 */
-const isAside = (block: AppBlock) => block.kind === 'buttons' && block.aside === true;
+/** 两块之间、格子四边各留多少。 */
+const [GAP, ASK_GAP, INSET] = [16, 8, 14];
 
-/** 两块之间、格子四边各留多少；主角那一格里挨得近。 */
-const [GAP, ASK_GAP, INSET] = [12, 8, 14];
-const LEAD = { gap: 2, inset: 16 } as const;
-/** 主角那一格的下边斜多少，至少多高，右边给图标留多宽。 */
-const [SLOPE, LEAD_LEAST, LEAD_SIDE] = [20, 146, 116];
-
-/**
- * 一页的内容。`host` 要一直是同一个，填到一半的内容跟着它走；`under` 是上面紧挨着的一格下边斜了多少，第一块接着它。
- */
-export function Blocks(props: {
-    blocks: () => readonly AppBlock[];
-    host: BlockHost;
-    under?: number;
-}) {
+/** 一页的内容。`host` 要一直是同一个，填到一半的内容跟着它走。 */
+export function Blocks(props: { blocks: () => readonly AppBlock[]; host: BlockHost }) {
     const desk = deskOf(untracked(() => props.host));
     const alone = computed(() => longLists(props.blocks()) === 1);
     return (
-        <View class="gap-3">
-            <Stack
-                blocks={props.blocks}
-                at={{ desk, where: 'page', depth: 0, path: '', alone }}
-                under={() => props.under ?? 0}
-            />
+        <View class="gap-4">
+            <Stack blocks={props.blocks} at={{ desk, where: 'page', depth: 0, path: '', alone }} />
             <Outdated blocks={props.blocks} />
         </View>
     );
@@ -106,53 +77,39 @@ function isOutdated(blocks: readonly AppBlock[]): boolean {
     );
 }
 
-/** 从上到下画一串。`capped`：上面贴着一条标题；`under`：上面那一格的下边斜了多少。 */
+/** 从上到下画一串。`capped`：上面贴着一条标题。 */
 export function Stack(props: {
     blocks: () => readonly AppBlock[];
     at: Place;
     capped?: () => boolean;
-    under?: () => number;
 }) {
     const { at } = props;
-    const shown = computed(() =>
-        named(props.blocks().filter(isKnown), at.path).filter(({ block }) => !isAside(block)),
-    );
+    const shown = computed(() => named(props.blocks().filter(isKnown), at.path));
     /** 在格子里，四边要留空。 */
     const inside = at.depth > 0 && !at.flat;
-    const inset = at.lead ? LEAD.inset : INSET;
-    const gap = at.lead ? LEAD.gap : at.where === 'ask' ? ASK_GAP : GAP;
+    const gap = at.where === 'ask' ? ASK_GAP : GAP;
     return (
         <View>
             <Each of={shown()} key={({ path }) => path}>
                 {(one, index) => {
                     const block = computed(() => one().block);
                     const capped = () => props.capped?.() ?? false;
-                    const under = () => {
-                        if (!joins(block())) return 0;
-                        if (index() === 0) return props.under?.() ?? 0;
-                        return isLead(shown()[index() - 1]?.block) ? SLOPE : 0;
-                    };
                     const above = () => {
-                        if (index() > 0) return gap - under();
-                        return (!inside || isFlush(block()) ? 0 : 10) - under();
+                        if (index() > 0) return gap;
+                        return !inside || isFlush(block()) ? 0 : 12;
                     };
                     const below = () =>
-                        inside && index() === shown().length - 1 && !isFlush(block()) ? inset : 0;
+                        inside && index() === shown().length - 1 && !isFlush(block()) ? INSET : 0;
                     const place = { ...at, path: one().path };
                     return (
                         <View
                             style={{
                                 marginTop: above(),
                                 marginBottom: below(),
-                                marginHorizontal: inside && !isFlush(block()) ? inset : 0,
+                                marginHorizontal: inside && !isFlush(block()) ? INSET : 0,
                             }}
                         >
-                            <Part
-                                block={block}
-                                at={place}
-                                below={() => index() > 0 || capped()}
-                                under={under}
-                            />
+                            <Part block={block} at={place} below={() => index() > 0 || capped()} />
                             <If when={!isWhole(block(), place)}>
                                 <Failure desk={at.desk} block={place.path} class="pt-[6px]" />
                             </If>
@@ -167,8 +124,10 @@ export function Stack(props: {
 /** 名字里带着种类，所以一行从头到尾都是同一种。 */
 function Part(props: PartProps<AppBlock['kind']>) {
     const { kind } = untracked(props.block);
-    const Draw = PARTS[kind] as (props: PartProps<AppBlock['kind']>) => JSX.Element;
-    return <Draw block={props.block} at={props.at} below={props.below} under={props.under} />;
+    const Draw = PARTS[kind as Drawn] as unknown as (
+        props: PartProps<AppBlock['kind']>,
+    ) => JSX.Element;
+    return <Draw block={props.block} at={props.at} below={props.below} />;
 }
 
 /**
@@ -191,14 +150,17 @@ function subjectOf(block: AppBlock): string {
     return block.kind === 'cell' ? (block.title ?? '') : '';
 }
 
-/** 一格，标题写在旁白框里；在一行下面展开着时不再套格子，标题写成小字。 */
+/**
+ * 一格。有图标的，标题写在里面的标题栏上，见 `headed.tsx`；别的写在格子上面。套在格子里的、和在一行下面展开着的，标题写成
+ * 小字，后一种也不再套框。
+ */
 function Cell(props: PartProps<'cell'>) {
     if (props.at.unfolded) {
         return (
             <View class="gap-1">
                 <If when={props.block().title}>
                     {(title) => (
-                        <Text class="text-[12px] leading-[18px] text-muted-foreground">
+                        <Text class="text-[12px] leading-[18px] text-secondary-foreground">
                             {title()}
                         </Text>
                     )}
@@ -208,97 +170,54 @@ function Cell(props: PartProps<'cell'>) {
         );
     }
     const nested = props.at.depth > 0;
-    const lead = () => props.block().lead === true;
-    const slanted = () => lead() || props.under() > 0;
     const title = () => props.block().title;
-    const asides = computed(() =>
-        named(props.block().blocks.filter(isKnown), props.at.path).filter(({ block }) =>
-            isAside(block),
-        ),
-    );
     const at = { ...props.at, depth: props.at.depth + 1 };
-    return (
-        <View
-            class={
-                slanted()
-                    ? 'p-[2px]'
-                    : `bg-card ${nested ? 'border-[1.5px] border-input' : 'border-2 border-line'} ${roundedIn(at)}`
-            }
-            style={{
-                minHeight: lead() ? LEAD_LEAST : 0,
-                // 斜出去的那一段不放东西，里面本来就留着的空也算
-                paddingTop: slanted() ? Math.max(2, props.under() - 6) : undefined,
-                paddingBottom: lead() ? SLOPE : undefined,
-            }}
-        >
-            <If when={slanted()}>
-                <Slant slopes={{ top: props.under(), bottom: lead() ? SLOPE : 0 }} />
-            </If>
-            <If when={lead()}>
-                <FocusLines spread={0.85} at={(width) => [width - 70, 78] as const} cut={SLOPE} />
-                <Figure block={props.block()} />
-            </If>
-            <If when={title() || props.block().stamp || asides().length > 0}>
-                <View class="flex-row items-start justify-between">
-                    <View class="shrink">
-                        <If when={title()}>{(words) => <Cap quiet={nested}>{words()}</Cap>}</If>
-                    </View>
-                    <If when={props.block().stamp}>
-                        {(stamp) => <Stamp stamp={stamp()} class="mt-[9px] mr-3 ml-1" />}
-                    </If>
-                    <Each of={asides()} key={({ path }) => path}>
-                        {(aside) => (
-                            <Aside
-                                block={() => aside().block}
-                                at={{ ...at, path: aside().path }}
-                                over={lead()}
-                            />
-                        )}
-                    </Each>
-                </View>
-            </If>
-            <View style={{ marginRight: lead() ? LEAD_SIDE : 0 }}>
-                {/* 主角那一格从头到尾都是主角 */}
-                <Stack
-                    blocks={() => props.block().blocks}
-                    at={untracked(lead) ? { ...at, lead: true } : at}
-                    capped={() => title() !== undefined}
-                />
+    const heading = () => (
+        <If when={title() !== undefined || props.block().stamp}>
+            <View
+                class={`flex-row items-center justify-between gap-2 ${nested ? 'px-[14px] pt-[10px]' : 'min-h-[32px] px-[6px]'}`}
+            >
+                <Text
+                    role="header"
+                    class={`shrink font-bold text-foreground ${nested ? 'text-[13px] leading-[19px]' : 'text-[15px] leading-[22px]'}`}
+                >
+                    {title() ?? ''}
+                </Text>
+                <If when={props.block().stamp}>{(stamp) => <Stamp stamp={stamp()} class="" />}</If>
             </View>
+        </If>
+    );
+    const inside = (capped: boolean) => (
+        <>
+            <Stack blocks={() => props.block().blocks} at={at} capped={() => capped} />
             <If when={props.block().busy}>
                 <Stripes />
             </If>
-        </View>
+        </>
     );
-}
-
-/** 右上角的按钮，没做成的原因写在它下面。`over` 时浮在内容上面，不占一行。 */
-function Aside(props: { block: () => AppBlock; at: Place; over: boolean }) {
-    const buttons = () => props.block() as Extract<AppBlock, { readonly kind: 'buttons' }>;
+    if (nested) {
+        return (
+            <View class="overflow-hidden rounded-[12px] border-[1.5px] border-input bg-card">
+                {heading()}
+                {inside(title() !== undefined)}
+            </View>
+        );
+    }
     return (
-        <View
-            class={`max-w-[70%] items-end gap-1 ${props.over ? 'absolute top-2 right-2' : 'mt-2 mr-2 mb-2 ml-3'}`}
+        <If
+            when={isHeaded(props.block())}
+            else={
+                <View>
+                    {heading()}
+                    <Bubble tone="plain" class="p-0" filled>
+                        {inside(false)}
+                    </Bubble>
+                </View>
+            }
         >
-            <Buttons block={buttons} at={props.at} below={() => false} under={() => 0} />
-            <Failure desk={props.at.desk} block={props.at.path} class="text-right" />
-        </View>
-    );
-}
-
-/** 画在主角那一格右边的标志，集中线都指向它。 */
-function Figure(props: { block: Extract<AppBlock, { readonly kind: 'cell' }> }) {
-    const icon = () => {
-        const { icon: name = '' } = props.block;
-        return name in INK_DRAWINGS ? (name as InkIconName) : null;
-    };
-    return (
-        <View class="absolute top-14 right-12" style={{ pointerEvents: 'none' }}>
-            <If
-                when={props.block.mark}
-                else={<If when={icon()}>{(name) => <InkIcon name={name()} size={44} />}</If>}
-            >
-                {(mark) => <Brand mark={mark()} size={44} />}
-            </If>
-        </View>
+            <Headed block={props.block()} desk={props.at.desk}>
+                {inside(false)}
+            </Headed>
+        </If>
     );
 }

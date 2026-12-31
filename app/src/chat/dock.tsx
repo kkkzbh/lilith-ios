@@ -1,14 +1,5 @@
-/** 她的头像，浮在对话上面；她在桌面上时换成菜单的图标。外圈看得出有没有事在做，角上的点是在等对方，断了就没有颜色。点了打开任务、记忆和设置。 */
-import {
-    cleanup,
-    createMotion,
-    keyboardFrame,
-    safeArea,
-    signal,
-    Text,
-    View,
-    type ViewRef,
-} from 'nsh';
+/** 她的头像，浮在对话上面；她在桌面上时换成写着名字的一小条。外圈看得出有没有事在做，角上的点是在等对方，断了就没有颜色。点了打开任务、记忆和设置。 */
+import { cleanup, createMotion, keyboardFrame, signal, Text, View, type ViewRef } from 'nsh';
 import { agent, link, now } from '../bot/chat';
 import { spread } from '../figure/beside';
 import { out as onDesktop } from '../figure/desktop';
@@ -17,12 +8,15 @@ import { Spoken } from '../portrait/spoken';
 import { flying, out, seatedAt } from '../pages/side';
 import { look } from '../place';
 import { openScreen, unfolded } from '../routes';
+import { Progress } from '../blocks/progress';
+import { grown, herShown, strip, stripShown } from '../pages/presence';
+import { Bubble } from '../ui/bubble';
 import { IconButton } from '../ui/button';
 import { Cap } from '../ui/cap';
+import { DragStrip, headroom } from '../ui/top-row';
 import { hint } from '../ui/hint';
-import { Icon } from '../ui/icon';
 import { ORBIT } from '../ui/motion';
-import { faceImage, Portrait } from '../ui/portrait';
+import { faceImage, plain, Portrait } from '../ui/portrait';
 import { Press } from '../ui/press';
 
 const SIZE = 80;
@@ -61,7 +55,7 @@ export async function placed(page: ViewRef): Promise<void> {
 /** 她看向窗口里的一处；`typing` 是对方在那里打字。 */
 export function glanceAt(x: number, y: number, typing = false): void {
     const page = frame();
-    const docked = { x: page.x + page.width / 2, y: page.y + DOCK_MIDDLE + safeArea().top };
+    const docked = { x: page.x + page.width / 2, y: page.y + DOCK_MIDDLE + headroom() };
     // 首页展开在旁边时，她在那里
     const eyes = (unfolded() && seatedAt()) || docked;
     watch(eyes, { x, y }, typing);
@@ -73,6 +67,8 @@ export function glanceAtWriting(): void {
     glanceAt(x + width / 3, y + height - keyboardFrame().height - 34, true);
 }
 
+/** 头像的图等这么久还没来，就先画空的圈（毫秒）。 */
+const EMPTY_MS = 1_500;
 const loaded = signal(false);
 /** 对话顶上的她画出来了；没有图可画的不用等。 */
 export const dockDrawn = () => faceImage() === null || loaded() || onDesktop();
@@ -148,12 +144,14 @@ function Top() {
     );
 }
 
+const DOTS = { asking: 'bg-warning', offline: 'bg-muted-foreground' } as const;
+
 /** 角上的一点：在等对方，或者断开了。 */
 function Waiting(props: { state: string; class: string }) {
     return (
         <View
             class={`absolute rounded-full border-2 border-background ${props.class} ${
-                props.state === 'asking' ? 'bg-warning' : 'bg-muted-foreground'
+                DOTS[props.state as keyof typeof DOTS]
             }`}
             style={{ pointerEvents: 'none' }}
         />
@@ -162,8 +160,6 @@ function Waiting(props: { state: string; class: string }) {
 
 function Portraited() {
     cleanup(() => loaded.set(false));
-    // 右边一栏展开着，她就在里面，这里什么都不留
-    const fade = out.interpolate({ inputRange: [0, 0.3], outputRange: [1, 0] });
     // 先建好再用：写在属性里的话，说的一变提示就重建，正停着看的那句会消失
     const says = hint(note);
     return (
@@ -171,28 +167,63 @@ function Portraited() {
             {/* 对话滚到头像下面时渐渐隐去 */}
             <View
                 class="absolute top-0 right-0 left-0 bg-linear-to-b from-background from-30% to-background/0"
-                style={{ height: FADED + safeArea().top, pointerEvents: 'none' }}
+                style={{ height: FADED + headroom(), pointerEvents: 'none' }}
             />
+            <If when={herShown()}>
+                <Round says={says} />
+            </If>
+            <If when={stripShown()}>
+                <Strip says={says} />
+            </If>
+            {/* 放在她后面：她的画布比看得见的高，会接走顶上那一段的按下 */}
+            <DragStrip />
+            <View
+                class="absolute right-4 left-4"
+                style={{ top: SPOKEN_TOP + headroom(), pointerEvents: 'box-none' }}
+            >
+                <If when={!unfolded()}>
+                    <Spoken />
+                </If>
+            </View>
+        </>
+    );
+}
+
+/** 点了展开侧栏的两种样子，读屏念的一样。 */
+const spoken = () =>
+    [agent()?.name ?? 'Lilith', mood() === 'idle' ? '' : note(), '打开任务和设置']
+        .filter(Boolean)
+        .join('，');
+const unfoldSide = () => openScreen(agent()!.home, true);
+
+/** 圆框里的她。 */
+function Round(props: { says: ReturnType<typeof hint> }) {
+    // 图还在路上时不先摆一个空圈；一直没来，圈还是要有，点它才打得开侧栏
+    const late = signal(false);
+    const timer = setTimeout(() => late.set(true), EMPTY_MS);
+    cleanup(() => clearTimeout(timer));
+    const shown = () => plain() || loaded() || late();
+    // 右边一栏展开着，她就在里面，这里什么都不留
+    const fade = out.interpolate({ inputRange: [0, 0.3], outputRange: [1, 0] });
+    return (
+        <View
+            class="absolute self-center"
+            style={{
+                top: TOP + headroom(),
+                width: SIZE,
+                height: SIZE,
+                scale: grown,
+                opacity: flying() || !shown() ? 0 : fade,
+                pointerEvents: unfolded() || onDesktop() ? 'none' : 'auto',
+            }}
+        >
             <Press
-                accessibilityLabel={[
-                    agent()?.name ?? 'Lilith',
-                    mood() === 'idle' ? '' : note(),
-                    '打开任务和设置',
-                ]
-                    .filter(Boolean)
-                    .join('，')}
-                tooltip={says}
+                accessibilityLabel={spoken()}
+                tooltip={props.says}
                 disabled={!agent()}
                 onMouseEnter={approach}
-                onPress={() => openScreen(agent()!.home, true)}
-                class="group absolute self-center rounded-full transition-transform duration-150 active:scale-[0.96]"
-                style={{
-                    top: TOP + safeArea().top,
-                    width: SIZE,
-                    height: SIZE,
-                    opacity: flying() ? 0 : fade,
-                    pointerEvents: unfolded() ? 'none' : 'auto',
-                }}
+                onPress={unfoldSide}
+                class="group flex-1 rounded-full transition-transform duration-150 active:scale-[0.96]"
             >
                 <If when={mood() !== 'busy'}>
                     <Ring spread={2.5} class="bg-line opacity-0 group-hover:opacity-100" />
@@ -202,35 +233,55 @@ function Portraited() {
                 <If when={mood() === 'busy'}>
                     <Orbit />
                 </If>
-                <If
-                    when={!onDesktop()}
-                    else={
-                        <View class="flex-1 items-center justify-center">
-                            <Icon name="menu" size={30} class="tint-mine-line" />
-                        </View>
-                    }
-                >
-                    <View class="absolute top-1 left-1">
-                        <Portrait
-                            size={DOCK_FACE}
-                            moves={figure()}
-                            onDrawn={() => loaded.set(true)}
-                        />
-                    </View>
-                </If>
+                <View class="absolute top-1 left-1">
+                    <Portrait size={DOCK_FACE} moves={figure()} onDrawn={() => loaded.set(true)} />
+                </View>
                 <If when={mood() === 'asking' || mood() === 'offline'}>
                     <Waiting state={mood()} class="right-1 bottom-1 h-[15px] w-[15px]" />
                 </If>
             </Press>
-            <View
-                class="absolute right-4 left-4"
-                style={{ top: SPOKEN_TOP + safeArea().top, pointerEvents: 'box-none' }}
+        </View>
+    );
+}
+
+/** 她在桌面上时的一小条，只写名字；前面看得出在做事、在等对方、断开了。 */
+function Strip(props: { says: ReturnType<typeof hint> }) {
+    const state = () => mood();
+    return (
+        <View
+            class="absolute self-center"
+            style={{
+                top: TOP + headroom(),
+                opacity: strip.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }),
+                scale: strip.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }),
+                pointerEvents: unfolded() || !onDesktop() ? 'none' : 'auto',
+            }}
+        >
+            <Press
+                accessibilityLabel={spoken()}
+                tooltip={props.says}
+                disabled={!agent()}
+                onPress={unfoldSide}
+                class="transition-transform duration-150 active:scale-[0.96]"
             >
-                <If when={!unfolded()}>
-                    <Spoken />
-                </If>
-            </View>
-        </>
+                <Bubble tone="plain" class="h-10 flex-row items-center gap-2 px-5 py-0">
+                    <If when={state() === 'busy'}>
+                        <Progress at="running" />
+                    </If>
+                    <If when={state() === 'asking' || state() === 'offline'}>
+                        <View
+                            class={`h-[10px] w-[10px] rounded-full ${DOTS[state() as keyof typeof DOTS]}`}
+                        />
+                    </If>
+                    <Text
+                        class="text-[16px] leading-[24px] font-bold text-foreground"
+                        style={{ letterSpacing: 1, numberOfLines: 1 }}
+                    >
+                        {agent()?.name ?? 'Lilith'}
+                    </Text>
+                </Bubble>
+            </Press>
+        </View>
     );
 }
 

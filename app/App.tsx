@@ -5,7 +5,6 @@ import { account, joined, locked, reading } from './src/bot/account';
 import { link, startChat } from './src/bot/chat';
 import { startNearby } from './src/bot/nearby';
 import { startNotices } from './src/bot/notices';
-import { followSkin } from './src/bot/skin';
 import { startBeside } from './src/figure/beside';
 import { startFigure } from './src/figure/desktop';
 import { startHer } from './src/figure/her';
@@ -21,6 +20,9 @@ import { PairBrowserPage } from './src/pages/pair-browser';
 import { PairPage } from './src/pages/pair-page';
 import { Shell } from './src/pages/shell';
 import { openAt, place } from './src/place';
+import { followAppearance } from './src/ui/appearance';
+import { Sweep } from './src/ui/sweep';
+import { DragStrip, TOP_ROW } from './src/ui/top-row';
 import { followZoom } from './src/ui/zoom';
 
 const MAIN = 'main';
@@ -63,8 +65,10 @@ function App() {
                             </If>
                         </If>
                     </Upright>
+                    <DragStrip />
                 </View>
             </If>
+            <Sweep />
         </View>
     );
 }
@@ -73,7 +77,7 @@ function App() {
 mount(() => {
     startNearby();
     startChat();
-    followSkin();
+    followAppearance();
     startFigure();
     startBeside();
     startPortrait();
@@ -95,6 +99,8 @@ mount(() => {
                 defaultSize={{ width: 480, height: 800 }}
                 minSize={{ width: 360, height: 520 }}
                 restoreBounds
+                // 每一页的底色都铺到顶，窗口按钮浮在上面
+                titleBar={{ style: 'hidden', height: TOP_ROW }}
             >
                 {App}
             </Window>

@@ -11,7 +11,7 @@ export function Stripes() {
     const bars = () =>
         `repeating-linear-gradient(-58deg, ${token('stripe')} 0px, ${token('primary')} 0.7px 10.176px, ${token('stripe')} 10.876px 20.353px)`;
     return (
-        <View class="h-5 self-stretch overflow-hidden border-t-2 border-line">
+        <View class="h-5 self-stretch overflow-hidden border-t-[1.5px] border-line">
             <View
                 class="absolute inset-y-0 right-0"
                 style={{ left: -REPEAT, backgroundImage: bars(), ...march.style }}

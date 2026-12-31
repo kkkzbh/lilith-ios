@@ -36,12 +36,13 @@
             "theirs-line": "#2b2858",
             "theirs-shade": "#d3e0f2",
             "primary-strong": "#3e77c5",
-            "panel": "#f6f9fd",
+            "panel": "#d9e5f6",
             "tone": "#d9e5f6",
             "stripe": "#e8effa",
             "blank": "#f7fafd",
             "icon-line": "#2b2858",
-            "icon-shade": "#a9c8f2"
+            "icon-shade": "#a9c8f2",
+            "ink": "#16132f"
         },
         "dark": {
             "background": "#101217",
@@ -80,7 +81,8 @@
             "stripe": "#2b3648",
             "blank": "#20252f",
             "icon-line": "#a9c0e2",
-            "icon-shade": "#3d5a86"
+            "icon-shade": "#3d5a86",
+            "ink": "#f2f6fd"
         }
     }
 }

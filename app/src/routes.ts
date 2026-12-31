@@ -4,7 +4,13 @@
  */
 import { batch, computed, signal } from 'nsh';
 import type { AppFile, AppScreen } from '../../src/host/app/contract';
-import type { BlockHost } from './blocks/desk';
+import type { BlockHost, From } from './blocks/desk';
+
+/** 设置占满窗口，从点的那个图标处圆着展开、收回去；位置离窗口右边和上边算起，窗口变宽变窄时不变。 */
+export interface Origin {
+    readonly right: number;
+    readonly top: number;
+}
 
 /** Bot 给的一页：首页、任务、定时、活动、记忆、设置。 */
 export interface ScreenRoute {
@@ -13,6 +19,10 @@ export interface ScreenRoute {
     readonly address: string;
     /** 点头像打开的那一页，会动的她在那里也有一个。 */
     readonly home: boolean;
+    /** 从哪张卡、哪一行打开的。 */
+    readonly from?: From;
+    /** 从哪里展开；只有设置有。 */
+    readonly origin?: Origin;
 }
 
 /** 就地打开的内容：要填的几项，或者还要对方决定的一页。做成了就关掉。 */
@@ -69,38 +79,73 @@ export const isSide = (route: Route): route is SideRoute =>
 const opened = signal<readonly Route[]>([CHAT]);
 /** 右边一栏已经收起，还在滑出去的那几页。 */
 const leaving = signal<readonly SideRoute[]>([]);
+/** 设置已经关掉，还在收回去的那几页。 */
+const veiling = signal<readonly SideRoute[]>([]);
 const twoColumns = signal(false);
 
 export const openPages = (): readonly Route[] => opened();
 export const topPage = (): Route => opened().at(-1)!;
 /** 分成两栏：对话一直在左边，{@link SideRoute} 在右边一栏里。 */
 export const split = (): boolean => twoColumns();
-/** 对话露在外面：两栏时只有盖住整个窗口的才盖得住它。 */
-export const chatShown = computed(() =>
-    opened().every((route) => route.page === 'chat' || (split() && isSide(route))),
-);
+/** 设置的第一页，和只管这台设备的那一页；别的都由 Bot 给。 */
+export const [SETTINGS, GENERAL] = ['settings', 'settings/general'];
+export const isSettings = (route: Route): boolean =>
+    route.page === 'screen' && route.address === SETTINGS;
+
+/**
+ * 两栏时，设置和从它里面打开的几页另占满整个窗口，其余的排在右边一栏里；一栏时不分，一页盖着一页。
+ *
+ * @returns `side` 是右边一栏的，`layer` 是设置的，头一页总是设置自己。
+ */
+function sorted(routes: readonly Route[]) {
+    const sides = routes.filter(isSide);
+    const at = split() ? sides.findIndex(isSettings) : -1;
+    return at < 0
+        ? { side: sides, layer: [] }
+        : { side: sides.slice(0, at), layer: sides.slice(at) };
+}
 /** 右边那一栏是展开的。 */
-export const unfolded = computed(() => split() && opened().some(isSide));
+export const unfolded = computed(() => split() && sorted(opened()).side.length > 0);
 /** 右边那一栏里要画的几页，收起的路上还在。 */
 export const sidePages = computed<readonly SideRoute[]>(() => {
-    const sides = opened().filter(isSide);
-    return sides.length > 0 || !split() ? sides : leaving();
+    const { side } = sorted(opened());
+    return side.length > 0 || !split() ? side : leaving();
+});
+/** 设置占满了窗口；收回去的路上已经不算。 */
+export const settingsOpen = computed(() => sorted(opened()).layer.length > 0);
+/** 占满窗口的设置里要画的几页，收回去的路上还在。 */
+export const settingsPages = computed<readonly SideRoute[]>(() => {
+    const { layer } = sorted(opened());
+    return layer.length > 0 ? layer : veiling();
 });
 
+/** 对话露在外面：两栏时只有盖住整个窗口的才盖得住它。 */
+export const chatShown = computed(
+    () =>
+        !settingsOpen() &&
+        opened().every((route) => route.page === 'chat' || (split() && isSide(route))),
+);
 /** 换成一栏或者两栏，开着的都不变。 */
 export function arrange(two: boolean): void {
     batch(() => {
         twoColumns.set(two);
         leaving.set([]);
+        veiling.set([]);
     });
 }
 
 /** 右边一栏滑出去了，那几页不用再留。 */
 export const slidOut = (): void => leaving.set([]);
+/** 设置收回去了，那几页不用再留。 */
+export const veiled = (): void => veiling.set([]);
 
 function show(next: readonly Route[]): void {
     batch(() => {
-        if (unfolded()) leaving.set(next.some(isSide) ? [] : opened().filter(isSide));
+        const [before, after] = [sorted(opened()), sorted(next)];
+        if (split() && before.side.length > 0) {
+            leaving.set(after.side.length > 0 ? [] : before.side);
+        }
+        if (before.layer.length > 0) veiling.set(after.layer.length > 0 ? [] : before.layer);
         opened.set(next);
     });
 }
@@ -117,6 +162,31 @@ export function closePages(...gone: readonly Route[]): void {
 
 /** 退一页。 */
 export const goBack = (): void => closePages(topPage());
+
+/** 关掉设置，连同从它里面打开的几页。 */
+export function closeSettings(): void {
+    const stack = opened();
+    const at = stack.findIndex(isSettings);
+    if (at >= 0) closePages(...stack.slice(at));
+}
+
+/** 占满窗口的设置里退一步：从一类里面打开的退回那一类，已经在一类上就关掉设置。 */
+export function backInSettings(): void {
+    // 头一页是设置自己，它上面是挑中的那一类
+    if (settingsPages().length > 2) goBack();
+    else closeSettings();
+}
+
+/** 占满窗口的设置里换到另一类。 */
+export function turnTo(address: string): void {
+    const stack = opened();
+    const at = stack.findIndex(isSettings);
+    if (at < 0) return;
+    const kept = stack
+        .slice(at + 1)
+        .find((one) => one.page === 'screen' && one.address === address);
+    show([...stack.slice(0, at + 1), kept ?? { page: 'screen', address, home: false }]);
+}
 
 /** 收起右边一栏。 */
 export const fold = (): void => closePages(...opened().filter(isSide));
@@ -140,6 +210,7 @@ export function startOver(): void {
     batch(() => {
         opened.set([CHAT]);
         leaving.set([]);
+        veiling.set([]);
     });
 }
 
@@ -148,13 +219,19 @@ export function startOver(): void {
  *
  * @param address - 约定里给的地址。
  * @param home - 是不是首页。
+ * @param more - 从哪张卡、哪一行打开的；设置从哪里展开。
  */
-export function openScreen(address: string, home = false): void {
+export function openScreen(
+    address: string,
+    home = false,
+    more: Pick<ScreenRoute, 'from' | 'origin'> = {},
+): void {
     const same = (route: Route) => route.page === 'screen' && route.address === address;
     // 推入一页的工夫里又点了一下
     if (same(topPage())) return;
     // 正滑出去的就是它，原样滑回来
-    push(leaving().find(same) ?? { page: 'screen', address, home });
+    const back = [...leaving(), ...veiling()].find(same);
+    push(back ?? { page: 'screen', address, home, ...more });
 }
 
 /**

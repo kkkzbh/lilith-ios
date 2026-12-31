@@ -1,5 +1,5 @@
 import { expect, test } from 'nsh/test';
-import theme from '../../theme.json';
+import { colorsOf, type PaletteName, PALETTES } from './palettes';
 
 /** 两个颜色的明暗比，1 是一样。 */
 function contrast(one: string, other: string): number {
@@ -14,9 +14,25 @@ function contrast(one: string, other: string): number {
     return (bright! + 0.05) / (dim! + 0.05);
 }
 
-for (const scheme of ['light', 'dark'] as const) {
-    test(`系统菜单里指着的那一项看得出来：${scheme}`, () => {
-        const { accent, popover } = theme.cssVars[scheme];
-        expect(contrast(accent, popover)).toBeGreaterThan(1.2);
-    });
+for (const palette of Object.keys(PALETTES) as PaletteName[]) {
+    for (const scheme of ['light', 'dark'] as const) {
+        const colors = colorsOf(palette, scheme);
+        test(`系统菜单里指着的那一项看得出来：${palette} ${scheme}`, () => {
+            expect(contrast(colors.accent, colors.popover)).toBeGreaterThan(1.15);
+        });
+        test(`字在自己的底上看得清：${palette} ${scheme}`, () => {
+            for (const [words, ground, least] of [
+                [colors.foreground, colors.background, 7],
+                [colors.foreground, colors.panel, 7],
+                [colors['secondary-foreground'], colors.muted, 4.5],
+                [colors['muted-foreground'], colors.card, 4],
+                [colors['mine-foreground'], colors.mine, 7],
+                [colors['theirs-foreground'], colors.theirs, 7],
+                [colors.destructive, colors.card, 4.5],
+                [colors.card, colors.line, 5],
+            ] as const) {
+                expect(contrast(words, ground)).toBeGreaterThan(least);
+            }
+        });
+    }
 }

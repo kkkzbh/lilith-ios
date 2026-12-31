@@ -55,6 +55,11 @@
  * - `POST /speech/ready`：她多半马上要念，先准备起来。
  * - `GET /sounds/<票>`：念的声音，WAV，边念边给，长度写的是最大。地址来自 {@link AppSpeech.src}，不用密钥，只能听
  *   一次，放久了就没有了。
+ * - `POST /readings` `{ id, boot?, to: { kind, id }, text }`：用她的 QQ 号和声音，把主人写的一段话发成语音，最多 200 字；
+ *   `to` 是群（`group`）或者好友（`private`）和号码。`id` 由客户端生成，每点一次换一个，同一个只发一次。发出了返回
+ *   200；十几秒还没好返回 202，拿同一个 `id` 和 {@link AppReading.boot} 再问。出错时 `unsure` 是不知道发出去没有，
+ *   不能自动再发；别的都是没有发出。
+ * - `POST /readings/ready`：多半马上要念，先准备起来，不用等；返回 {@link AppReading}。
  * - `POST /said` `{ lines: [{ side, text }] }`：对方点着和她说了几句自带的话（见 {@link AppTopic}），`side` 和
  *   {@link AppItem.side} 一样，智能体自己还不知道。
  * - `POST /moments` {@link AppMoment}：有件值得聊的事，说不说由智能体决定。对话里不显示；早上和深夜的一天只算一次。
@@ -347,6 +352,12 @@ export interface AppSpeech {
     readonly src: string | null;
 }
 
+/** 替主人念一段话，进行到哪里由状态码表示。 */
+export interface AppReading {
+    /** 这一次启动的编号，再问时带上：Bot 重新启动过就不会再发一遍。 */
+    readonly boot: string;
+}
+
 /** 一种心情：她脸上的表情，也是念的语气。 */
 export type AppMood =
     | 'calm'
@@ -591,11 +602,10 @@ export interface AppStamp {
  * 页面或卡片上的一块。App 不认识的种类不画，并提醒该更新了。
  *
  * - `head`：这一页说的是什么，`facts` 是时间、用量这些小字；`id` 是编号，写前八位，点了复制整串；
- * - `cell`：一格，`title` 写在旁白框里。`lead` 是一页的主角，背后衬集中线，下边斜着，后一块接上，除了 `big` 都是小字；
- *   `icon`、`mark` 画在它的右边，见 {@link AppTile.icon} 和 {@link AppMark}。`busy` 是有事正在做，最下面一条往前走的
- *   斜纹；
- * - `tiles`：并排的几格，点了进去。`style`：`low` 是矮的，说明写在左下角；`plain` 只有字，两格一排；省略时是首页上
- *   那样的；
+ * - `cell`：一格，`title` 写在它上面。有 `icon` 的，标题写在格子里的一条标题栏上，前面画图标，名字见
+ *   {@link AppTile.icon}；`page` 是整张列表在哪一页，点标题栏就去。`busy` 是有事正在做，最下面一条往前走的斜纹；
+ * - `tiles`：并排的几格。`style`：`bar` 是首页最上面的一排图标，点了去那一页；`list` 是设置的分类，一行一个，图标后面
+ *   写着名字和 `note`；省略时是平常的几格；
  * - `rows`：一行一件，像时刻表。`search` 是能按 `title` 和 `line` 检索，写着检索框里的提示；`grid` 是排成一格格的小图，
  *   只画 `picture`，名字停着才看得到；
  * - `text`：一段字，照原样画，里面的符号和网址都不当格式。`big` 是这一格最要紧的一句，用大字；`mark` 画在字的前面；
@@ -622,15 +632,14 @@ export type AppBlock =
           readonly title?: string;
           readonly stamp?: AppStamp;
           readonly blocks: readonly AppBlock[];
-          readonly lead?: true;
           readonly icon?: string;
-          readonly mark?: AppMark;
+          readonly page?: string;
           readonly busy?: true;
       }
     | {
           readonly kind: 'tiles';
           readonly tiles: readonly AppTile[];
-          readonly style?: 'low' | 'plain';
+          readonly style?: 'bar' | 'list';
       }
     | {
           readonly kind: 'rows';
@@ -672,21 +681,20 @@ export type AppBlock =
     | { readonly kind: 'takeover'; readonly label: string; readonly act: string }
     | AppStep;
 
-/** 首页和设置里并排的一格。 */
+/** 一件事做到哪里了：等对方回应、正在做、停下了、没做成、做完了。 */
+export type AppProgress = 'waiting' | 'running' | 'stopped' | 'failed' | 'done';
+
+/** 并排的一格。 */
 export interface AppTile {
     readonly title: string;
     /** 点了去哪一页；为空字符串时点不开。 */
     readonly page: string;
-    /** 衬在角上的图标，名字见 App 的 `ui/ink-icons.ts`；不认识的不画。 */
+    /** 图标的名字，见 App 的 `ui/ink-icons.ts`；不认识的不画。 */
     readonly icon: string;
     /** 最要紧的一句，用大字。 */
     readonly big?: string;
     readonly lines: readonly string[];
     readonly note?: string;
-    /** `big` 和 `lines` 说的是哪一页，点它们直接去那里；省略时和整格一样。 */
-    readonly about?: string;
-    /** 各自点得开的几行，有它时不画 `lines`。 */
-    readonly items?: readonly AppTileItem[];
     /** 一排小方格，`on` 的涂上颜色，例如每周的哪几天。 */
     readonly marks?: readonly { readonly label: string; readonly on: boolean }[];
     /** 一天里的哪一段、哪几个时候，画成一条，都从 0 到 1，例如每两小时一次的定时。 */
@@ -695,19 +703,6 @@ export interface AppTile {
         readonly to: number;
         readonly ticks: readonly number[];
     };
-    /** 露出来的几张小图的地址，例如最近的表情包。 */
-    readonly pictures?: readonly string[];
-    /** 字的语气，例如选中的模型用不了。 */
-    readonly tone?: AppTone;
-}
-
-/** 一格里单独点得开的一行，前面一个小方块用 `tone` 的颜色。 */
-export interface AppTileItem {
-    readonly title: string;
-    readonly page: string;
-    readonly tone?: AppTone;
-    /** 念给看不见的人听的结果，例如 `已完成`。 */
-    readonly note?: string;
 }
 
 /** 一行。 */
@@ -717,7 +712,12 @@ export interface AppRow {
     /** 排在最前面的时刻，和它是哪天。 */
     readonly time?: string;
     readonly day?: string;
-    /** 图标的名字，见 Bot 的 `view/glyphs.ts`；不认识的不画。 */
+    /** 做到哪里了，画在最前面。 */
+    readonly progress?: AppProgress;
+    /** 排在前面的大概什么时候，例如 `明早`；`near` 是离得多近，从 0 到 1，画成一个装了多少的圆点，几行之间连成一串。 */
+    readonly when?: string;
+    readonly near?: number;
+    /** 图标的名字，见 Bot 的 `view/glyphs.ts` 和 {@link AppTile.icon}；不认识的不画。 */
     readonly icon?: string;
     /** 图片的地址，画成一个小方块；`round` 时是圆的头像，没读到时写着 `title` 的第一个字。 */
     readonly picture?: string;
@@ -734,8 +734,10 @@ export interface AppRow {
     readonly page?: string;
     /** `page` 就在这一行下面展开，不另开一页，那一页的 `head` 只留小字；`open` 是一开始就展开着。 */
     readonly fold?: 'shut' | 'open';
-    /** 正在做的事，写得大一些。 */
-    readonly large?: true;
+    /** 这一行也在哪张列表里：点了打开那张列表，在里面展开同一个 `id` 的那一行，不开 `page`。 */
+    readonly within?: string;
+    /** 没有 `page` 时，点了做这件事，例如 `添加设备`；前面画一个加号。 */
+    readonly act?: string;
     /** 品牌标志，画在图标的位置，有它时不画 `icon`。 */
     readonly mark?: AppMark;
     /** 没有 `page` 时，点了在这一行上列出几项，挑一个就做：带上的是挑中的 `value`。 */
@@ -762,8 +764,42 @@ export interface AppButton {
     readonly note?: string;
     /** 先问一句再做，例如 `删除「早报」？`。 */
     readonly confirm?: string;
+    /** 回到对话里，光标放进输入框；没有 `act`。 */
+    readonly chat?: true;
     /** 开关：现在开着还是关着。`act` 里写明了点了以后是哪一边，重复做结果一样。 */
     readonly on?: boolean;
+}
+
+/** 哪一处用哪个模型。 */
+export interface AppModelUse {
+    readonly name: string;
+    /** 换的时候运行它，带上的是挑中的 `value`；不单独选时是空的。 */
+    readonly act: string;
+    /** 现在用着的，不单独选时为空；`label` 是它的名字。 */
+    readonly picked: string;
+    readonly label: string;
+    /** 可以不单独选，这几个字说的是那时怎么办，例如 `跟随主模型`。 */
+    readonly none?: string;
+    /** 先列出来的几个，是 {@link AppModels.options} 里的 `value`。 */
+    readonly short: readonly string[];
+    /** 现在用不了的原因。 */
+    readonly problem?: string;
+}
+
+/** 各处用哪个模型，首页上画在她的名字旁边：平时只写着第一处的，点了弹出菜单，都在里面挑。 */
+export interface AppModels {
+    readonly kind: 'models';
+    /** 第一处是主模型。 */
+    readonly uses: readonly AppModelUse[];
+    /** 全部能用的模型。 */
+    readonly options: readonly AppOption[];
+    /** 同 {@link AppPick.marks} 和 {@link AppPick.typed}。 */
+    readonly marks: Readonly<Record<string, AppMark>>;
+    readonly typed: readonly { readonly group: string; readonly value: string }[];
+    /** 正在用着的套餐，和看用量的网址。 */
+    readonly plan?: { readonly text: string; readonly label: string; readonly url: string };
+    /** 一个能用的模型都没有时，点了去这一页。 */
+    readonly add: { readonly label: string; readonly page: string };
 }
 
 /** 可以挑的一项。 */
@@ -783,7 +819,7 @@ export interface AppPick {
     readonly label: string;
     readonly act: string;
     /**
-     * 选项怎么排：`menu` 平时只写着现在是哪个，点了才列出来；`chips` 横着排开；`bubbles` 一行一个小气泡；`list`
+     * 选项怎么排：`menu` 平时只写着现在是哪个，点了才列出来；`chips` 横着排开；`bubbles` 一行一个、一样宽；`list`
      * 一个框里的列表。
      */
     readonly style: 'menu' | 'chips' | 'bubbles' | 'list';
@@ -825,7 +861,7 @@ export interface AppInput {
 /**
  * 能做的事：
  *
- * - `buttons`：一排按钮和开关；`aside` 时画在格子的右上角，和旁白框一行；
+ * - `buttons`：一排按钮和开关；
  * - `pick`：挑一个或者几个，见 {@link AppPick}；
  * - `form`：填好再做，依次带上每一项。
  */
@@ -833,9 +869,9 @@ export type AppStep =
     | {
           readonly kind: 'buttons';
           readonly buttons: readonly AppButton[];
-          readonly aside?: true;
       }
     | AppPick
+    | AppModels
     | {
           readonly kind: 'form';
           readonly label: string;

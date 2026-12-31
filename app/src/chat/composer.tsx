@@ -1,5 +1,5 @@
 /**
- * 对方打字的地方，就是还没发出去的那个气泡：空着时是淡色，写了字就和发出的一个样子。
+ * 对方打字的地方。写没写字、带没带文件、她在不在忙都是同一个颜色，发出去的路上才换成气泡的，见 `flight.tsx`。
  *
  * 只写一行时文字和按钮排成一行，写不下或带了图片就摊开：文字占满整行，按钮落到底下一行。按钮都是绝对定位，
  * 摊开时文字框还是原来那个，打字不会断。
@@ -29,7 +29,7 @@ import { attached, draft } from '../bot/draft';
 import { foldBeside, spoken, write } from '../figure/beside';
 import { listen, takeSaid } from '../portrait/live';
 import { fold } from '../routes';
-import { Bubble, LINE } from '../ui/bubble';
+import { Bubble, LINE, type Tone } from '../ui/bubble';
 import { feel } from '../ui/feel';
 import { IconButton, IconMenu } from '../ui/button';
 import { Icon } from '../ui/icon';
@@ -98,6 +98,10 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
     let leaving = false;
     /** 点了发送时还有字没上屏，等它上屏了再发。 */
     let due = false;
+    const tone = (): Tone => {
+        if (dragging()) return 'taking';
+        return focused() ? 'waiting' : 'blank';
+    };
     /** 发出去：写着字的输入框从现在的位置变成气泡移走，原处换成一个空的。 */
     const submit = async () => {
         if (!ready() || leaving) return;
@@ -120,6 +124,7 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
                 const { width, height } = box.bounds.size;
                 const floor = y + height - oneLine() - props.room;
                 takeOff(id, said, {
+                    tone: tone(),
                     box: { left: 0, top: y - floor, width, height },
                     text: {
                         left: words.pagePosition.x - x,
@@ -173,11 +178,6 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
     });
     /** 正在回话、又没写什么时，发送的位置是停下。 */
     const stoppable = () => now().doing !== null && !begun();
-    const tone = () => {
-        if (dragging()) return 'taking';
-        if (begun() || written() !== '') return 'mine';
-        return focused() ? 'waiting' : 'blank';
-    };
     /** 整行多宽、文字排成一行多宽、现在一共多高。 */
     const [room, natural, tall] = [signal(0), signal(0), signal(untracked(leading))];
     // 放不放得下总是按排成一行时的宽度算：摊开后的一行更宽，照它算会来回变
@@ -205,6 +205,7 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
             <CommandList onChoose={chooseCommand} />
             <Bubble
                 ref={(view) => (shell = view)}
+                testID="composer"
                 tone={tone()}
                 class={`pr-[8.5px] pb-[8.5px] pl-[15.5px] ${spread() ? 'pt-[10.5px]' : 'pt-[7.5px]'}`}
             >
@@ -270,7 +271,7 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
                         onSubmit={() => void submit()}
                         accessibilityLabel="消息"
                         placeholder={`和${agent()?.name ?? 'Lilith'}说…`}
-                        class="text-[15px] leading-[22px] text-mine-foreground placeholder:text-muted-foreground"
+                        class="text-[15px] leading-[22px] text-foreground placeholder:text-muted-foreground"
                         style={{
                             ...refill.style,
                             height: height(),

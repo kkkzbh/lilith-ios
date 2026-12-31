@@ -8,7 +8,6 @@ import { Markdown } from '../chat/markdown';
 import { Brand } from '../ui/brand';
 import { Bubble } from '../ui/bubble';
 import { Clamped } from '../ui/clamped';
-import { FocusLines } from '../ui/focus-lines';
 import { Option } from '../ui/option';
 import { Press } from '../ui/press';
 import type { PartProps, Place } from './place';
@@ -23,8 +22,7 @@ export function Head(props: PartProps<'head'>) {
         return <Fact>{props.block().facts.join(' · ')}</Fact>;
     }
     return (
-        <View class="overflow-hidden border-2 border-line bg-card pb-4">
-            <FocusLines spread={0.85} at={(width) => [width - 64, 34] as const} />
+        <Bubble tone="plain" class="pb-4">
             <View class="flex-row items-start justify-between">
                 <View selectable class="shrink">
                     <Text
@@ -48,7 +46,7 @@ export function Head(props: PartProps<'head'>) {
                 </Each>
                 <If when={props.block().id}>{(id) => <CopyId id={id()} />}</If>
             </View>
-        </View>
+        </Bubble>
     );
 }
 
@@ -120,7 +118,9 @@ export function Words(props: PartProps<'text'>) {
     /** 字多大，一行多高。 */
     const size = (): readonly [string, number] => {
         if (props.block().big) return ['text-[22px] font-extrabold', 29];
-        return at.lead ? ['text-[12px]', 18] : ['text-[15px]', 23];
+        // 小字写次要的，展开的一行里和那一行的字一样大
+        if (props.block().tone === 'muted') return ['text-[13px]', 20];
+        return at.unfolded ? ['text-[14px]', 22] : ['text-[15px]', 23];
     };
     return (
         <View class="flex-row items-start gap-[7px]">
@@ -241,7 +241,7 @@ export function Said(props: PartProps<'say'>) {
 
 export function Code(props: PartProps<'code'>) {
     return (
-        <View class="gap-1 border-[1.5px] border-input bg-card py-[9px] pr-[10px] pl-[13px]">
+        <View class="gap-1 rounded-[10px] border-[1.5px] border-input bg-card py-[9px] pr-[10px] pl-[13px]">
             <View class="flex-row items-center gap-3">
                 <View selectable class="flex-1">
                     <Lines
@@ -255,6 +255,7 @@ export function Code(props: PartProps<'code'>) {
                 </View>
                 <If when={props.block().copy}>
                     <Option
+                        flat={props.at.where === 'page'}
                         label={copied() === props.block().text ? '已复制' : '复制'}
                         onPress={() => void copy(props.block().text)}
                     />

@@ -103,7 +103,7 @@ mod lock {
         jni::{
             JNIEnv,
             errors::Result as Java,
-            objects::{GlobalRef, JObject, JValue},
+            objects::{GlobalRef, JValue},
         },
         with_env,
     };
@@ -124,12 +124,10 @@ mod lock {
     }
 
     fn take(env: &mut JNIEnv<'_>) -> Java<GlobalRef> {
-        // SAFETY: nsh 在 App 自己的代码跑起来之前就设好了，一直不删。
-        let app = unsafe { JObject::from_raw(ndk_context::android_context().context().cast()) };
         let name = env.new_string("wifi")?;
         let wifi = env
             .call_method(
-                &app,
+                crate::android::app(),
                 "getSystemService",
                 "(Ljava/lang/String;)Ljava/lang/Object;",
                 &[JValue::Object(&name)],

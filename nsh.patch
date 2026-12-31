@@ -1778,7 +1778,7 @@ index fbf886b0b..00262988c 100644
      pub(crate) fn dirty_boundaries(&self) -> &[NodeId] {
          &self.dirty_boundaries
 diff --git a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
-index 5b5d52cb1..71d382774 100644
+index 5b5d52cb1..1b24de3cd 100644
 --- a/crates/nsh-core/src/core/list.rs
 +++ b/crates/nsh-core/src/core/list.rs
 @@ -763,6 +763,24 @@ pub(super) struct StickyRange {
@@ -1810,9 +1810,9 @@ index 5b5d52cb1..71d382774 100644
      /// The list's viewport grew since [`ListState::anchor_end`] last
      /// anchored the end: the platform clamps to an end that came nearer.
      pub(super) grew: bool,
-+    /// The mount (`Core::batches`) the viewport grew in last: what scrolls
-+    /// the list in that mount goes before its frame, in later rounds too.
-+    pub(super) grew_in: Option<u64>,
++    /// How much longer than the content the platform was told it is
++    /// ([`ListState::hold_end`]).
++    pub(super) held: f32,
      /// Where the list rests ([`ListAlignment`]; an inverted list ignores it).
      pub(super) alignment: ListAlignment,
      /// `stickyHeaderIndices`, sorted.
@@ -1830,7 +1830,7 @@ index 5b5d52cb1..71d382774 100644
              revealing: false,
              resized: false,
              grew: false,
-+            grew_in: None,
++            held: 0.0,
              start_threshold: START_THRESHOLD,
              max_overscan: MAX_OVERSCAN,
              cost_stale: false,
@@ -1861,7 +1861,34 @@ index 5b5d52cb1..71d382774 100644
          self.reorder_sparse(diff);
      }
  
-@@ -1739,6 +1764,17 @@ impl ListState {
+@@ -1634,6 +1659,26 @@ impl ListState {
+         // after every already-issued scroll until `commit` emits its ScrollBy.
+         let at = replay(offset, &self.pending) + self.splice_anchor;
+         self.moved_to(at, self.settled());
++        if !self.pending.is_empty() {
++            self.land_in_place(self.shown_offset(offset));
++        }
++    }
++
++    /// Ends the pin of an animated scroll to where the list is already, with
++    /// nothing left to measure there: a platform reports no scroll that
++    /// moves nothing, so none may tell of the landing. `shown` is where the
++    /// platform shows the list before it animates (`offset` is where an
++    /// animation goes); it scrolls no further than the content.
++    pub(super) fn land_in_place(&mut self, shown: f32) {
++        // The view around a list in its parent's viewport scrolls, not it.
++        if !self.parent
++            && self.viewport > 0.0
++            && let Some(pin) = self.pin.filter(|pin| pin.animating)
++            && (self.clamped(shown) - pin.at).abs() <= PIN_SLACK
++            && self.viewport_measured()
++        {
++            self.pin = None;
++        }
+     }
+ 
+     /// Where `reported`, the platform's last reported offset, shows the
+@@ -1739,6 +1784,17 @@ impl ListState {
          )
      }
  
@@ -1879,19 +1906,7 @@ index 5b5d52cb1..71d382774 100644
      /// The user scrolled away from the target the list followed.
      pub(super) fn unpin(&mut self) {
          self.pin = None;
-@@ -1876,6 +1912,11 @@ impl ListState {
-         }
-     }
- 
-+    /// Whether the list is at `offset`, to within a platform's rounding.
-+    pub(super) fn is_at(&self, offset: f32) -> bool {
-+        (offset - self.offset).abs() <= PIN_SLACK
-+    }
-+
-     /// Whether a scroll command's target is still followed.
-     pub(super) fn pinned(&self) -> bool {
-         self.pin.is_some()
-@@ -2420,6 +2461,7 @@ impl ListState {
+@@ -2420,6 +2476,7 @@ impl ListState {
          if alignment != self.alignment {
              self.alignment = alignment;
              self.anchored_end = f32::NAN;
@@ -1899,7 +1914,7 @@ index 5b5d52cb1..71d382774 100644
              self.dirty = true;
          }
          self.unwatch_scroll_ownership();
-@@ -2436,6 +2478,21 @@ impl ListState {
+@@ -2436,6 +2493,21 @@ impl ListState {
      }
  
      /// Keeps `items` rendered outside the window (none: only the window's).
@@ -1921,7 +1936,7 @@ index 5b5d52cb1..71d382774 100644
      pub(super) fn set_kept(&mut self, mut items: Vec<u32>) {
          items.sort_unstable();
          items.dedup();
-@@ -2619,12 +2676,49 @@ impl ListState {
+@@ -2619,12 +2691,49 @@ impl ListState {
      /// is left to an animated scroll to the end
      /// ([`ListState::take_animated_end`]), and while that scroll is in flight
      /// its pin follows the end, not this. A step the list's own resize made
@@ -1972,7 +1987,7 @@ index 5b5d52cb1..71d382774 100644
          self.measured_scroll = 0.0;
          self.animated_end = false;
          let revealing = std::mem::take(&mut self.revealing);
-@@ -2688,7 +2782,8 @@ impl ListState {
+@@ -2688,7 +2797,8 @@ impl ListState {
                      // would cut it short.
                      return 0.0;
                  }
@@ -1982,7 +1997,32 @@ index 5b5d52cb1..71d382774 100644
                      // The platform animates there from where the list is.
                      self.animated_end = true;
                      return 0.0;
-@@ -3227,6 +3322,10 @@ impl ListState {
+@@ -2708,6 +2818,24 @@ impl ListState {
+         delta
+     }
+ 
++    /// After [`ListState::anchor_end`]: works out how much longer than the
++    /// content the platform is told it is ([`ListState::held`]). A list that
++    /// waits for its last row's size scrolls once, to where the row really
++    /// ends; when its viewport grew meanwhile by more than the row's
++    /// estimate, a platform would clamp the offset first, and that scroll
++    /// count it twice.
++    ///
++    /// Not when rows went away until the content ends above the offset: no
++    /// row would show there, so the last one would never be measured.
++    pub(super) fn hold_end(&mut self) {
++        let shows_rows = self.offset < self.content_len();
++        self.held = if self.grew && shows_rows && !self.user_owns_scroll() {
++            (self.offset - self.end_offset()).max(0.0)
++        } else {
++            0.0
++        };
++    }
++
+     /// Whether the last [`ListState::anchor_end`] left the end to an animated
+     /// scroll, once: the core pins the end and sends the scroll.
+     pub(super) fn take_animated_end(&mut self) -> bool {
+@@ -3227,6 +3355,10 @@ impl ListState {
      /// [`URGENT_STEPS`] steps (what the next frames of a fling show, by the
      /// time the rows bound now do). A step longer than the viewport is a
      /// jump: only the viewport.
@@ -1993,7 +2033,7 @@ index 5b5d52cb1..71d382774 100644
      fn urgent_span(&self, at: f32) -> (f32, f32) {
          let step = self.lead.abs();
          let ahead = if step <= self.viewport {
-@@ -3234,10 +3333,15 @@ impl ListState {
+@@ -3234,10 +3366,15 @@ impl ListState {
          } else {
              0.0
          };
@@ -2011,7 +2051,7 @@ index 5b5d52cb1..71d382774 100644
      }
  
 diff --git a/crates/nsh-core/src/core/lists.rs b/crates/nsh-core/src/core/lists.rs
-index 066327613..5eb84935d 100644
+index 066327613..19bc02209 100644
 --- a/crates/nsh-core/src/core/lists.rs
 +++ b/crates/nsh-core/src/core/lists.rs
 @@ -336,9 +336,11 @@ impl<M: TextEngine> Core<M> {
@@ -2029,47 +2069,48 @@ index 066327613..5eb84935d 100644
      pub(super) fn set_left_behind(&mut self, key: Key, left_behind: bool) {
          let node = &mut self.nodes[key as usize];
          if node.left_behind == left_behind {
-@@ -513,6 +515,10 @@ impl<M: TextEngine> Core<M> {
-         let grew = outer.is_none() && list.viewport > 0.0 && main > list.viewport;
-         list.resized |= list.viewport > 0.0 && main != list.viewport;
-         list.grew |= grew;
-+        if grew {
-+            list.grew_in = Some(self.batches);
-+        }
-+        let frame_grew = list.grew_in == Some(self.batches);
-         list.viewport = main;
-         list.border_start = if outer.is_none() { cells_inset.0 } else { 0.0 };
-         list.inset = inset;
-@@ -581,6 +587,9 @@ impl<M: TextEngine> Core<M> {
+@@ -535,7 +537,7 @@ impl<M: TextEngine> Core<M> {
+             && list.follow_end.is_some()
+             && !list.inverted
+             && !list.pinned()
+-            && list.content_len() + borders.0 < old_len
++            && list.content_len() + borders.0 < old_len - list.held
+             && !list.user_owns_scroll()
+         {
+             let clamped = list.offset.min(list.end_offset());
+@@ -581,6 +583,11 @@ impl<M: TextEngine> Core<M> {
          // Inverted lists keep their distance from the end instead;
          // `maintainVisibleContentPosition` follows the end near it.
          anchor += list.anchor_end(anchor);
++        // Before the commands, which may send the list past its end.
++        list.hold_end();
 +        if list.waits_to_show() && !self.opening_lists.contains(&id) {
 +            self.opening_lists.push(id);
 +        }
          // The last scroll command's target moves as its cells are
          // measured: the list follows it.
          let mut retarget = None;
-@@ -650,11 +659,16 @@ impl<M: TextEngine> Core<M> {
-                 }
-                 _ => continue,
-             };
-+            // An animated scroll to where the list is has nowhere to go: the
-+            // platforms report no offset for it. A pin in flight would wait
-+            // for one, and pull the list back whenever its viewport changes.
-+            let landed = animated && list.is_at(offset);
-+            let pin = pin.filter(|_| !(landed && list.viewport_measured()));
-             // An offset of the app's own ends the pin.
--            list.pin(pin, offset, animated);
-+            list.pin(pin, offset, animated && !landed);
-             // A new command replaces the pin's retargeting.
-             retarget = None;
--            if !animated {
-+            if !animated || landed {
-                 list.jump(offset);
-             }
-             if let Some(o) = &outer {
-@@ -810,8 +824,9 @@ impl<M: TextEngine> Core<M> {
+@@ -698,6 +705,19 @@ impl<M: TextEngine> Core<M> {
+             self.commands.push((id, command));
+         }
+ 
++        // Before new rows are bound: a row that changed is not measured yet.
++        let node = &mut self.nodes[key as usize];
++        if let (Some(list), Some(scroll)) = (&mut node.list, &node.scroll) {
++            let (x, y) = scroll.offset;
++            let reported = if horizontal { x } else { y };
++            // The scrolls of this layout go out after its anchoring one.
++            let jump = scrolls_to.iter().rfind(|(_, animated)| !animated);
++            list.land_in_place(match jump {
++                Some(&(offset, _)) => offset,
++                None => list.shown_offset(reported) + anchor,
++            });
++        }
++
+         // The components' own lists bind in the core, at once (their first
+         // window's overscan a round of this commit later, within the cap
+         // their viewport's rows set); the runtime's pace their overscan.
+@@ -810,8 +830,9 @@ impl<M: TextEngine> Core<M> {
          // the items changed, all of them are hidden until placed again
          // ([`Core::set_spare`]); the few the window leaves behind untouched
          // while scrolling are out of sight already and soon reused, so they
@@ -2081,19 +2122,16 @@ index 066327613..5eb84935d 100644
          // ([`Core::set_left_behind`]).
          let (window_start, window_end) = list.render_window();
          let (raw_bound_start, raw_bound_end) = list.bound_window();
-@@ -1069,8 +1084,10 @@ impl<M: TextEngine> Core<M> {
-         // scroll before the viewport grows or the content shrinks, and
-         // after the content grows (a shrinking viewport's frame comes
-         // first anyway), without overtaking an earlier counted scroll for
--        // this view already emitted in this batch.
--        let frame_at = grew
-+        // this view already emitted in this batch. The viewport may have
-+        // grown in an earlier round: a new row takes its estimate then, and
-+        // its size in this one.
-+        let frame_at = frame_grew
-             .then(|| {
-                 let after = self.after_mounted_scroll(id);
-                 self.mount[after..]
+@@ -1042,7 +1063,8 @@ impl<M: TextEngine> Core<M> {
+             return;
+         }
+         // What the platforms scroll in the list's whole frame.
+-        let content_len = content_len + borders.0;
++        let list = self.nodes[key as usize].list.as_ref().expect("list");
++        let content_len = content_len + borders.0 + list.held;
+         let content = if horizontal {
+             size_pt(content_len, cross + borders.1)
+         } else {
 diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
 index 3bb1f359c..dad696fd9 100644
 --- a/crates/nsh-core/src/core/mod.rs
@@ -2138,8 +2176,20 @@ index 856425dfe..c220270c3 100644
              || node.hidden_in_text
              || node.list.as_ref().is_some_and(|l| l.parent)
              || node.has_overlay_props()
+diff --git a/crates/nsh-core/src/core/nodes.rs b/crates/nsh-core/src/core/nodes.rs
+index 5b8daef26..aa538d7cc 100644
+--- a/crates/nsh-core/src/core/nodes.rs
++++ b/crates/nsh-core/src/core/nodes.rs
+@@ -826,6 +826,7 @@ impl<M: TextEngine> Core<M> {
+         let mut text = AttributedText {
+             max_lines: if multiline { 0 } else { 1 },
+             locale: Some(self.components.shaping_locale),
++            input: true,
+             ..AttributedText::default()
+         };
+         let mut style = scaled(
 diff --git a/crates/nsh-core/src/core/overlay.rs b/crates/nsh-core/src/core/overlay.rs
-index 9d96d6a94..92bfc8fd6 100644
+index 9d96d6a94..73925c669 100644
 --- a/crates/nsh-core/src/core/overlay.rs
 +++ b/crates/nsh-core/src/core/overlay.rs
 @@ -2395,6 +2395,11 @@ impl<M: TextEngine> Core<M> {
@@ -2154,6 +2204,73 @@ index 9d96d6a94..92bfc8fd6 100644
              let mut made = made;
              made.overlay = content;
              self.overlay_state.tooltips.insert(id, made);
+@@ -2837,11 +2842,12 @@ impl<M: TextEngine> Core<M> {
+     /// Where the platform placed overlay `id` ([`Core::set_root_overlay_room`]):
+     /// its `origin` in its root view's coordinates, the side of its anchor
+     /// it went on (the other one when it flipped it to stay on screen) and
+-    /// the `size` it shows it at, for the anchor and size it was last
+-    /// given. Its frame moves there and `onPosition` reports it at the next
+-    /// commit. A `size` less than the overlay's (a compositor shrinks a
+-    /// popup that the screen has no room for) is its room beside that
+-    /// anchor: it is laid out in it, and `onPosition` tells it as
++    /// the `size` it shows it at, for the anchor it was last given and the
++    /// size it had then, `laid` (it may have grown since: the answer comes
++    /// from another thread). Its frame moves there and `onPosition` reports
++    /// it at the next commit. A `size` less than `laid` (a compositor
++    /// shrinks a popup that the screen has no room for) is its room beside
++    /// that anchor: it is laid out in it, and `onPosition` tells it as
+     /// `available`, so a list scrolls within what is on screen. Ignored
+     /// for an overlay the platform does not place.
+     #[doc(hidden)]
+@@ -2851,6 +2857,7 @@ impl<M: TextEngine> Core<M> {
+         origin: Point<Points>,
+         placement: Placement,
+         size: Size<Points>,
++        laid: Size<Points>,
+     ) {
+         let Ok(key) = self.key(id) else {
+             return;
+@@ -2858,8 +2865,7 @@ impl<M: TextEngine> Core<M> {
+         let Some(state) = self.overlay(key) else {
+             return;
+         };
+-        let (Some(host), Some(anchor), Some((_, bounds))) =
+-            (state.host, state.native_anchor, state.placed)
++        let (Some(host), Some(anchor), Some(_)) = (state.host, state.native_anchor, state.placed)
+         else {
+             return;
+         };
+@@ -2871,7 +2877,7 @@ impl<M: TextEngine> Core<M> {
+         }
+         let placed = Some(PlatformPlaced {
+             anchor: anchor.bounds,
+-            size: bounds.size,
++            size: laid,
+             origin,
+             placement,
+         });
+@@ -2883,18 +2889,17 @@ impl<M: TextEngine> Core<M> {
+             Some((a, room)) if a == anchor.bounds => Some(room),
+             _ => None,
+         };
+-        let room = if short(size.width, bounds.size.width) || short(size.height, bounds.size.height)
+-        {
++        let room = if short(size.width, laid.width) || short(size.height, laid.height) {
+             let base = room.unwrap_or(Size {
+                 width: Points(f32::INFINITY),
+                 height: Points(f32::INFINITY),
+             });
+             Some(Size {
+-                width: match short(size.width, bounds.size.width) {
++                width: match short(size.width, laid.width) {
+                     true => Points(base.width.0.min(size.width.0)),
+                     false => base.width,
+                 },
+-                height: match short(size.height, bounds.size.height) {
++                height: match short(size.height, laid.height) {
+                     true => Points(base.height.0.min(size.height.0)),
+                     false => base.height,
+                 },
 diff --git a/crates/nsh-core/src/core/scrollbars.rs b/crates/nsh-core/src/core/scrollbars.rs
 index fa946e4c5..8e7cff347 100644
 --- a/crates/nsh-core/src/core/scrollbars.rs
@@ -2206,50 +2323,6 @@ index 1a795a1bb..4c142aa17 100644
          self.components
              .executor
              .deliver_frame(&mut self.components.services.frames, at);
-diff --git a/crates/nsh-core/src/core/tests/animation.rs b/crates/nsh-core/src/core/tests/animation.rs
-index 23b3f5667..92935da7b 100644
---- a/crates/nsh-core/src/core/tests/animation.rs
-+++ b/crates/nsh-core/src/core/tests/animation.rs
-@@ -65,6 +65,39 @@ fn follow_end_animated_stops_when_the_user_scrolls_away() {
-     assert_eq!(last_row_resized(&mut c, last, 450.0), (vec![], vec![]));
- }
- 
-+/// An app scrolls to a row that shows where it is asked for already: a card
-+/// that turned to another page at the end of a chat. A platform has nothing
-+/// to animate, so it reports nothing. The list must not wait for that scroll
-+/// to land, and go back to the row as its viewport changes.
-+#[test]
-+fn an_animated_scroll_that_goes_nowhere_does_not_hold_the_list() {
-+    let (mut c, _) = list_following_its_end(true);
-+    let end = 100.0 * 50.0 - 400.0;
-+    c.apply(Op::Command {
-+        id: 2,
-+        command: Command::ScrollToIndex {
-+            index: 99,
-+            animated: true,
-+            view_position: crate::geometry::Percentage(0.0),
-+            view_offset: px(350.0),
-+        },
-+    })
-+    .unwrap();
-+    let batch = c.commit().expect("the command");
-+    assert_eq!(scroll_tos(&batch), vec![end], "it goes to the platform");
-+    // A bar shows under the list, then goes away.
-+    for (height, by) in [(332.0, 68.0), (400.0, 0.0), (332.0, 68.0)] {
-+        c.apply(style_op(2, &[("height", StyleValue::Number(height))]))
-+            .unwrap();
-+        let batch = c.commit().expect("the viewport changed");
-+        assert_eq!(scroll_tos(&batch), Vec::<f32>::new(), "viewport {height}");
-+        assert_eq!(scrolled(&batch, 0.0), by, "viewport {height}");
-+        let at = end + 400.0 - height;
-+        c.set_scroll_offset(2, point(px(0.0), px(at)), u32::MAX);
-+        c.commit();
-+    }
-+}
-+
- #[test]
- fn animated_scroll_commands_retarget_while_rows_are_measured() {
-     let mut c = core();
 diff --git a/crates/nsh-core/src/core/tests/built_in_scrollbars.rs b/crates/nsh-core/src/core/tests/built_in_scrollbars.rs
 index 7260bee9d..76aa71f64 100644
 --- a/crates/nsh-core/src/core/tests/built_in_scrollbars.rs
@@ -2387,7 +2460,7 @@ index 33c130e53..db32bdc87 100644
  fn ToggleFollowEndChat() -> impl IntoElement {
      let tall = signal(false);
 diff --git a/crates/nsh-core/src/core/tests/lists.rs b/crates/nsh-core/src/core/tests/lists.rs
-index 20dccb365..e38c84b5d 100644
+index 20dccb365..95cee0507 100644
 --- a/crates/nsh-core/src/core/tests/lists.rs
 +++ b/crates/nsh-core/src/core/tests/lists.rs
 @@ -867,6 +867,150 @@ fn scrolling_on_hides_no_cells() {
@@ -2594,7 +2667,168 @@ index 20dccb365..e38c84b5d 100644
                  };
                  c.apply(style_op(2, &[("height", StyleValue::Number(700.0))]))
                      .unwrap();
-@@ -1810,6 +1926,263 @@ fn bottom_aligned_list(threshold: Option<Points>, offset: f32) -> Core<FakeEngin
+@@ -1742,6 +1858,160 @@ fn a_bottom_aligned_list_survives_a_viewport_growth_reported_late() {
+     }
+ }
+ 
++/// A row arrives as the viewport grows by more than the row's estimate, and
++/// JS renders it for the next commit, which may shrink the viewport again.
++/// The platform clamps the offset whenever the viewport or the content
++/// changes, whether it reports that in between or not: the list rests at its
++/// end, not short of it by what was clamped.
++#[test]
++fn a_row_rendered_after_the_viewport_grew_leaves_the_list_at_its_end() {
++    for (row, viewport) in [
++        (10.0, 468.0),
++        (30.0, 468.0),
++        (50.0, 468.0),
++        (68.0, 468.0),
++        (200.0, 468.0),
++        (30.0, 300.0),
++    ] {
++        for reports in [false, true] {
++            let mut c = core();
++            estimated_list(&mut c);
++            apply(
++                &mut c,
++                vec![
++                    Op::SetProp {
++                        id: 2,
++                        prop: Prop::ListAlignment(crate::ListAlignment::Bottom),
++                    },
++                    Op::SetProp {
++                        id: 2,
++                        prop: Prop::FollowEnd(Some(px(40.0)), false),
++                    },
++                ],
++            );
++            let (mut next_id, mut cells) = (100, Vec::new());
++            let height = |index: u32| if index < 100 { 50.0 } else { row };
++            let mut render = |c: &mut Core<FakeEngine>| {
++                render_sized_binds(c, &mut next_id, &mut cells, &height, usize::MAX)
++            };
++            let mut platform = ClampingScroll::of(2);
++            let report = |c: &mut Core<FakeEngine>, platform: &ClampingScroll| {
++                c.set_scroll_offset(2, point(px(0.0), px(platform.offset)), platform.applied);
++            };
++            loop {
++                let batch = c.commit();
++                batch.iter().for_each(|b| platform.apply(b));
++                report(&mut c, &platform);
++                if render(&mut c) == 0 && batch.is_none() {
++                    break;
++                }
++            }
++            assert_eq!(platform.offset, 4600.0, "opens at its end");
++
++            apply(
++                &mut c,
++                vec![
++                    style_op(2, &[("height", StyleValue::Number(468.0))]),
++                    Op::SetProp {
++                        id: 2,
++                        prop: Prop::Count(101),
++                    },
++                ],
++            );
++            platform.apply(&c.commit().expect("the viewport grew"));
++            assert_eq!(
++                (platform.offset, platform.content),
++                (4600.0, 5068.0),
++                "nothing is clamped while the row has no size"
++            );
++            if reports {
++                report(&mut c, &platform);
++            }
++            assert!(render(&mut c) > 0, "the new row");
++            apply(
++                &mut c,
++                vec![style_op(2, &[("height", StyleValue::Number(viewport))])],
++            );
++            platform.apply(&c.commit().expect("the new row has its size"));
++            assert_eq!(
++                (platform.offset, platform.content),
++                (5000.0 + row - viewport, 5000.0 + row),
++                "a row of {row}, then a viewport of {viewport}, reports {reports}"
++            );
++        }
++    }
++}
++
++/// The app scrolls past the end while the list waits for its new row: the
++/// content it is held with makes no room for that.
++#[test]
++fn a_scroll_past_the_end_of_a_list_that_waits_for_a_row_stays_in_its_content() {
++    let mut c = bottom_aligned_list(Some(px(40.0)), 4600.0);
++    apply(
++        &mut c,
++        vec![
++            style_op(2, &[("height", StyleValue::Number(468.0))]),
++            Op::SetProp {
++                id: 2,
++                prop: Prop::Count(101),
++            },
++            Op::Command {
++                id: 2,
++                command: Command::ScrollTo {
++                    x: px(0.0),
++                    y: px(10_000.0),
++                    animated: false,
++                },
++            },
++        ],
++    );
++    let mut platform = ClampingScroll {
++        viewport: 400.0,
++        content: 5000.0,
++        offset: 4600.0,
++        ..ClampingScroll::of(2)
++    };
++    platform.apply(&c.commit().expect("the viewport grew"));
++    assert_eq!((platform.offset, platform.content), (4600.0, 5068.0));
++}
++
++/// Most rows go away as the viewport grows, and the new last row was never
++/// measured: the platform clamps the list back to its rows, which show.
++#[test]
++fn rows_going_away_as_the_viewport_grows_leave_the_list_at_its_end() {
++    for follow_end in [None, Some(px(40.0))] {
++        for reports in [false, true] {
++            let mut c = bottom_aligned_list(follow_end, 4600.0);
++            let mut platform = ClampingScroll {
++                viewport: 400.0,
++                content: 5000.0,
++                offset: 4600.0,
++                ..ClampingScroll::of(2)
++            };
++            apply(
++                &mut c,
++                vec![
++                    style_op(2, &[("height", StyleValue::Number(468.0))]),
++                    Op::SetProp {
++                        id: 2,
++                        prop: Prop::Count(30),
++                    },
++                ],
++            );
++            platform.apply(&c.commit().expect("the viewport grew"));
++            if reports {
++                c.set_scroll_offset(2, point(px(0.0), px(platform.offset)), platform.applied);
++                c.commit().iter().for_each(|b| platform.apply(b));
++            }
++            assert_eq!(
++                (platform.offset, platform.content),
++                (1032.0, 1500.0),
++                "follow_end {follow_end:?}, reports {reports}"
++            );
++        }
++    }
++}
++
+ /// The same move leaves alone a reader whose place the grown viewport
+ /// still has room for, and a list a finger holds.
+ #[test]
+@@ -1810,6 +2080,263 @@ fn bottom_aligned_list(threshold: Option<Points>, offset: f32) -> Core<FakeEngin
      c
  }
  
@@ -2858,7 +3092,7 @@ index 20dccb365..e38c84b5d 100644
  /// A list at its end folded to no height while a row above its viewport
  /// grows: the scroll that kept its rows in place counts once.
  #[test]
-@@ -1887,7 +2260,7 @@ fn an_inverted_list_whose_viewport_and_header_grow_together_stays_at_its_end() {
+@@ -1887,7 +2414,7 @@ fn an_inverted_list_whose_viewport_and_header_grow_together_stays_at_its_end() {
                  },
              ],
          );
@@ -3009,7 +3243,7 @@ index 3363ff066..ae7a98e54 100644
          assert_eq!(
              heard(WindowEvent::ClosePress { reason }),
 diff --git a/crates/nsh-core/src/core/tests/windows.rs b/crates/nsh-core/src/core/tests/windows.rs
-index a6cf68089..9f1b6a596 100644
+index a6cf68089..dc9cc5e78 100644
 --- a/crates/nsh-core/src/core/tests/windows.rs
 +++ b/crates/nsh-core/src/core/tests/windows.rs
 @@ -437,6 +437,312 @@ fn screens_fill_their_stack_below_the_header() {
@@ -3325,6 +3559,44 @@ index a6cf68089..9f1b6a596 100644
  /// Only UIKit draws a large title, and its scroll views inset themselves
  /// under it: on iOS the content starts at the top. Android has no large
  /// title, so its content stays below the opaque bar, as without one.
+@@ -1084,6 +1390,7 @@ fn a_platform_places_the_overlays_beyond_a_root_view_and_says_where_they_went()
+         point(px(120.0), px(220.0)),
+         crate::overlay::Placement::Top,
+         crate::geometry::size(px(360.0), px(200.0)),
++        crate::geometry::size(px(360.0), px(200.0)),
+     );
+     let batch = c.commit().unwrap();
+     assert_eq!(frame_of(&batch, 10), Some(rect(120.0, 220.0, 360.0, 200.0)));
+@@ -1093,6 +1400,21 @@ fn a_platform_places_the_overlays_beyond_a_root_view_and_says_where_they_went()
+     );
+     assert!(format!("{:?}", told(&mut c).unwrap()).contains("top"));
+ 
++    // An answer for the size before it grew takes no room from it.
++    c.set_overlay_placed(
++        10,
++        point(px(120.0), px(260.0)),
++        crate::overlay::Placement::Top,
++        crate::geometry::size(px(360.0), px(160.0)),
++        crate::geometry::size(px(360.0), px(160.0)),
++    );
++    c.commit().unwrap();
++    let payload = format!("{:?}", told(&mut c).unwrap());
++    assert!(
++        payload.contains("1064") && !payload.contains("160"),
++        "{payload}"
++    );
++
+     // It had only 150 of its height on screen there (a compositor shrinks
+     // such a popup): that is its room beside this trigger, told as
+     // `available`, so a list scrolls within it.
+@@ -1101,6 +1423,7 @@ fn a_platform_places_the_overlays_beyond_a_root_view_and_says_where_they_went()
+         point(px(120.0), px(270.0)),
+         crate::overlay::Placement::Top,
+         crate::geometry::size(px(360.0), px(150.0)),
++        crate::geometry::size(px(360.0), px(200.0)),
+     );
+     c.commit().unwrap();
+     let payload = format!("{:?}", told(&mut c).unwrap());
 diff --git a/crates/nsh-core/src/core/viewport.rs b/crates/nsh-core/src/core/viewport.rs
 index 2296e6498..54b3a356f 100644
 --- a/crates/nsh-core/src/core/viewport.rs
@@ -4735,6 +5007,81 @@ index 4141fca29..2f79a5810 100644
  }
  
  /// Whether row `n` of a copy's [`SelectionModel::rows`] starts a new block
+diff --git a/crates/nsh-core/src/text.rs b/crates/nsh-core/src/text.rs
+index 8c66cc279..e6802cbe2 100644
+--- a/crates/nsh-core/src/text.rs
++++ b/crates/nsh-core/src/text.rs
+@@ -440,6 +440,10 @@ pub struct AttributedText {
+     pub rtl: bool,
+     /// Active BCP 47 locale for platform glyph selection (such as CJK Han unification variants).
+     pub locale: Option<crate::platform::Locale>,
++    /// The text of an input, which the platform's own control lays out: an
++    /// engine measures it by that control's rules where they are not its own.
++    #[doc(hidden)]
++    pub input: bool,
+     /// A long press copies the text (`userSelect: "text"` or `select-text`;
+     /// drawing only): `Some(false)` when set off, `None` when not set, which
+     /// is not selectable except where text is by default (desktop
+@@ -1387,6 +1391,7 @@ impl AttributedText {
+             writing_direction,
+             rtl,
+             locale,
++            input,
+             selectable,
+             selection_color,
+             attachments,
+@@ -1405,6 +1410,7 @@ impl AttributedText {
+             && writing_direction == &other.writing_direction
+             && rtl == &other.rtl
+             && locale == &other.locale
++            && input == &other.input
+             && selectable == &other.selectable
+             && selection_color == &other.selection_color
+             && attachments == &other.attachments
+@@ -1482,6 +1488,7 @@ impl AttributedText {
+             writing_direction,
+             rtl,
+             locale,
++            input,
+             selectable,
+             selection_color,
+             attachments,
+@@ -1502,6 +1509,7 @@ impl AttributedText {
+             && writing_direction == &other.writing_direction
+             && rtl == &other.rtl
+             && locale == &other.locale
++            && input == &other.input
+             && selectable == &other.selectable
+             && selection_color == &other.selection_color
+             && attachments == &other.attachments
+@@ -1530,6 +1538,7 @@ impl AttributedText {
+             && self.writing_direction == other.writing_direction
+             && self.rtl == other.rtl
+             && self.locale == other.locale
++            && self.input == other.input
+             && self.max_lines == other.max_lines
+             && self.ellipsize == other.ellipsize
+             && self.no_wrap == other.no_wrap
+@@ -1565,6 +1574,7 @@ impl AttributedText {
+             self.writing_direction,
+             self.rtl,
+             self.locale,
++            self.input,
+         )
+             .hash(&mut h);
+         (self.max_lines, self.ellipsize, self.no_wrap).hash(&mut h);
+diff --git a/crates/nsh-core/tests/attachment_compat.rs b/crates/nsh-core/tests/attachment_compat.rs
+index 8df220910..d1789af31 100644
+--- a/crates/nsh-core/tests/attachment_compat.rs
++++ b/crates/nsh-core/tests/attachment_compat.rs
+@@ -41,6 +41,7 @@ fn existing_attachment_literals_and_engines_remain_compatible() {
+         shadow: None,
+         links: Vec::new(),
+         link_hrefs: Vec::new(),
++        input: false,
+         test_ids: Vec::new(),
+         copy_texts: Vec::new(),
+         writing_direction: None,
 diff --git a/crates/nsh-core/unitless.txt b/crates/nsh-core/unitless.txt
 index 15f9d2407..c21c543e7 100644
 --- a/crates/nsh-core/unitless.txt
@@ -5545,7 +5892,7 @@ index ab90cc553..84f77bd64 100644
      #[cfg(target_vendor = "apple")]
      pub fn present_on_render_thread(&mut self, id: NodeId, presenter: Option<Presenter>) {
 diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
-index 617260180..7105b2216 100644
+index 617260180..df4b662cb 100644
 --- a/crates/nsh-engine/src/lib.rs
 +++ b/crates/nsh-engine/src/lib.rs
 @@ -33,8 +33,12 @@ mod script;
@@ -5562,7 +5909,64 @@ index 617260180..7105b2216 100644
  mod shader_surfaces;
  #[cfg(not(target_arch = "wasm32"))]
  mod storage;
-@@ -9260,6 +9264,112 @@ mount(App);
+@@ -2319,6 +2323,7 @@ enum Message {
+         nsh_core::Point<Points>,
+         nsh_core::overlay::Placement,
+         Size<Points>,
++        Size<Points>,
+     ),
+     /// A press beyond the root view ([`EngineControl::press_beyond_root`]).
+     PressBeyondRoot(nsh_core::Point<Points>),
+@@ -2723,8 +2728,8 @@ impl EngineControl {
+     /// Where the platform placed overlay `id` of a root view it places
+     /// overlays for: its origin in the root view's coordinates, the side
+     /// of its anchor it went on and the size it shows it at, less than the
+-    /// overlay's where the screen had no room for all of it
+-    /// ([`nsh_core::Core::set_overlay_placed`]).
++    /// size it was laid out at (`laid`) where the screen had no room for all
++    /// of it ([`nsh_core::Core::set_overlay_placed`]).
+     #[doc(hidden)]
+     pub fn set_overlay_placed(
+         &self,
+@@ -2732,10 +2737,11 @@ impl EngineControl {
+         origin: nsh_core::Point<Points>,
+         placement: nsh_core::overlay::Placement,
+         size: Size<Points>,
++        laid: Size<Points>,
+     ) {
+         let _ = self
+             .tx
+-            .send(Message::OverlayPlaced(id, origin, placement, size));
++            .send(Message::OverlayPlaced(id, origin, placement, size, laid));
+     }
+ 
+     /// A press at `page` (in the root view's coordinates) beyond the root
+@@ -6820,9 +6826,10 @@ fn to_app_points(message: &mut Message, s: f32, screen: &mut ScreenLengths) {
+         Message::OverlayArea(area) => *area = area.map(|a| a / s),
+         Message::RootOverlayArea(_, area) => *area = area.map(|a| a / s),
+         Message::RootOverlayRoom(_, room) => *room = room.map(|r| r / s),
+-        Message::OverlayPlaced(_, origin, _, size) => {
++        Message::OverlayPlaced(_, origin, _, size, laid) => {
+             point(origin);
+             *size = *size / s;
++            *laid = *laid / s;
+         }
+         Message::PressBeyondRoot(page)
+         | Message::PressBeyondRootOf(_, page)
+@@ -7145,9 +7152,9 @@ fn handle<M: TextEngine>(
+         Message::OverlayArea(area) => state.core.set_overlay_area(area),
+         Message::RootOverlayArea(id, area) => state.core.set_root_overlay_area(id, area),
+         Message::RootOverlayRoom(id, room) => state.core.set_root_overlay_room(id, room),
+-        Message::OverlayPlaced(id, origin, placement, size) => {
+-            state.core.set_overlay_placed(id, origin, placement, size)
+-        }
++        Message::OverlayPlaced(id, origin, placement, size, laid) => state
++            .core
++            .set_overlay_placed(id, origin, placement, size, laid),
+         Message::PressBeyondRoot(page) => {
+             let pressed = state.core.presses_beyond_root(page);
+             press_outside(script, &mut state.core, pressed);
+@@ -9260,6 +9267,112 @@ mount(App);
          start()
      }
  
@@ -7672,6 +8076,201 @@ index 0a5a9d62d..edaa9b2af 100644
 +            AudioPlayerSession::DuckOthers,
 +        ]
 +    );
++}
+diff --git a/crates/nsh-engine/tests/engine/list.rs b/crates/nsh-engine/tests/engine/list.rs
+index 0d62a197b..0d0babcbd 100644
+--- a/crates/nsh-engine/tests/engine/list.rs
++++ b/crates/nsh-engine/tests/engine/list.rs
+@@ -1668,3 +1668,190 @@ mount(App);
+     assert_eq!(last_text(&after_noop, "sizes:"), None);
+     let _ = std::fs::remove_dir_all(&dir);
+ }
++
++/// UIKit, Android and browsers tell only of offsets that change. An animated
++/// scroll to where the list rests keeps no target it would wait for: the list
++/// follows its end as its viewport shrinks.
++#[test]
++fn a_list_follows_its_end_after_an_animated_scroll_that_moved_nothing() {
++    assert_eq!(end_after_scroll_in_place(&["show"]), (1600.0, 1668.0));
++}
++
++/// The same for a row added in the same update: the list goes to its new end
++/// by itself too, and the animation has nothing left to move.
++#[test]
++fn a_list_follows_its_end_after_an_animated_scroll_to_a_row_just_added() {
++    assert_eq!(end_after_scroll_in_place(&["add"]), (1650.0, 1718.0));
++    // The second time the platform has an anchoring scroll behind it that
++    // was past its end, and did not report it either.
++    let twice = end_after_scroll_in_place(&["add", "add"]);
++    assert_eq!(twice, (1700.0, 1768.0));
++}
++
++/// Where a list at its end is after `buttons` scroll it to where it is, and
++/// after its viewport shrinks by 68.
++fn end_after_scroll_in_place(buttons: &[&str]) -> (f32, f32) {
++    use nsh_core::{Command, EventKind, EventPayload, geometry::point};
++
++    let mut app = Paced::start(
++        r#"
++import { List, Text, View, mount, signal } from "nsh";
++const rows = signal(Array.from({ length: 40 }, (_, i) => i));
++const log = signal("");
++const bar = signal(false);
++let list;
++function App() {
++  return <View style={{ flex: 1 }}>
++    <Text>{log()}</Text>
++    <View testID="show" onPress={() => list.scrollToIndex({ index: 39, viewOffset: 350, animated: true })} />
++    <View testID="bar" onPress={() => bar.set(true)} />
++    <View testID="add" onPress={() => {
++      const index = rows().length;
++      rows.update(r => [...r, index]);
++      list.scrollToIndex({ index, viewOffset: 350, animated: true });
++    }} />
++    <List ref={r => (list = r)} testID="list" each={rows()} estimatedItemSize={50} alignment="bottom"
++          style={{ height: bar() ? 332 : 400 }} onScroll={e => log.update(s => s + e.offset.y + " ")}
++          maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 40 }}>
++      {() => <View style={{ height: 50 }} />}
++    </List>
++  </View>;
++}
++mount(App);
++"#,
++    );
++    let control = app.engine.control();
++    let id = |app: &Paced, name: &str| {
++        app.items
++            .iter()
++            .find_map(|item| match item {
++                MountItem::ViewProps { id, props } if props.test_id.as_deref() == Some(name) => {
++                    Some(*id)
++                }
++                _ => None,
++            })
++            .unwrap()
++    };
++    // The platform: it applies the scrolls it is sent and reports as UIKit,
++    // Android and browsers do.
++    let (mut read, mut offset, mut applied) = (0, 0.0_f32, 0);
++    let mut platform = |app: &mut Paced, content: f32, height: f32| {
++        for _ in 0..20 {
++            app.settle(|_, _| {});
++            let list = id(app, "list");
++            let sent = read;
++            read = app.items.len();
++            for item in &app.items[sent..] {
++                let to = match item {
++                    MountItem::ScrollBy { id, dy, .. } if *id == list => offset + dy.0,
++                    MountItem::Command {
++                        id,
++                        command: Command::ScrollTo { y, .. },
++                    } if *id == list => y.0,
++                    _ => continue,
++                };
++                applied += 1;
++                let to = to.clamp(0.0, content - height);
++                let at = point(px(0.0), px(to));
++                if to != offset {
++                    offset = to;
++                    control.scroll(list, at, applied);
++                }
++            }
++            if read == app.items.len() && sent == read {
++                break;
++            }
++        }
++        offset
++    };
++    let press = |app: &Paced, name: &str| {
++        app.engine
++            .control()
++            .dispatch_event(id(app, name), EventKind::Press, EventPayload::None);
++    };
++    assert_eq!(platform(&mut app, 2000.0, 400.0), 1600.0);
++    let heard = app.texts.values().cloned().collect::<Vec<_>>();
++    let (mut content, mut there) = (2000.0, 0.0);
++    for button in buttons {
++        press(&app, button);
++        content += if *button == "add" { 50.0 } else { 0.0 };
++        there = platform(&mut app, content, 400.0);
++    }
++    if content == 2000.0 {
++        assert_eq!(app.texts.values().cloned().collect::<Vec<_>>(), heard);
++    }
++    press(&app, "bar");
++    (there, platform(&mut app, content, 332.0))
++}
++
++/// A list that jumps away and is sent back to its end with an animation, in
++/// one update: it is on its way, so it goes on to the new end when its
++/// viewport shrinks meanwhile.
++#[test]
++fn a_list_sent_back_to_its_end_after_a_jump_follows_it_on_the_way() {
++    use nsh_core::{Command, EventKind, EventPayload, geometry::point};
++
++    let mut app = Paced::start(
++        r#"
++import { List, View, mount, signal } from "nsh";
++const rows = Array.from({ length: 40 }, (_, i) => i);
++const height = signal(400);
++let list;
++function App() {
++  return <View style={{ flex: 1 }}>
++    <View testID="go" onPress={() => {
++      list.scrollToOffset({ offset: 1500, animated: false });
++      list.scrollToEnd({ animated: true });
++    }} />
++    <View testID="shrink" onPress={() => height.set(332)} />
++    <List ref={r => (list = r)} testID="list" each={rows} estimatedItemSize={50} style={{ height: height() }}>
++      {() => <View style={{ height: 50 }} />}
++    </List>
++  </View>;
++}
++mount(App);
++"#,
++    );
++    app.settle(|_, _| {});
++    let id = |app: &Paced, name: &str| {
++        app.items
++            .iter()
++            .find_map(|item| match item {
++                MountItem::ViewProps { id, props } if props.test_id.as_deref() == Some(name) => {
++                    Some(*id)
++                }
++                _ => None,
++            })
++            .unwrap()
++    };
++    let press = |app: &Paced, name: &str| {
++        app.engine
++            .control()
++            .dispatch_event(id(app, name), EventKind::Press, EventPayload::None);
++    };
++    let list = id(&app, "list");
++    let scrolls = |app: &Paced| {
++        app.items
++            .iter()
++            .filter_map(|item| match item {
++                MountItem::Command {
++                    id,
++                    command: Command::ScrollTo { y, animated, .. },
++                } if *id == list => Some((y.0, *animated)),
++                _ => None,
++            })
++            .collect::<Vec<_>>()
++    };
++    app.scroll_to(1600.0);
++    app.settle(|_, _| {});
++    press(&app, "go");
++    app.settle(|_, _| {});
++    assert_eq!(scrolls(&app), [(1500.0, false), (1600.0, true)]);
++    // On its way, both scrolls applied.
++    app.engine
++        .control()
++        .scroll(list, point(px(0.0), px(1530.0)), u32::MAX);
++    press(&app, "shrink");
++    app.settle(|_, _| {});
++    assert_eq!(scrolls(&app).last(), Some(&(1668.0, true)));
 +}
 diff --git a/crates/nsh-gpu/src/lib.rs b/crates/nsh-gpu/src/lib.rs
 index f9672a926..226a88d2c 100644
@@ -11267,6 +11866,130 @@ index 000000000..663312305
 +}
 +
 +mount(App);
+diff --git a/crates/nsh-platform-ios/tests/scroll_in_place/App.tsx b/crates/nsh-platform-ios/tests/scroll_in_place/App.tsx
+new file mode 100644
+index 000000000..1cae27ea1
+--- /dev/null
++++ b/crates/nsh-platform-ios/tests/scroll_in_place/App.tsx
+@@ -0,0 +1,41 @@
++import { List, type ListRef, mount, signal, Text, View } from "nsh";
++
++/** A chat at its end over a bar that comes and goes. "Show" scrolls to its
++ * last row, which is where it is asked for already; "Send" adds a row and
++ * scrolls there. */
++function App() {
++  const rows = signal(Array.from({ length: 40 }, (_, i) => `Row ${i + 1}`));
++  const bar = signal(false);
++  let list: ListRef | undefined;
++  const add = () => rows.update((all) => [...all, `Row ${all.length + 1}`]);
++  const show = () => list?.scrollToIndex({ index: rows().length - 1, viewOffset: 350, animated: true });
++  return (
++    <View style={{ flex: 1, paddingTop: 80 }}>
++      <Text onPress={show}>Show</Text>
++      <Text onPress={() => bar.update((shown) => !shown)}>Bar</Text>
++      <Text onPress={add}>Add</Text>
++      <Text
++        onPress={() => {
++          add();
++          show();
++        }}
++      >
++        Send
++      </Text>
++      <List
++        ref={(r) => (list = r)}
++        testID="list"
++        each={rows()}
++        keyExtractor={(row) => row}
++        estimatedItemSize={50}
++        alignment="bottom"
++        style={{ height: bar() ? 332 : 400 }}
++        maintainVisibleContentPosition={{ autoscrollToBottomThreshold: 40 }}
++      >
++        {(row) => <Text style={{ height: 50 }}>{row()}</Text>}
++      </List>
++    </View>
++  );
++}
++
++mount(() => <App />);
+diff --git a/crates/nsh-platform-ios/tests/scroll_in_place/ScrollInPlace.test.tsx b/crates/nsh-platform-ios/tests/scroll_in_place/ScrollInPlace.test.tsx
+new file mode 100644
+index 000000000..23bb9468f
+--- /dev/null
++++ b/crates/nsh-platform-ios/tests/scroll_in_place/ScrollInPlace.test.tsx
+@@ -0,0 +1,51 @@
++// UIKit, Android and browsers tell of a scroll only when it moves something.
++// The core follows the target of an animated scroll until it lands: where the
++// list is there already it must not wait for a report, or the list goes back
++// to that target once its viewport changes. Run this directory with
++// `nsh test --target ios`, and with `android` and `web`.
++import { expect, open, test } from "nsh/test";
++import type { App } from "nsh/test";
++
++function height(app: App): number {
++  return Math.round(app.layout("id:list")!.height);
++}
++
++/** How far `row` ends above the end of the list, in points. */
++function aboveEnd(app: App, row: string): number {
++  const [list, last] = [app.layout("id:list")!, app.layout(`text:${row}`)!];
++  // `+ 0`: a hair past the end rounds to -0, which is not 0 to `toBe`.
++  return Math.round(list.y + list.height - last.y - last.height) + 0;
++}
++
++test("a list follows its end after a scroll that moved nothing", async () => {
++  const app = await open("./App.tsx");
++  await app.waitFor("text:Row 40");
++  await app.wait(500);
++  expect(aboveEnd(app, "Row 40")).toBe(0);
++  expect(height(app)).toBe(400);
++  await app.press("text:Show");
++  await app.wait(800);
++  expect(aboveEnd(app, "Row 40")).toBe(0);
++  await app.press("text:Bar");
++  await app.wait(800);
++  expect(height(app)).toBe(332);
++  expect(aboveEnd(app, "Row 40")).toBe(0);
++  await app.press("text:Add");
++  await app.waitFor("text:Row 41");
++  await app.wait(800);
++  expect(aboveEnd(app, "Row 41")).toBe(0);
++});
++
++test("a list follows its end after a scroll to a row just added", async () => {
++  const app = await open("./App.tsx");
++  await app.waitFor("text:Row 40");
++  await app.wait(500);
++  await app.press("text:Send");
++  await app.waitFor("text:Row 41");
++  await app.wait(800);
++  expect(aboveEnd(app, "Row 41")).toBe(0);
++  await app.press("text:Bar");
++  await app.wait(800);
++  expect(height(app)).toBe(332);
++  expect(aboveEnd(app, "Row 41")).toBe(0);
++});
+diff --git a/crates/nsh-platform-ios/tests/scroll_in_place/nsh.json b/crates/nsh-platform-ios/tests/scroll_in_place/nsh.json
+new file mode 100644
+index 000000000..1b2a6728a
+--- /dev/null
++++ b/crates/nsh-platform-ios/tests/scroll_in_place/nsh.json
+@@ -0,0 +1,4 @@
++{
++  "name": "Scroll in place regression",
++  "id": "com.longbridge.nsh.tests.scrollinplace"
++}
+diff --git a/crates/nsh-platform-ios/tests/scroll_in_place/tsconfig.json b/crates/nsh-platform-ios/tests/scroll_in_place/tsconfig.json
+new file mode 100644
+index 000000000..b78fc0764
+--- /dev/null
++++ b/crates/nsh-platform-ios/tests/scroll_in_place/tsconfig.json
+@@ -0,0 +1,4 @@
++{
++  "extends": "./.nsh/tsconfig.json",
++  "include": ["**/*.ts", "**/*.tsx"]
++}
 diff --git a/crates/nsh-platform-linux/Cargo.toml b/crates/nsh-platform-linux/Cargo.toml
 index 7058571a1..645e729d3 100644
 --- a/crates/nsh-platform-linux/Cargo.toml
@@ -12816,6 +13539,136 @@ index e0311029f..cd88fc37f 100644
                      let _ = focus.activate_action(name, None);
                  }
              });
+diff --git a/crates/nsh-platform-linux/src/decor.rs b/crates/nsh-platform-linux/src/decor.rs
+index a77ef1889..1cdcade57 100644
+--- a/crates/nsh-platform-linux/src/decor.rs
++++ b/crates/nsh-platform-linux/src/decor.rs
+@@ -297,11 +297,34 @@ pub(crate) fn append_clipped(
+     }
+ }
+ 
++/// Whether the view clips its content with a path, not a rounded node.
++pub(crate) fn clips_to_path(state: &ViewState) -> bool {
++    state.clips() && Shape::of(state).is_some()
++}
++
+ /// Clips what follows to the view's rounded bounds, until the matching pop.
+ pub(crate) fn push_clip(snapshot: &gtk::Snapshot, state: &ViewState) {
++    push_clip_with_room(snapshot, state, (0.0, 0.0));
++}
++
++/// [`push_clip`] with the top edge `above` higher and the bottom one `below`
++/// lower, their corners moved along.
++pub(crate) fn push_clip_with_room(
++    snapshot: &gtk::Snapshot,
++    state: &ViewState,
++    (above, below): (f32, f32),
++) {
++    let (w, h) = (state.frame.size.width.0, state.frame.size.height.0);
++    let (y, h) = (-above, h + above + below);
+     match Shape::of(state) {
+-        Some(shape) => snapshot.push_fill(&shape.path(), gsk::FillRule::Winding),
+-        None => snapshot.push_rounded_clip(&state.rounded_bounds()),
++        Some(shape) => {
++            let shape = Shape { y, h, ..shape };
++            snapshot.push_fill(&shape.path(), gsk::FillRule::Winding);
++        }
++        None => {
++            let bounds = graphene::Rect::new(0.0, y, w, h);
++            snapshot.push_rounded_clip(&rounded(bounds, state.radii()));
++        }
+     }
+ }
+ 
+@@ -356,7 +379,7 @@ pub(crate) fn push_mask(snapshot: &gtk::Snapshot, state: &ViewState) -> bool {
+     let (w, h) = (state.frame.size.width.0, state.frame.size.height.0);
+     snapshot.push_mask(gsk::MaskMode::Alpha);
+     if w > 0.0 && h > 0.0 {
+-        draw_gradient(snapshot, mask, w, h);
++        draw_gradient(snapshot, mask, w, h, &graphene::Rect::new(0.0, 0.0, w, h));
+     }
+     snapshot.pop();
+     true
+@@ -765,7 +788,7 @@ pub(crate) fn draw_background(
+             snapshot.append_color(&rgba(bg), &rect);
+         }
+         for g in gradients.iter().rev() {
+-            draw_gradient(snapshot, g, w, h);
++            draw_gradient(snapshot, g, w, h, &rect);
+         }
+         if round || shape.is_some() {
+             snapshot.pop();
+@@ -825,12 +848,15 @@ pub(crate) fn draw_text_background(snapshot: &gtk::Snapshot, state: &ViewState)
+     if w <= 0.0 || h <= 0.0 || (bg.is_transparent() && gradients.is_empty()) {
+         return;
+     }
++    // As far as the glyphs: hinted ones may end a pixel past the box.
++    let (above, below, beside) = crate::text::overflow(state);
++    let area = graphene::Rect::new(-beside, -above, w + 2.0 * beside, h + above + below);
+     crate::text::draw_clipped_background(snapshot, state, |snapshot| {
+         if !bg.is_transparent() {
+-            snapshot.append_color(&rgba(bg), &graphene::Rect::new(0.0, 0.0, w, h));
++            snapshot.append_color(&rgba(bg), &area);
+         }
+         for g in gradients.iter().rev() {
+-            draw_gradient(snapshot, g, w, h);
++            draw_gradient(snapshot, g, w, h, &area);
+         }
+     });
+ }
+@@ -1140,8 +1166,8 @@ thread_local! {
+     };
+ }
+ 
+-/// Draws one gradient over the `w` × `h` box.
+-fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32) {
++/// Fills `bounds` with a gradient of the `w` × `h` box.
++fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32, bounds: &graphene::Rect) {
+     if g.stops.len() < 2 {
+         return;
+     }
+@@ -1164,7 +1190,6 @@ fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32) {
+         let first = resolved[0].1;
+         let last = resolved[resolved.len() - 1].1;
+         let repeating = g.repeating && last - first > 1e-4;
+-        let bounds = graphene::Rect::new(0.0, 0.0, w, h);
+         match g.kind {
+             GradientKind::Radial {
+                 circle,
+@@ -1194,10 +1219,10 @@ fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32) {
+                 let start = lo / hi;
+                 if repeating {
+                     snapshot.append_node(gsk::RepeatingRadialGradientNode::new(
+-                        &bounds, &center, rx, ry, start, 1.0, out,
++                        bounds, &center, rx, ry, start, 1.0, out,
+                     ));
+                 } else {
+-                    snapshot.append_radial_gradient(&bounds, &center, rx, ry, start, 1.0, out);
++                    snapshot.append_radial_gradient(bounds, &center, rx, ry, start, 1.0, out);
+                 }
+             }
+             GradientKind::Conic { from, x, y } => {
+@@ -1212,7 +1237,7 @@ fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32) {
+                 gsk_stops(fitted, out);
+                 let center = graphene::Point::new(x.0 * w, y.0 * h);
+                 // GSK takes the start angle in degrees.
+-                snapshot.append_conic_gradient(&bounds, &center, from.to_degrees(), out);
++                snapshot.append_conic_gradient(bounds, &center, from.to_degrees(), out);
+             }
+             kind => {
+                 let angle = kind.linear_angle(size).unwrap_or(deg(180.0));
+@@ -1231,9 +1256,9 @@ fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32) {
+                     |t: f32| graphene::Point::new(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+                 let (start, end) = (at(lo), at(hi));
+                 if repeating {
+-                    snapshot.append_repeating_linear_gradient(&bounds, &start, &end, out);
++                    snapshot.append_repeating_linear_gradient(bounds, &start, &end, out);
+                 } else {
+-                    snapshot.append_linear_gradient(&bounds, &start, &end, out);
++                    snapshot.append_linear_gradient(bounds, &start, &end, out);
+                 }
+             }
+         }
 diff --git a/crates/nsh-platform-linux/src/dmabuf.rs b/crates/nsh-platform-linux/src/dmabuf.rs
 new file mode 100644
 index 000000000..1a9756601
@@ -14004,13 +14857,15 @@ index 1efb0cd46..200f2eef3 100644
              unsafe { (loaded().gst_bus_add_watch_full)(self.as_ptr(), 0, call, data, Some(free)) };
          (id != 0).then_some(Watch(id))
 diff --git a/crates/nsh-platform-linux/src/gtk_test.rs b/crates/nsh-platform-linux/src/gtk_test.rs
-index 28fae4b40..87ecfac60 100644
+index 28fae4b40..b81fdd3a5 100644
 --- a/crates/nsh-platform-linux/src/gtk_test.rs
 +++ b/crates/nsh-platform-linux/src/gtk_test.rs
-@@ -64,6 +64,14 @@ pub(crate) fn run<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) ->
+@@ -64,6 +64,16 @@ pub(crate) fn run<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) ->
                  let initialized = gtk::init().is_ok();
                  let _ = ready.send(initialized);
                  if initialized {
++                    // As an app has it: inputs are measured by it.
++                    crate::text::read_font_rendering();
 +                    // The test input methods in text_input stay registered
 +                    // for the process. Even the lowest priority can put one
 +                    // ahead of GTK's fallback. Keep GTK's choice before any
@@ -14022,7 +14877,7 @@ index 28fae4b40..87ecfac60 100644
                      for job in queue {
                          job();
                      }
-@@ -100,6 +108,55 @@ pub(crate) fn run<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) ->
+@@ -100,6 +110,55 @@ pub(crate) fn run<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) ->
      }
  }
  
@@ -14078,7 +14933,7 @@ index 28fae4b40..87ecfac60 100644
  /// A surface with no app and no GPU device (the tests open none).
  pub(crate) fn surface() -> Rc<Surface> {
      let surface = Surface::new(Default::default());
-@@ -193,9 +250,15 @@ pub(crate) fn pixels(widget: &impl IsA<gtk::Widget>) -> Vec<[u8; 4]> {
+@@ -193,9 +252,15 @@ pub(crate) fn pixels(widget: &impl IsA<gtk::Widget>) -> Vec<[u8; 4]> {
  
  /// Runs the GTK thread's main loop until `done`, for five seconds at most:
  /// whether it is done.
@@ -14096,7 +14951,7 @@ index 28fae4b40..87ecfac60 100644
      while !done() {
          if Instant::now() >= until {
              return false;
-@@ -230,3 +293,81 @@ pub(crate) fn flush(surface: &Surface) {
+@@ -230,3 +295,81 @@ pub(crate) fn flush(surface: &Surface) {
          Err(_) => false,
      }));
  }
@@ -21029,6 +21884,220 @@ index 000000000..eba00e2b0
 +    };
 +    event.map(Said::Event)
 +}
+diff --git a/crates/nsh-platform-linux/src/popup.rs b/crates/nsh-platform-linux/src/popup.rs
+index f7b40396d..6568c924b 100644
+--- a/crates/nsh-platform-linux/src/popup.rs
++++ b/crates/nsh-platform-linux/src/popup.rs
+@@ -302,6 +302,8 @@ struct Popup {
+     /// they change (the frame moving where the compositor put it is the
+     /// core taking that place, not a new one).
+     request: Cell<Option<(Bounds<Points>, Size<Points>)>>,
++    /// What it covers, and the overlay's frame as laid out ([`cover`]).
++    covers: Cell<(Bounds<Points>, Bounds<Points>)>,
+     /// The side it was asked to go on.
+     asked: Cell<Placement>,
+     /// Part of the gap to its anchor went in the offset, which a flip does
+@@ -436,6 +438,7 @@ fn open(surface: &Rc<Surface>, root_id: NodeId, root: &NshView, view: &NshView)
+         popover: popover.clone(),
+         painter,
+         request: Cell::new(None),
++        covers: Cell::default(),
+         asked: Cell::new(Placement::Bottom),
+         rest: Cell::new(false),
+         flipped: Cell::new(None),
+@@ -484,6 +487,41 @@ fn close(surface: &Surface, popup: &Rc<Popup>) {
+     }
+ }
+ 
++/// What an overlay's popup covers for it, and the frame the core laid it out
++/// at.
++///
++/// While a layout animation moves the frame (a disclosure opening in a
++/// menu), the popup has room for all of the way from the start: its size is
++/// the compositor's to give, a round trip behind every frame. It takes the
++/// final frame as the animation lands ([`landed`]). An overlay that goes to
++/// another anchor is there at once.
++fn cover(
++    frame: Bounds<Points>,
++    target: Option<Bounds<Points>>,
++    same_anchor: bool,
++) -> (Bounds<Points>, Bounds<Points>) {
++    let laid = target.unwrap_or(frame);
++    let whole = if same_anchor {
++        frame.union(&laid)
++    } else {
++        laid
++    };
++    (whole, laid)
++}
++
++/// A layout animation of `view`'s frame ended, outside a batch: its popup,
++/// if it has one, takes the final size.
++pub(crate) fn landed(view: &NshView) {
++    let popup = OPEN.with_borrow(|o| {
++        o.iter()
++            .find(|p| p.view.upgrade().as_ref() == Some(view))
++            .cloned()
++    });
++    if let Some(popup) = popup {
++        place(&popup);
++    }
++}
++
+ /// Puts `popup` against its overlay's anchor, on the side the core chose,
+ /// where the core put the overlay, when its anchor or size changed.
+ fn place(popup: &Popup) {
+@@ -494,14 +532,18 @@ fn place(popup: &Popup) {
+     let Some(anchor) = s.props.overlay_anchor else {
+         return;
+     };
+-    let frame = s.frame;
++    let asked = popup.request.get();
++    let same_anchor = asked.is_some_and(|r| r.0 == anchor.bounds);
++    let target = s.live.as_ref().and_then(|l| l.frame_target());
++    let (frame, laid) = cover(s.frame, target, same_anchor);
++    popup.covers.set((frame, laid));
+     let (mx, my) = margin(&s);
+     drop(s);
+     // The drawing follows the frame wherever the core put it.
+     if popup.margin.replace((mx, my)) != (mx, my) {
+         shadow_class(&popup.popover, mx as i32);
+     }
+-    // The painter is the frame; the shadow round it is the popover's
++    // The painter is what the popup covers; the shadow round it is the popover's
+     // ([`shadow_class`]), which the painter draws in past its own edges.
+     popup
+         .painter
+@@ -513,10 +555,10 @@ fn place(popup: &Popup) {
+         frame.size.height.0.max(1.0).ceil() as i32,
+     );
+     let request = Some((anchor.bounds, frame.size));
+-    if popup.request.get() == request {
++    if asked == request {
+         return;
+     }
+-    if popup.request.get().is_some_and(|r| r.0 != anchor.bounds) {
++    if asked.is_some() && !same_anchor {
+         popup.flipped.set(None);
+     }
+     popup.request.set(request);
+@@ -740,7 +782,7 @@ fn shadow_class(popover: &gtk::Popover, m: i32) {
+ /// flipped to included) goes to the core, and the popup takes the pointer
+ /// only over the overlay's frame.
+ fn placed(popup: &Popup) {
+-    let (Some(root), Some(view)) = (popup.root.upgrade(), popup.view.upgrade()) else {
++    let Some(root) = popup.root.upgrade() else {
+         return;
+     };
+     let Some(gdk_surface) = popup.popover.surface() else {
+@@ -784,7 +826,13 @@ fn placed(popup: &Popup) {
+     };
+     let vertical = !popup.asked.get().is_horizontal();
+     let placement = side(gdk_popup.rect_anchor(), vertical);
+-    let origin = point(px(x.round()), px(y.round()));
++    // The overlay's own start in it, once the animation landed.
++    let (frame, laid) = popup.covers.get();
++    let (in_x, in_y) = (
++        laid.origin.x.0 - frame.origin.x.0,
++        laid.origin.y.0 - frame.origin.y.0,
++    );
++    let origin = point(px((x + in_x).round()), px((y + in_y).round()));
+     // The compositor shrinks a popup the screen has no room for
+     // (`resize_x`, `resize_y`): the frame's share of what it gave is the
+     // overlay's room there. The compositor cuts the frame (the shadow is
+@@ -799,27 +847,26 @@ fn placed(popup: &Popup) {
+         place(popup);
+         return;
+     }
+-    let frame = view.state().frame;
+     let (mx, my) = popup.margin.get();
+     let shown = size(
+         px(room(
+             gdk_surface.width() as f32,
+-            painter_at.x(),
++            painter_at.x() + in_x,
+             mx,
+-            frame.size.width.0,
++            laid.size.width.0,
+         )),
+         px(room(
+             gdk_surface.height() as f32,
+-            painter_at.y(),
++            painter_at.y() + in_y,
+             my,
+-            frame.size.height.0,
++            laid.size.height.0,
+         )),
+     );
+     if popup.told.get() != Some((origin, placement, shown)) {
+         popup.told.set(Some((origin, placement, shown)));
+         if let Some(surface) = Surface::by_key(popup.surface) {
+-            let id = popup.id;
+-            surface.control(|c| c.set_overlay_placed(id, origin, placement, shown));
++            let (id, laid) = (popup.id, laid.size);
++            surface.control(|c| c.set_overlay_placed(id, origin, placement, shown, laid));
+         }
+     }
+     // The shadow lets the pointer through: only the frame takes it.
+@@ -1279,6 +1326,58 @@ mod tests {
+         });
+     }
+ 
++    /// A layout animation moves the frame between batches, one display frame
++    /// at a time: the popup has room for where it goes from its start, and
++    /// keeps the room it had until a shrinking one is there.
++    #[test]
++    fn a_popup_has_room_for_an_animated_size_from_its_start() {
++        gtk_test::run(|| {
++            let (surface, window, popover) = with_popup();
++            assert!(wait_until(|| popover.is_mapped()));
++            let popup = popups_of(&surface.root).pop().expect("the popup");
++            let to = |height: f32| {
++                gtk_test::apply(
++                    &surface,
++                    &[
++                        MountItem::LayoutAnimation(nsh_core::LayoutAnimation::EASE_IN_EASE_OUT),
++                        MountItem::Frame {
++                            id: 2,
++                            frame: gtk_test::frame(20.0, 20.0, 80.0, height),
++                        },
++                    ],
++                );
++                place(&popup);
++            };
++            let view = gtk_test::view(&surface, 2);
++            let asked = || popup.request.get().expect("placed").1.height.0;
++            to(200.0);
++            assert_eq!((view.state().frame.size.height.0, asked()), (40.0, 200.0));
++            assert!(wait_until(|| view.state().frame.size.height.0 == 200.0));
++            to(60.0);
++            assert_eq!(asked(), 200.0);
++            assert!(wait_until(|| view.state().frame.size.height.0 == 60.0));
++            assert_eq!(asked(), 60.0);
++            window.destroy();
++        });
++    }
++
++    #[test]
++    fn a_popup_covers_the_way_of_its_overlay() {
++        let (small, large) = (rect(20.0, 20.0, 80.0, 40.0), rect(20.0, 20.0, 80.0, 90.0));
++        assert_eq!(cover(small, None, true), (small, small));
++        assert_eq!(cover(small, Some(large), true), (large, large));
++        assert_eq!(cover(large, Some(small), true), (large, small));
++        // Above its anchor, it grows up from it.
++        let up = rect(20.0, -70.0, 80.0, 80.0);
++        assert_eq!(
++            cover(rect(20.0, -30.0, 80.0, 40.0), Some(up), true),
++            (up, up)
++        );
++        // Going to another anchor, it is there at once.
++        let there = rect(200.0, 20.0, 80.0, 90.0);
++        assert_eq!(cover(small, Some(there), false), (there, there));
++    }
++
+     #[test]
+     fn a_whole_frame_keeps_its_room() {
+         // A 44-point menu with 66 points of shadow on each side, the
 diff --git a/crates/nsh-platform-linux/src/scroll.rs b/crates/nsh-platform-linux/src/scroll.rs
 index 93dc25e34..fc7601206 100644
 --- a/crates/nsh-platform-linux/src/scroll.rs
@@ -22664,10 +23733,35 @@ index 2238267ba..fd5408de0 100644
      fn unchanged_environment_is_deduplicated() {
          let base = Environment::default();
 diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
-index 75530daaa..2e49a72a8 100644
+index 75530daaa..1b56c4b00 100644
 --- a/crates/nsh-platform-linux/src/text.rs
 +++ b/crates/nsh-platform-linux/src/text.rs
-@@ -219,6 +219,42 @@ fn weight(w: u16) -> pango::Weight {
+@@ -6,8 +6,10 @@
+ //! run the font's description, the glyph ids and positions; the main thread
+ //! loads the same fonts by description from GTK's font map and draws the
+ //! glyphs where the engine put them (`gsk::TextNode`), so what was measured
+-//! is what is drawn. Hinted metrics and rounded glyph positions are off on
+-//! both sides, so measuring is resolution-independent.
++//! is what is drawn. Layout has neither hinted metrics nor rounded glyph
++//! positions, so measuring is resolution-independent; only drawing hints
++//! ([`font_options`]), and what an input holds is measured as GTK lays it
++//! out ([`FontRendering::widgets_round`]).
+ //!
+ //! Colors and decorations are not part of a layout: they are read from the
+ //! drawn text's spans, per glyph cluster, so the core keeps a layout for a
+@@ -15,8 +17,10 @@
+ //! (`TextEngine::draws_colors_from_text`).
+ 
+ use std::{
+-    cell::{Cell, OnceCell, RefCell},
++    borrow::Cow,
++    cell::{Cell, OnceCell, RefCell, RefMut},
+     ffi::c_void,
++    ops::Range,
+     path::PathBuf,
+     rc::Rc,
+     sync::{Arc, Mutex, OnceLock},
+@@ -219,6 +223,42 @@ fn weight(w: u16) -> pango::Weight {
      }
  }
  
@@ -22710,19 +23804,133 @@ index 75530daaa..2e49a72a8 100644
  /// The UTF-16 offset of every byte offset of `text` that starts a
  /// character (and of its end); other entries are those of the character
  /// they are in.
-@@ -1026,10 +1062,45 @@ fn font_rendering() -> FontRendering {
+@@ -414,6 +454,14 @@ pub(crate) struct LinuxLayout {
+     /// width (points), for hit testing (the glyph runs hold no glyph for
+     /// it).
+     attachment_extents: Vec<(u32, f32)>,
++    /// How far left and right of the text an icon that starts or ends it may
++    /// draw (points), 0 without one. A Nerd Font draws its private-use icons
++    /// up to two cells wide on an advance of one, for the blank cell after
++    /// them: past it by less than the font's height, which stands for the ink
++    /// here, so no glyph is measured.
++    icon_overhang: f32,
++    /// Left and right edge of the lines of a text with one.
++    icon_lines: (f32, f32),
+ }
+ 
+ /// A stretch of one line the caret moves over as a unit (content
+@@ -459,6 +507,8 @@ pub(crate) struct Prepared {
+     attachments: Vec<(u32, f32)>,
+     /// Per attachment, in order: its UTF-16 index and width (points).
+     attachment_extents: Vec<(u32, f32)>,
++    /// It starts or ends with an icon ([`LinuxLayout::icon_overhang`]).
++    icon: bool,
+     max_lines: u32,
+     ellipsize: pango::EllipsizeMode,
+     no_wrap: bool,
+@@ -673,6 +723,11 @@ impl Prepared {
+     }
+ }
+ 
++/// A private-use character, which fonts such as Nerd Fonts draw icons for.
++fn is_icon(c: char) -> bool {
++    matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10fffd}')
++}
++
+ /// What the line of a run whose baseline is shifted by `shift` holds for it
+ /// above and below its baseline (Pango units). In lines as tall as their
+ /// fonts, the run's line box moved with it; with a fixed `lineHeight`
+@@ -735,6 +790,8 @@ pub(crate) struct PangoTextEngine {
+     /// Spare layouts made with `ltr` and with `rtl`.
+     ltr_pool: Rc<LayoutPool>,
+     rtl_pool: Rc<LayoutPool>,
++    /// The same for the text of inputs, where GTK rounds its advances.
++    inputs: Option<[(pango::Context, Rc<LayoutPool>); 2]>,
+ }
+ 
+ /// The spans on the root's line height (byte ranges) and the strut's box
+@@ -952,6 +1009,9 @@ pub(crate) struct FontRendering {
+     pub(crate) hint_metrics: bool,
+     /// Whether these choices came from `gtk-font-rendering=manual`.
+     pub(crate) manual: bool,
++    /// Whether GTK's own widgets have their glyphs on whole pixels: a text
++    /// input wraps by those advances, so its text is measured with them.
++    pub(crate) widgets_round: bool,
+ }
+ 
+ impl Default for FontRendering {
+@@ -963,54 +1023,11 @@ impl Default for FontRendering {
+             antialias: pangocairo::cairo::Antialias::Gray,
+             hint_metrics: false,
+             manual: false,
++            widgets_round: false,
+         }
+     }
+ }
+ 
+-/// Whether OpenType CFF fonts should be drawn unhinted to avoid FreeType's
+-/// Adobe CFF stem hinter pushing horizontal strokes outside the unhinted
+-/// `ink_rect` used by GTK 4's GPU glyph atlas (#7295). Only applies under
+-/// NSH's automatic defaults when metrics are unhinted.
+-fn should_unhint_cff_draw(rendering: FontRendering) -> bool {
+-    !rendering.manual
+-        && !rendering.hint_metrics
+-        && rendering.hint_style != pangocairo::cairo::HintStyle::None
+-}
+-
+-/// Returns `true` when an SFNT or TTC header declares OpenType CFF outlines
+-/// (`OTTO`). Reads at most 20 bytes.
+-fn is_cff_sfnt<R: std::io::Read + std::io::Seek>(mut r: R) -> bool {
+-    use std::io::SeekFrom;
+-    let mut magic = [0u8; 4];
+-    if r.read_exact(&mut magic).is_err() {
+-        return false;
+-    }
+-    if &magic == b"OTTO" {
+-        return true;
+-    }
+-    if &magic != b"ttcf" {
+-        return false;
+-    }
+-    let mut header = [0u8; 12];
+-    if r.read_exact(&mut header).is_err() {
+-        return false;
+-    }
+-    let num_fonts = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
+-    if num_fonts == 0 {
+-        return false;
+-    }
+-    let off0 = u32::from_be_bytes([header[8], header[9], header[10], header[11]]);
+-    if r.seek(SeekFrom::Start(u64::from(off0))).is_err() {
+-        return false;
+-    }
+-    let mut face_magic = [0u8; 4];
+-    r.read_exact(&mut face_magic).is_ok() && &face_magic == b"OTTO"
+-}
+-
+-fn is_cff_font_file(path: &str) -> bool {
+-    std::fs::File::open(path).is_ok_and(is_cff_sfnt)
+-}
+-
+ static FONT_RENDERING: Mutex<Option<FontRendering>> = Mutex::new(None);
+ 
+ fn font_rendering() -> FontRendering {
+@@ -1024,12 +1041,47 @@ fn font_rendering() -> FontRendering {
+ /// before an engine starts. With `gtk-font-rendering=manual` GTK draws
+ /// its text with `gtk-xft-hintstyle`, `gtk-xft-antialias` and
  /// `gtk-hint-font-metrics`, and so does NSH; otherwise (automatic) NSH
- /// keeps its defaults.
+-/// keeps its defaults.
++/// keeps its defaults, but for [`hint_gtk_text`].
  pub(crate) fn read_font_rendering() {
 -    let rendering = gtk::Settings::default()
 -        .map(|s| font_rendering_from(&s))
 +    let mut read = FONT_RENDERING.lock().unwrap_or_else(|e| e.into_inner());
 +    if read.is_some_and(|rendering| !rendering.manual) {
-+        // `manual` now is what `unhint_gtk_text` set, not the desktop's.
++        // `manual` now is what `hint_gtk_text` set, not the desktop's.
 +        return;
 +    }
 +    let settings = gtk::Settings::default();
-+    let rendering = settings
++    let mut rendering = settings
 +        .as_ref()
 +        .map(font_rendering_from)
          .unwrap_or_default();
@@ -22730,18 +23938,17 @@ index 75530daaa..2e49a72a8 100644
 +    if let Some(settings) = &settings
 +        && !rendering.manual
 +    {
-+        unhint_gtk_text(settings);
++        rendering.widgets_round = hint_gtk_text(settings);
 +    }
 +    *read = Some(rendering);
 +}
 +
-+/// Has GTK draw the text of its own widgets (text inputs, menus, dialogs)
-+/// unhinted. Its automatic font rendering hints glyphs slightly at a scale
-+/// of 1 but measures them unhinted, so FreeType's CFF hinter moves strokes
-+/// out of the `ink_rect` its glyph atlas keeps: Noto Sans CJK's characters
-+/// lose their lowest row (#7295, as [`should_unhint_cff_draw`]). The setting
-+/// is one for all fonts. Metrics stay as they were, so nothing moves.
-+fn unhint_gtk_text(settings: &gtk::Settings) {
++/// Has GTK measure the glyphs of its own widgets' text (text inputs, menus,
++/// dialogs) as it draws them, for the reason [`font_options`] gives: its
++/// automatic font rendering hints them slightly at a scale of 1 but measures
++/// them unhinted. Hinted metrics also round advances to whole pixels, which
++/// GTK's settings do not let apart. Returns whether it does.
++fn hint_gtk_text(settings: &gtk::Settings) -> bool {
 +    use gtk::prelude::ObjectExt;
 +    // Before GTK 4.16 there is no choice.
 +    let Some(manual) = settings
@@ -22749,17 +23956,76 @@ index 75530daaa..2e49a72a8 100644
 +        .and_then(|property| gtk::glib::EnumClass::with_type(property.value_type()))
 +        .and_then(|class| class.to_value_by_nick("manual"))
 +    else {
-+        return;
++        return false;
 +    };
 +    settings.set_property("gtk-xft-antialias", 1);
-+    settings.set_property("gtk-xft-hinting", 0);
-+    settings.set_property("gtk-xft-hintstyle", "hintnone");
-+    settings.set_property("gtk-hint-font-metrics", false);
++    settings.set_property("gtk-xft-hinting", 1);
++    settings.set_property("gtk-xft-hintstyle", "hintslight");
++    settings.set_property("gtk-hint-font-metrics", true);
 +    settings.set_property_from_value("gtk-font-rendering", &manual);
++    true
  }
  
  fn font_rendering_from(settings: &gtk::Settings) -> FontRendering {
-@@ -1222,7 +1293,7 @@ impl PangoTextEngine {
+@@ -1042,7 +1094,6 @@ fn font_rendering_from(settings: &gtk::Settings) -> FontRendering {
+     if !manual {
+         return rendering;
+     }
+-    rendering.manual = true;
+     if settings.property::<i32>("gtk-xft-hinting") == 0 {
+         rendering.hint_style = HintStyle::None;
+     } else if let Some(style) = settings.property::<Option<String>>("gtk-xft-hintstyle") {
+@@ -1060,16 +1111,25 @@ fn font_rendering_from(settings: &gtk::Settings) -> FontRendering {
+     }
+     if settings.find_property("gtk-hint-font-metrics").is_some() {
+         rendering.hint_metrics = settings.property::<bool>("gtk-hint-font-metrics");
++        rendering.widgets_round = rendering.hint_metrics;
+     }
+     rendering
+ }
+ 
+ /// Font options of a context. Layout (`draw` false) is unhinted unless
+ /// metrics are hinted, so measuring stays resolution-independent by default.
++///
++/// Fonts that draw hinted glyphs always have hinted metrics: GSK sizes a
++/// glyph's place in its atlas by the glyph's extents, which cairo reports
++/// unhinted without them. FreeType's CFF hinter moves strokes past those, and
++/// Noto Sans CJK's characters lost their top or bottom row (#7295). Layout
++/// and the positions given to GSK stay as they were; GSK puts the baseline of
++/// hinted glyphs on a whole device pixel, of unhinted ones on a quarter.
+ fn font_options(rendering: FontRendering, draw: bool) -> Option<pangocairo::cairo::FontOptions> {
+     use pangocairo::cairo::{HintMetrics, HintStyle};
+     let mut options = pangocairo::cairo::FontOptions::new().ok()?;
+-    options.set_hint_metrics(if rendering.hint_metrics {
++    let hinted_glyphs = draw && rendering.hint_style != HintStyle::None;
++    options.set_hint_metrics(if rendering.hint_metrics || hinted_glyphs {
+         HintMetrics::On
+     } else {
+         HintMetrics::Off
+@@ -1200,6 +1260,14 @@ impl PangoTextEngine {
+         ltr.set_base_dir(pango::Direction::Ltr);
+         let rtl = context(&font_map, rendering, false);
+         rtl.set_base_dir(pango::Direction::Rtl);
++        let inputs = (rendering.widgets_round && !rendering.hint_metrics).then(|| {
++            [pango::Direction::Ltr, pango::Direction::Rtl].map(|direction| {
++                let context = context(&font_map, rendering, false);
++                context.set_round_glyph_positions(true);
++                context.set_base_dir(direction);
++                (context, Rc::default())
++            })
++        });
+         PangoTextEngine {
+             font_map,
+             ltr,
+@@ -1209,6 +1277,7 @@ impl PangoTextEngine {
+             line_heights: RefCell::default(),
+             ltr_pool: Rc::default(),
+             rtl_pool: Rc::default(),
++            inputs,
+         }
+     }
+ 
+@@ -1222,7 +1291,7 @@ impl PangoTextEngine {
          // A bitmap font (color emoji) describes its strike's size; it is
          // scaled to the size asked for.
          desc.set_absolute_size(f64::from(size) * f64::from(pango::SCALE));
@@ -22768,7 +24034,7 @@ index 75530daaa..2e49a72a8 100644
          let mut desc = desc.to_str().to_string();
          if let Some(file) = font_file_of(font) {
              desc.push('\n');
-@@ -1711,7 +1782,8 @@ impl TextEngine for PangoTextEngine {
+@@ -1711,7 +1780,8 @@ impl TextEngine for PangoTextEngine {
          text: &AttributedText,
          alignments: &nsh_core::AttachmentAlignments,
      ) -> Prepared {
@@ -22778,7 +24044,19 @@ index 75530daaa..2e49a72a8 100644
          let rtl = match text.writing_direction {
              Some(rtl) => rtl,
              None => match pango::find_base_dir(s) {
-@@ -1761,6 +1833,14 @@ impl TextEngine for PangoTextEngine {
+@@ -1720,7 +1790,10 @@ impl TextEngine for PangoTextEngine {
+                 _ => text.rtl,
+             },
+         };
+-        let (context, pool) = if rtl {
++        let (context, pool) = if let (true, Some(inputs)) = (text.input, &self.inputs) {
++            let (context, pool) = &inputs[usize::from(rtl)];
++            (context, pool)
++        } else if rtl {
+             (&self.rtl, &self.rtl_pool)
+         } else {
+             (&self.ltr, &self.ltr_pool)
+@@ -1761,6 +1834,14 @@ impl TextEngine for PangoTextEngine {
          hyphens.set_start_index(0);
          hyphens.set_end_index(u32::MAX);
          attrs.insert(hyphens);
@@ -22793,7 +24071,43 @@ index 75530daaa..2e49a72a8 100644
          let root_strut = text.paragraph_strut_or_first();
          layout.set_font_description(Some(&font_description(&root_strut, &self.ui_family)));
          let root_height = if root_strut.line_height.0 > 0.0 {
-@@ -2420,11 +2500,113 @@ impl TextEngine for PangoTextEngine {
+@@ -2002,6 +2083,7 @@ impl TextEngine for PangoTextEngine {
+             strut,
+             attachments,
+             attachment_extents,
++            icon: s.starts_with(is_icon) || s.ends_with(is_icon),
+             max_lines: text.max_lines,
+             ellipsize: match text.ellipsize {
+                 EllipsizeMode::Head => pango::EllipsizeMode::Start,
+@@ -2346,6 +2428,17 @@ impl TextEngine for PangoTextEngine {
+                 }
+             }
+         }
++        if prepared.icon {
++            let heights = out.runs.iter().map(|run| {
++                let (ascent, descent) = run.font.extents;
++                ascent + descent
++            });
++            out.icon_overhang = heights.fold(0.0, f32::max).ceil();
++            for TextLine { x, width, .. } in out.lines.iter().map(|line| &line.info) {
++                let (left, right) = out.icon_lines;
++                out.icon_lines = (left.min(x.0), right.max(x.0 + width.0));
++            }
++        }
+         TextLayout(Arc::new(out))
+     }
+ 
+@@ -2406,6 +2499,9 @@ impl TextEngine for PangoTextEngine {
+         // Fonts resolve differently now (a family may have been missing).
+         self.ltr.changed();
+         self.rtl.changed();
++        for (context, _) in self.inputs.iter().flatten() {
++            context.changed();
++        }
+         self.fonts.borrow_mut().clear();
+         Ok(())
+     }
+@@ -2420,11 +2516,113 @@ impl TextEngine for PangoTextEngine {
  /// [`set_font_files`] still applies (#2504).
  fn measure_font_map() -> pango::FontMap {
      use glib::translate::FromGlibPtrFull;
@@ -22907,7 +24221,827 @@ index 75530daaa..2e49a72a8 100644
  mod fontconfig {
      //! Fontconfig and PangoFc functions the bindings lack: an app font for
      //! a Fontconfig font map without `pango_font_map_add_font_file`, which
-@@ -3595,7 +3777,7 @@ impl Selection {
+@@ -2662,32 +2860,13 @@ fn font_file(data: &[u8]) -> std::io::Result<PathBuf> {
+ /// Fonts of the main thread, loaded from GTK's font map.
+ struct MainFonts {
+     context: pango::Context,
+-    /// Unhinted context on the same font map for drawing OpenType CFF fonts
+-    /// under automatic unhinted metrics ([`should_unhint_cff_draw`]).
+-    unhinted_context: Option<pango::Context>,
+     fonts: FxHashMap<Arc<str>, Option<pango::Font>>,
+     /// A context per font file, see [`single_file_font_map`].
+     files_contexts: FxHashMap<Box<str>, Option<pango::Context>>,
+-    /// Cached CFF header checks keyed by font file path.
+-    cff_files: FxHashMap<Box<str>, bool>,
+     /// How many of [`FONT_FILES`] were added to the font map.
+     files: usize,
+ }
+ 
+-impl MainFonts {
+-    fn is_cff(&mut self, path: &str) -> bool {
+-        if let Some(&cached) = self.cff_files.get(path) {
+-            return cached;
+-        }
+-        let cff = is_cff_font_file(path);
+-        if self.cff_files.len() >= 256 {
+-            self.cff_files.clear();
+-        }
+-        self.cff_files.insert(path.into(), cff);
+-        cff
+-    }
+-}
+-
+ thread_local! {
+     static MAIN_FONTS: RefCell<Option<MainFonts>> = const { RefCell::new(None) };
+ }
+@@ -2704,24 +2883,11 @@ fn should_use_single_file_map(expected_file: &str, resolved_file: Option<&str>)
+ fn main_font(desc: &Arc<str>) -> Option<pango::Font> {
+     MAIN_FONTS.with_borrow_mut(|fonts| {
+         let fonts = fonts.get_or_insert_with(|| {
+-            let rendering = font_rendering();
+             let map = pangocairo::FontMap::default();
+-            let unhinted_context = should_unhint_cff_draw(rendering).then(|| {
+-                context(
+-                    &map,
+-                    FontRendering {
+-                        hint_style: pangocairo::cairo::HintStyle::None,
+-                        ..rendering
+-                    },
+-                    true,
+-                )
+-            });
+             MainFonts {
+-                context: context(&map, rendering, true),
+-                unhinted_context,
++                context: context(&map, font_rendering(), true),
+                 fonts: FxHashMap::default(),
+                 files_contexts: FxHashMap::default(),
+-                cff_files: FxHashMap::default(),
+                 files: 0,
+             }
+         });
+@@ -2737,9 +2903,6 @@ fn main_font(desc: &Arc<str>) -> Option<pango::Font> {
+             }
+             fonts.files = files.len();
+             fonts.context.changed();
+-            if let Some(unhinted) = &fonts.unhinted_context {
+-                unhinted.changed();
+-            }
+         }
+         drop(files);
+         let (description, file) = desc.split_once('\n').unwrap_or((desc, ""));
+@@ -2750,41 +2913,17 @@ fn main_font(desc: &Arc<str>) -> Option<pango::Font> {
+             .and_then(|map| map.load_font(&fonts.context, &description));
+         let resolved_file = default_font.as_ref().and_then(font_file_of);
+         let use_single_file = should_use_single_file_map(file, resolved_file.as_deref());
+-        let effective_file = if use_single_file {
+-            file
+-        } else {
+-            resolved_file.as_deref().unwrap_or("")
+-        };
+-        let use_unhinted = fonts.unhinted_context.is_some()
+-            && !effective_file.is_empty()
+-            && fonts.is_cff(effective_file);
+         let font = if use_single_file {
+             if fonts.files_contexts.len() >= 64 {
+                 fonts.files_contexts.clear();
+             }
+-            let rendering = font_rendering();
+-            let effective_rendering = if use_unhinted {
+-                FontRendering {
+-                    hint_style: pangocairo::cairo::HintStyle::None,
+-                    ..rendering
+-                }
+-            } else {
+-                rendering
+-            };
+             let file_context = fonts.files_contexts.entry(file.into()).or_insert_with(|| {
+-                single_file_font_map(file).map(|map| context(&map, effective_rendering, true))
++                single_file_font_map(file).map(|map| context(&map, font_rendering(), true))
+             });
+             file_context
+                 .as_ref()
+                 .and_then(|c| c.font_map()?.load_font(c, &description))
+                 .or(default_font)
+-        } else if use_unhinted {
+-            fonts
+-                .unhinted_context
+-                .as_ref()
+-                .and_then(|c| c.font_map()?.load_font(c, &description))
+-                .filter(|f| font_file_of(f).as_deref() == Some(effective_file))
+-                .or(default_font)
+         } else {
+             default_font
+         };
+@@ -2799,6 +2938,80 @@ fn main_font(desc: &Arc<str>) -> Option<pango::Font> {
+     })
+ }
+ 
++/// The render nodes of a text, built on its first draw.
++#[derive(Default)]
++struct Nodes {
++    /// Its lines before, in and after the view's frame ([`split_lines`]).
++    split: [Range<usize>; 3],
++    text: Drawing,
++    /// The glyphs in opaque colors, the mask of `backgroundClip: "text"`.
++    mask: Drawing,
++}
++
++#[derive(Default)]
++struct Drawing {
++    /// The glyphs and the decorations of each part of the split.
++    pieces: Option<[[Option<gsk::RenderNode>; 2]; 3]>,
++    /// All of them, as last cut.
++    whole: Option<Whole>,
++}
++
++struct Whole {
++    /// Where the lines not in the frame are cut.
++    cut: Edges,
++    node: Option<gsk::RenderNode>,
++    /// Where a `node` with a shadow paints ([`draw_shadowed`]).
++    shadowed: OnceCell<Box<Shadowed>>,
++}
++
++impl Drawing {
++    /// The node of `text`, whose lines not in the frame `cut` cuts. All
++    /// glyphs are under all decorations, and the shadow is that of both.
++    fn whole<'t>(
++        &mut self,
++        split: &[Range<usize>; 3],
++        cut: Edges,
++        shadow: Option<nsh_core::TextShadow>,
++        content: Bounds<Points>,
++        layout: &LinuxLayout,
++        text: impl FnOnce() -> Cow<'t, AttributedText>,
++    ) -> &Whole {
++        // The frame may change without a new node where it cuts nothing.
++        let cuts = !split[0].is_empty() || !split[2].is_empty();
++        let cut = if cuts { cut } else { [0.0; 4] };
++        let whole = self.whole.take().filter(|whole| whole.cut == cut);
++        let whole = whole.unwrap_or_else(|| {
++            let pieces = self.pieces.get_or_insert_with(|| {
++                let text = text();
++                split
++                    .clone()
++                    .map(|lines| build_lines(&text, layout, lines, content))
++            });
++            let snapshot = gtk::Snapshot::new();
++            for kind in [0, 1] {
++                each_part(&snapshot, split, cut, |i, _| {
++                    match &pieces[i][kind] {
++                        Some(node) if i == 1 => snapshot.append_node(node),
++                        // GTK drops a clip around the node's bounds, which
++                        // may miss a row.
++                        Some(node) => append_whole(&snapshot, node),
++                        None => {}
++                    }
++                });
++            }
++            Whole {
++                cut,
++                node: snapshot.to_node().and_then(|node| match shadow {
++                    Some(shadow) => cast_shadow(&node, shadow),
++                    None => Some(node),
++                }),
++                shadowed: OnceCell::new(),
++            }
++        });
++        self.whole.insert(whole)
++    }
++}
++
+ /// The text a view draws.
+ pub(crate) struct DrawnText {
+     /// The content.
+@@ -2807,11 +3020,8 @@ pub(crate) struct DrawnText {
+     pub(crate) content: Bounds<Points>,
+     /// The engine's layout of it.
+     pub(crate) layout: TextLayout,
+-    /// The render node, built on first draw.
+-    node: OnceCell<Option<gsk::RenderNode>>,
+-    /// The glyphs in opaque colors, the mask of `backgroundClip: "text"`,
+-    /// built on first draw.
+-    mask: OnceCell<Option<gsk::RenderNode>>,
++    /// Its render nodes, from the first draw on.
++    nodes: RefCell<Option<Box<Nodes>>>,
+     /// Selection geometry reused across redraws, including selectable views.
+     selection_rects: RefCell<Vec<Bounds<Points>>>,
+     /// The selection of selectable text, kept across new content.
+@@ -2848,8 +3058,7 @@ pub(crate) fn set(
+         text: text.clone(),
+         content,
+         layout: layout.clone(),
+-        node: OnceCell::new(),
+-        mask: OnceCell::new(),
++        nodes: RefCell::default(),
+         selection_rects: RefCell::new(Vec::new()),
+         selection,
+     });
+@@ -2866,52 +3075,173 @@ pub(crate) fn selectable(state: &ViewState) -> bool {
+     state.text.as_ref().is_some_and(|t| t.text.is_selectable())
+ }
+ 
+-/// How far above and below its frame a text's glyphs and underlines may
+-/// reach (points): glyphs under a `lineHeight` shorter than their font, in a
+-/// taller fallback font, or in a frame that rounding made a pixel shorter
+-/// than the text. Its view widens the clip and damage of its content by
+-/// this much, as a browser draws text outside the box (`overflow: hidden`
+-/// still cuts it).
+-pub(crate) fn vertical_overflow(state: &ViewState) -> (f32, f32) {
++/// How far above, below and beside its frame (left and right alike) a text's
++/// glyphs and underlines may reach (points): glyphs under a `lineHeight`
++/// shorter than their font, in a taller fallback font, or in a frame that
++/// rounding made a pixel shorter than the text, and icons wider than their
++/// advance ([`layout_icon_overflow`]). Its view widens the clip and damage of
++/// its content by this much, as a browser draws text outside the box
++/// (`overflow: hidden` still cuts it).
++#[inline]
++pub(crate) fn overflow(state: &ViewState) -> (f32, f32, f32) {
+     let Some(drawn) = &state.text else {
+-        return (0.0, 0.0);
++        return (0.0, 0.0, 0.0);
+     };
+     let Some(layout) = drawn.layout.downcast::<LinuxLayout>() else {
+-        return (0.0, 0.0);
++        return (0.0, 0.0, 0.0);
+     };
+-    layout_vertical_overflow(
+-        &drawn.text,
+-        layout,
+-        drawn.content.origin.y.0,
+-        state.frame.size.height.0,
+-    )
++    let (origin, size) = (drawn.content.origin, state.frame.size);
++    let (above, below) = layout_vertical_overflow(&drawn.text, layout, origin.y.0, size.height.0);
++    let beside = layout_icon_overflow(layout, origin.x.0, size.width.0);
++    (above.ceil(), below.ceil(), beside)
+ }
+ 
+-/// [`vertical_overflow`] of `layout`, `top` below the top of a frame
+-/// `height` tall.
+-fn layout_vertical_overflow(
+-    text: &AttributedText,
+-    layout: &LinuxLayout,
+-    top: f32,
+-    height: f32,
+-) -> (f32, f32) {
++/// No less than the most of [`overflow`], for a view that may be skipped.
++#[inline]
++pub(crate) fn most_overflow(state: &ViewState) -> f32 {
++    let Some(drawn) = &state.text else {
++        return 0.0;
++    };
++    let Some(layout) = drawn.layout.downcast::<LinuxLayout>() else {
++        return 0.0;
++    };
++    let (top, height) = (drawn.content.origin.y.0, state.frame.size.height.0);
++    let (above, below) = layout_vertical_overflow(&drawn.text, layout, top, height);
++    above.max(below).max(layout.icon_overhang).ceil()
++}
++
++/// How far hinting may take a glyph's ink past its font's unhinted extents
++/// (points): a pixel, at most a point.
++const HINTED_INK: f32 = 1.0;
++
++/// Whether the box or the baseline of `line` is in a frame `height` tall whose
++/// top is `top` above the layout. The box counts too because a `lineHeight`
++/// well under the font's puts the baseline at its bottom, which rounding to
++/// pixels leaves outside the frame: up to a point, so a box may pass the
++/// frame by as much.
++fn in_frame(line: &Line, top: f32, height: f32) -> bool {
++    let (y, baseline) = (top + line.info.y.0, top + line.baseline);
++    let boxed = y >= -1.0 && y + line.info.height.0 <= height + 1.0;
++    boxed || (0.0..=height).contains(&baseline)
++}
++
++/// The lines of `layout` before, in and after such a frame.
++fn split_lines(layout: &LinuxLayout, top: f32, height: f32) -> [Range<usize>; 3] {
++    let lines = &layout.lines;
++    let inside = |line: &Line| in_frame(line, top, height);
++    let end = lines.iter().rposition(inside).map_or(0, |last| last + 1);
++    let start = lines.iter().position(inside).unwrap_or(0);
++    [0..start, start..end, end..lines.len()]
++}
++
++/// The nodes of the text `state` draws, split at its frame. The lines not in
++/// it are cut there ([`cut_lines`]), as the clip that [`overflow`] widens for
++/// the others would show some of them. A view that clips without
++/// [`leaves_room`] cuts them all itself.
++fn nodes<'a>(state: &ViewState, drawn: &'a DrawnText, layout: &LinuxLayout) -> RefMut<'a, Nodes> {
++    let split = if state.clips() && !leaves_room(state) {
++        let count = layout.lines.len();
++        [0..0, 0..count, count..count]
++    } else {
++        split_lines(layout, drawn.content.origin.y.0, state.frame.size.height.0)
++    };
++    RefMut::map(drawn.nodes.borrow_mut(), |nodes| {
++        if nodes.as_ref().is_some_and(|nodes| nodes.split != split) {
++            *nodes = None;
++        }
++        &mut **nodes.get_or_insert_with(|| {
++            Box::new(Nodes {
++                split,
++                ..Nodes::default()
++            })
++        })
++    })
++}
++
++/// Whether a view that clips leaves its text the room of [`HINTED_INK`]: one
++/// whose text casts no shadow (what hidden lines cast stays).
++fn leaves_room(state: &ViewState) -> bool {
++    state.clips() && state.text.as_ref().is_some_and(|t| t.text.shadow.is_none())
++}
++
++/// How far above and below its frame a view that clips lets its glyphs draw,
++/// where hinting may take those of a line in the frame past it: without the
++/// row it adds, characters would lose a whole stroke. None past a border,
++/// which they would show beyond.
++pub(crate) fn clip_room(state: &ViewState) -> Option<(f32, f32)> {
++    if !leaves_room(state) {
++        return None;
++    }
++    let drawn = state.text.as_ref()?;
++    let layout = drawn.layout.downcast::<LinuxLayout>()?;
++    let height = state.frame.size.height.0;
++    let (above, below) = glyph_overflow(layout, drawn.content.origin.y.0, height);
++    let borders = state.borders();
++    let widths = borders.widths.to_array();
++    let room = |past: f32, side: usize| {
++        let bordered = widths[side].0 > 0.0 && !borders.colors[side].is_transparent();
++        if bordered { 0.0 } else { past.min(HINTED_INK) }
++    };
++    let (above, below) = (room(above, 0), room(below, 2));
++    (above > 0.0 || below > 0.0).then_some((above, below))
++}
++
++/// Where the lines not in the view's frame are cut.
++fn cut_lines(state: &ViewState, drawn: &DrawnText, layout: &LinuxLayout) -> Edges {
++    let (width, height) = (state.frame.size.width.0, state.frame.size.height.0);
++    let beside = layout_icon_overflow(layout, drawn.content.origin.x.0, width);
++    [-beside, 0.0, width + beside, height]
++}
++
++/// Calls `draw` with the index and the lines of each part of `split` that has
++/// any, those not in the frame inside a clip to `cut`.
++fn each_part(
++    snapshot: &gtk::Snapshot,
++    split: &[Range<usize>; 3],
++    cut: Edges,
++    mut draw: impl FnMut(usize, Range<usize>),
++) {
++    for (i, lines) in split.iter().enumerate() {
++        if lines.is_empty() {
++            continue;
++        }
++        if i != 1 {
++            snapshot.push_clip(&rect(cut));
++        }
++        draw(i, lines.clone());
++        if i != 1 {
++            snapshot.pop();
++        }
++    }
++}
++
++/// How far the glyphs of the lines of `layout` in a frame `height` tall, whose
++/// top is `top` above it, reach above and below it.
++fn glyph_overflow(layout: &LinuxLayout, top: f32, height: f32) -> (f32, f32) {
+     let (mut above, mut below) = (0.0f32, 0.0f32);
+     for line in &layout.lines {
+-        // Only of lines whose box or baseline is in the frame: a box too
+-        // short for its text still cuts the lines past it. The box counts too
+-        // because a `lineHeight` well under the font's puts the baseline at
+-        // its bottom, which rounding to pixels leaves outside the frame: up
+-        // to a point, so a box may pass the frame by as much.
+-        let (y, baseline) = (top + line.info.y.0, top + line.baseline);
+-        let boxed = y >= -1.0 && y + line.info.height.0 <= height + 1.0;
+-        if !boxed && !(0.0..=height).contains(&baseline) {
++        // A box too short for its text still cuts the other lines.
++        if !in_frame(line, top, height) {
+             continue;
+         }
++        let baseline = top + line.baseline;
+         for run in &layout.runs[line.runs.clone()] {
+-            above = above.max(run.font.extents.0 - baseline);
+-            below = below.max(baseline + run.font.extents.1 - height);
++            above = above.max(run.font.extents.0 + HINTED_INK - baseline);
++            below = below.max(baseline + run.font.extents.1 + HINTED_INK - height);
+         }
+     }
++    (above, below)
++}
++
++/// How far `layout` reaches above and below such a frame, for [`overflow`] to
++/// round up.
++fn layout_vertical_overflow(
++    text: &AttributedText,
++    layout: &LinuxLayout,
++    top: f32,
++    height: f32,
++) -> (f32, f32) {
++    let (above, mut below) = glyph_overflow(layout, top, height);
+     let underlined = || text.spans.iter().filter(|s| s.style.decoration.underline);
+     if underlined().next().is_some() {
+         // The font's line: its bottom below the baseline, a point more for
+@@ -2931,7 +3261,38 @@ fn layout_vertical_overflow(
+         });
+         below = below.max(underline);
+     }
+-    (above.ceil(), below.ceil())
++    (above, below)
++}
++
++/// How far left and right of the frame `layout` may draw, `left` right of
++/// the left of a frame `width` wide: its icons do
++/// ([`LinuxLayout::icon_overhang`]), as in a terminal over the blank cell
++/// after one. 0 for a text wider than its view, which cuts it as any other:
++/// only an icon may leave the view, never the text beside it.
++#[inline]
++fn layout_icon_overflow(layout: &LinuxLayout, left: f32, width: f32) -> f32 {
++    if layout.icon_overhang == 0.0 {
++        return 0.0;
++    }
++    // But for the point that rounding to pixels may take off the frame.
++    let (first, last) = layout.icon_lines;
++    if left + first >= -1.0 && left + last <= width + 1.0 {
++        layout.icon_overhang
++    } else {
++        0.0
++    }
++}
++
++/// How far past the top, right, bottom and left of the glyphs that cast it
++/// the text's shadow may paint (points); `None` without one.
++#[inline]
++pub(crate) fn shadow_overflow(state: &ViewState) -> Option<[f32; 4]> {
++    let shadow = state.text.as_ref()?.text.shadow?;
++    // GSK blurs with three box filters, 1.41 times the radius in all, and
++    // bounds its node at whole points.
++    let blur = shadow.radius.0.max(0.0) * 1.5 + 1.0;
++    let (dx, dy) = (shadow.offset_x.0, shadow.offset_y.0);
++    Some([blur - dy, blur + dx, blur + dy, blur - dx].map(|v| v.max(0.0)))
+ }
+ 
+ /// Paints the view's background (`paint`) inside its text's glyphs only,
+@@ -2942,70 +3303,190 @@ pub(crate) fn draw_clipped_background(
+     paint: impl FnOnce(&gtk::Snapshot),
+ ) {
+     let Some(drawn) = &state.text else { return };
+-    let mask = drawn.mask.get_or_init(|| {
+-        let layout = drawn.layout.downcast::<LinuxLayout>()?;
++    let Some(layout) = drawn.layout.downcast::<LinuxLayout>() else {
++        return;
++    };
++    let mut nodes = nodes(state, drawn, layout);
++    let Nodes { split, mask, .. } = &mut *nodes;
++    let cut = cut_lines(state, drawn, layout);
++    let mask = mask.whole(split, cut, None, drawn.content, layout, || {
+         // The glyphs' coverage, whatever their color: the usual
+         // `color: transparent` would leave nothing of them.
+         let mut text = (*drawn.text).clone();
+-        text.shadow = None;
+         for span in &mut text.spans {
+             span.style.color = nsh_core::Color(0x000000ff);
+         }
+-        build(&text, layout, drawn.content)
++        Cow::Owned(text)
+     });
+-    if let Some(mask) = mask {
++    if let Some(mask) = &mask.node {
+         // The mask first, then what it masks.
+         snapshot.push_mask(gsk::MaskMode::Alpha);
+-        snapshot.append_node(mask);
++        append_whole(snapshot, mask);
+         snapshot.pop();
+         paint(snapshot);
+         snapshot.pop();
+     }
+ }
+ 
+-pub(crate) fn draw(snapshot: &gtk::Snapshot, state: &ViewState) {
++/// Draws what is behind the text: the backgrounds of its spans and its
++/// selection.
++pub(crate) fn draw_behind(snapshot: &gtk::Snapshot, state: &ViewState) {
+     let Some(drawn) = &state.text else { return };
+-    if drawn.text.has_backgrounds()
+-        && let Some(layout) = drawn.layout.downcast::<LinuxLayout>()
+-    {
+-        let (cx, cy) = (drawn.content.origin.x.0, drawn.content.origin.y.0);
+-        layout.background_rects(&drawn.text, |x, y, w, h, r, color| {
+-            let rect = graphene::Rect::new(cx + x, cy + y, w, h);
+-            snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(rect, r));
+-            snapshot.append_color(&crate::decor::rgba(color), &rect);
+-            snapshot.pop();
+-        });
+-    }
++    let Some(layout) = drawn.layout.downcast::<LinuxLayout>() else {
++        return;
++    };
+     // A selectable text's own selection, or its part of its area's.
+     let range = drawn
+         .selection
+         .as_ref()
+         .and_then(|s| s.range.get())
+         .or(state.area_selection);
+-    if let Some(range) = range
+-        && let Some(layout) = drawn.layout.downcast::<LinuxLayout>()
+-    {
++    if range.is_none() && !drawn.text.has_backgrounds() {
++        return;
++    }
++    let split = &nodes(state, drawn, layout).split.clone();
++    let lines_cut = cut_lines(state, drawn, layout);
++    let (cx, cy) = (drawn.content.origin.x.0, drawn.content.origin.y.0);
++    if drawn.text.has_backgrounds() {
++        each_part(snapshot, split, lines_cut, |_, lines| {
++            layout.background_rects(&drawn.text, lines, |x, y, w, h, r, color| {
++                let rect = graphene::Rect::new(cx + x, cy + y, w, h);
++                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(rect, r));
++                snapshot.append_color(&crate::decor::rgba(color), &rect);
++                snapshot.pop();
++            });
++        });
++    }
++    if let Some(range) = range {
+         let color = crate::decor::rgba(selection_tint(&drawn.text));
+-        let (cx, cy) = (drawn.content.origin.x.0, drawn.content.origin.y.0);
+         let mut rects = drawn.selection_rects.borrow_mut();
+-        rects.clear();
+-        // Hidden characters show no highlight, as nothing of them shows.
+-        for shown in drawn.text.visible_ranges(range.0..range.1) {
+-            layout.range_rects(shown, &mut rects);
+-        }
+-        for r in rects.iter() {
+-            let (x, y) = (cx + r.origin.x.0, cy + r.origin.y.0);
+-            snapshot.append_color(
+-                &color,
+-                &graphene::Rect::new(x, y, r.size.width.0, r.size.height.0),
+-            );
+-        }
++        each_part(snapshot, split, lines_cut, |_, lines| {
++            rects.clear();
++            // Hidden characters show no highlight, as nothing of them shows.
++            for shown in drawn.text.visible_ranges(range.0..range.1) {
++                layout.line_range_rects(lines.clone(), shown, &mut rects);
++            }
++            for r in rects.iter() {
++                let (x, y) = (cx + r.origin.x.0, cy + r.origin.y.0);
++                snapshot.append_color(
++                    &color,
++                    &graphene::Rect::new(x, y, r.size.width.0, r.size.height.0),
++                );
++            }
++        });
+     }
+-    let node = drawn.node.get_or_init(|| {
+-        let layout = drawn.layout.downcast::<LinuxLayout>()?;
+-        build(&drawn.text, layout, drawn.content)
++}
++
++/// Draws the text. `cut` is the clip of the view's own content, the
++/// innermost one of `snapshot`; `None` if the text has no shadow, or the
++/// view clips that too.
++pub(crate) fn draw(snapshot: &gtk::Snapshot, state: &ViewState, cut: Option<Edges>) {
++    let Some(drawn) = &state.text else { return };
++    let Some(layout) = drawn.layout.downcast::<LinuxLayout>() else {
++        return;
++    };
++    let mut nodes = nodes(state, drawn, layout);
++    let Nodes { split, text, .. } = &mut *nodes;
++    let lines_cut = cut_lines(state, drawn, layout);
++    let shadow = drawn.text.shadow;
++    let whole = text.whole(split, lines_cut, shadow, drawn.content, layout, || {
++        Cow::Borrowed(&drawn.text)
+     });
+-    let Some(node) = node else { return };
++    let Some(node) = &whole.node else { return };
++    match cut {
++        Some(cut) => draw_shadowed(snapshot, state, &whole.shadowed, node, cut),
++        None => append(snapshot, state, node),
++    }
++}
++
++/// The left, top, right and bottom edges of a rectangle (points).
++pub(crate) type Edges = [f32; 4];
++
++fn rect([left, top, right, bottom]: Edges) -> graphene::Rect {
++    graphene::Rect::new(left, top, right - left, bottom - top)
++}
++
++fn edges(r: &graphene::Rect) -> Edges {
++    let (x, y) = (r.x(), r.y());
++    [x, y, x + r.width(), y + r.height()]
++}
++
++/// Where a text with a shadow paints.
++struct Shadowed {
++    /// The bounds of its glyphs and their shadow.
++    all: Edges,
++    /// The bounds of its glyphs, a point or two wider for their edges'
++    /// antialiasing, and at whole points: a clip at a part of one would move
++    /// the shadow by it. Asked once something cuts them.
++    glyphs: OnceCell<Edges>,
++    /// The last cut through the glyphs, and the node with it.
++    last: RefCell<Option<(Edges, gsk::RenderNode)>>,
++}
++
++/// Draws `node`, a text's glyphs with their shadow, which reaches past
++/// `cut`, as in a browser. A cut that hides glyphs goes around them, inside
++/// the shadow: a line it hides casts none.
++fn draw_shadowed(
++    snapshot: &gtk::Snapshot,
++    state: &ViewState,
++    shadowed: &OnceCell<Box<Shadowed>>,
++    node: &gsk::RenderNode,
++    cut: Edges,
++) {
++    let Shadowed { all, glyphs, last } = &**shadowed.get_or_init(|| {
++        Box::new(Shadowed {
++            all: edges(&node.bounds()),
++            glyphs: OnceCell::new(),
++            last: RefCell::new(None),
++        })
++    });
++    if cut[0] <= all[0] && cut[1] <= all[1] && cut[2] >= all[2] && cut[3] >= all[3] {
++        return append(snapshot, state, node);
++    }
++    let Some(shadowed) = node.downcast_ref::<gsk::ShadowNode>() else {
++        return append(snapshot, state, node);
++    };
++    let glyphs = glyphs.get_or_init(|| {
++        // Without the room of `append_whole`.
++        let room = crate::view::TEXT_OVERHANG;
++        let [x0, y0, x1, y1] = edges(&shadowed.child().bounds().inset_r(room, room));
++        [
++            (x0 - 1.0).floor(),
++            (y0 - 1.0).floor(),
++            (x1 + 1.0).ceil(),
++            (y1 + 1.0).ceil(),
++        ]
++    });
++    // Only the edges that hide about a point of the glyphs or more: a view its
++    // text's size cuts nothing, and may grow without a new node.
++    let hides = [
++        cut[0] > glyphs[0] + 2.0,
++        cut[1] > glyphs[1] + 2.0,
++        cut[2] < glyphs[2] - 2.0,
++        cut[3] < glyphs[3] - 2.0,
++    ];
++    // Out of the clip around the view's content, and back in for what the
++    // view draws next.
++    snapshot.pop();
++    if hides == [false; 4] {
++        append(snapshot, state, node);
++    } else {
++        let inner = std::array::from_fn(|i| if hides[i] { cut[i] } else { glyphs[i] });
++        let mut last = last.borrow_mut();
++        if last.as_ref().is_none_or(|(of, _)| *of != inner) {
++            let clipped = gsk::ClipNode::new(shadowed.child(), &rect(inner));
++            let node = gsk::ShadowNode::new(clipped, &[shadowed.shadow(0)]);
++            *last = Some((inner, node.upcast()));
++        }
++        if let Some((_, node)) = &*last {
++            append(snapshot, state, node);
++        }
++    }
++    snapshot.push_clip(&rect(cut));
++}
++
++/// Appends the text's node in the color it has now.
++fn append(snapshot: &gtk::Snapshot, state: &ViewState, node: &gsk::RenderNode) {
+     // An animated color (`AnimationProp::Color`) or a transition of the
+     // text's color recolors the cached glyphs, keeping their coverage,
+     // rather than building them again on every frame.
+@@ -3037,49 +3518,87 @@ pub(crate) fn draw(snapshot: &gtk::Snapshot, state: &ViewState) {
+                 ]),
+                 &graphene::Vec4::new(c.red(), c.green(), c.blue(), 0.0),
+             );
+-            snapshot.append_node(node);
++            append_whole(snapshot, node);
+             snapshot.pop();
+         }
++        None if crate::decor::clips_to_path(state) => append_whole(snapshot, node),
+         None => snapshot.append_node(node),
+     }
+ }
+ 
+-/// The render node of a laid out text: glyph runs split where the color
+-/// or decoration changes, decorations, the shadow.
++/// Appends a text's `node` where GSK draws it into an image of its bounds (a
++/// color matrix, a mask, a shadow, a clip to a path). A text node's bounds may miss a
++/// row of a hinted glyph on a fractional baseline: a clear node around it makes
++/// room.
++fn append_whole(snapshot: &gtk::Snapshot, node: &gsk::RenderNode) {
++    let room = -crate::view::TEXT_OVERHANG;
++    let bounds = node.bounds().inset_r(room, room);
++    snapshot.append_color(&gtk::gdk::RGBA::TRANSPARENT, &bounds);
++    snapshot.append_node(node);
++}
++
++/// `node`, a text, on the shadow it casts.
++fn cast_shadow(node: &gsk::RenderNode, shadow: nsh_core::TextShadow) -> Option<gsk::RenderNode> {
++    let snapshot = gtk::Snapshot::new();
++    snapshot.push_shadow(&[gsk::Shadow::new(
++        crate::decor::rgba(shadow.color),
++        shadow.offset_x.0,
++        shadow.offset_y.0,
++        shadow.radius.0,
++    )]);
++    append_whole(&snapshot, node);
++    snapshot.pop();
++    snapshot.to_node()
++}
++
++/// The render node of a whole laid out text.
++#[cfg(test)]
+ fn build(
+     text: &AttributedText,
+     layout: &LinuxLayout,
+     content: Bounds<Points>,
+ ) -> Option<gsk::RenderNode> {
+-    if layout.runs.is_empty() {
+-        return None;
+-    }
++    let count = layout.lines.len();
++    let split = [0..0, 0..count, count..count];
++    let mut drawing = Drawing::default();
++    let text = || Cow::Borrowed(text);
++    let shadow = text().shadow;
++    let whole = drawing.whole(&split, [0.0; 4], shadow, content, layout, text);
++    whole.node.clone()
++}
++
++/// The render nodes of `lines` of a laid out text: glyph runs split where the
++/// color or decoration changes, and the decorations over them.
++fn build_lines(
++    text: &AttributedText,
++    layout: &LinuxLayout,
++    lines: Range<usize>,
++    content: Bounds<Points>,
++) -> [Option<gsk::RenderNode>; 2] {
++    let lines = &layout.lines[lines];
++    let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
++        return [None, None];
++    };
++    let shown = first.runs.start..last.runs.end;
+     let snapshot = gtk::Snapshot::new();
+-    if let Some(shadow) = text.shadow {
+-        snapshot.push_shadow(&[gsk::Shadow::new(
+-            crate::decor::rgba(shadow.color),
+-            shadow.offset_x.0,
+-            shadow.offset_y.0,
+-            shadow.radius.0,
+-        )]);
+-    }
+     let default = ResolvedTextStyle::default();
+     let px = device_pixel();
+     // One underline per line: a line set in several fonts (a CJK fallback
+     // beside Latin) draws it at its lowest top and thickest, as one
+     // continuous line rather than steps at each font change.
+-    let mut underlines = vec![(0.0f32, 0.0f32); layout.runs.len()];
+-    for line in &layout.lines {
++    let mut underlines = vec![(0.0f32, 0.0f32); shown.len()];
++    for line in lines {
+         let runs = &layout.runs[line.runs.clone()];
+         let top = runs
+             .iter()
+             .map(|r| r.font.underline.0)
+             .fold(f32::INFINITY, f32::min);
+         let thickness = runs.iter().map(|r| r.font.underline.1).fold(0.0, f32::max);
+-        underlines[line.runs.clone()].fill((top, thickness));
++        let runs = line.runs.start - shown.start..line.runs.end - shown.start;
++        underlines[runs].fill((top, thickness));
+     }
+     let mut pieces = Vec::new();
+-    for (index, run) in layout.runs.iter().enumerate() {
++    for (index, run) in layout.runs[shown].iter().enumerate() {
+         let Some(font) = main_font(&run.font.desc) else {
+             continue;
+         };
+@@ -3178,6 +3697,8 @@ fn build(
+             i = j;
+         }
+     }
++    let glyphs = snapshot.to_node();
++    let snapshot = gtk::Snapshot::new();
+     // The pieces of one span side by side (its text in several fonts) make
+     // one line, whose dashes run on across them.
+     nsh_core::decoration_strokes(
+@@ -3189,10 +3710,7 @@ fn build(
+             }
+         },
+     );
+-    if text.shadow.is_some() {
+-        snapshot.pop();
+-    }
+-    snapshot.to_node()
++    [glyphs, snapshot.to_node()]
+ }
+ 
+ /// One device pixel in points on the monitor with the fewest pixels per
+@@ -3595,7 +4113,7 @@ impl Selection {
              {
                  // X11 / Wayland: what is selected is the primary selection.
                  if let Some(text) = selected_text(&view) {
@@ -22916,7 +25050,7 @@ index 75530daaa..2e49a72a8 100644
                  }
              }
          });
-@@ -3906,7 +4088,7 @@ pub(crate) fn has_selection(view: &NshView) -> bool {
+@@ -3906,7 +4424,7 @@ pub(crate) fn has_selection(view: &NshView) -> bool {
  /// Copies the selection to the clipboard.
  fn copy(view: &NshView) {
      if let Some(text) = selected_text(view) {
@@ -22925,7 +25059,47 @@ index 75530daaa..2e49a72a8 100644
      }
  }
  
-@@ -4357,6 +4539,34 @@ fn family_names<'a>(font: &skrifa::FontRef<'a>) -> impl Iterator<Item = String>
+@@ -4160,13 +4678,14 @@ impl LinuxLayout {
+     }
+ 
+     /// Calls `f(x, y, width, height, radius, color)` with the boxes
+-    /// (content coordinates) of the span backgrounds of `text`.
++    /// (content coordinates) of the span backgrounds of `text` in `lines`.
+     fn background_rects(
+         &self,
+         text: &AttributedText,
++        lines: Range<usize>,
+         mut f: impl FnMut(f32, f32, f32, f32, f32, nsh_core::Color),
+     ) {
+-        for line in &self.lines {
++        for line in &self.lines[lines] {
+             let runs = &self.runs[line.runs.clone()];
+             if runs.is_empty() {
+                 continue;
+@@ -4231,11 +4750,20 @@ impl LinuxLayout {
+     /// selected glyphs and attachments, line high, through the line's end
+     /// where the range goes on past it.
+     pub(crate) fn range_rects(&self, range: std::ops::Range<u32>, out: &mut Vec<Bounds<Points>>) {
++        self.line_range_rects(0..self.lines.len(), range, out);
++    }
++
++    /// [`Self::range_rects`] of `lines` alone.
++    fn line_range_rects(
++        &self,
++        lines: Range<usize>,
++        range: Range<u32>,
++        out: &mut Vec<Bounds<Points>>,
++    ) {
+         if range.start >= range.end {
+             return;
+         }
+-        for line in self
+-            .lines
++        for line in self.lines[lines]
+             .iter()
+             .filter(|l| l.info.start < range.end && range.start < l.info.end)
+         {
+@@ -4357,6 +4885,34 @@ fn family_names<'a>(font: &skrifa::FontRef<'a>) -> impl Iterator<Item = String>
  mod tests {
      use super::*;
  
@@ -22960,7 +25134,546 @@ index 75530daaa..2e49a72a8 100644
      #[test]
      fn a_translucent_selection_color_is_drawn_as_written() {
          let tint = |color| {
-@@ -6189,6 +6399,36 @@ mod tests {
+@@ -5238,6 +5794,527 @@ mod tests {
+         });
+     }
+ 
++    /// And as far as the glyphs of the lines it shows reach: hinted ones may
++    /// end a pixel past a box as high as their font size.
++    #[test]
++    fn background_clip_text_fills_the_glyphs_past_the_box() {
++        crate::gtk_test::run(|| {
++            let engine = PangoTextEngine::new("sans-serif".into());
++            let inked = |s: &str, clip: bool| {
++                let style = ResolvedTextStyle {
++                    font_family: Some(nsh_core::FontFamily::new("Noto Sans CJK SC")),
++                    font_size: Points(15.0),
++                    line_height: Points(15.0),
++                    color: nsh_core::Color(if clip { 0 } else { 0x00ff00ff }),
++                    ..ResolvedTextStyle::default()
++                };
++                let t = text(&[(s, style)]);
++                let prepared = engine.prepare(&t);
++                let mut size = engine.measure(&prepared, None);
++                let layout = engine.layout(&prepared, size);
++                let view = NshView::new(1, nsh_core::ViewKind::Text);
++                let content = Bounds::new(Default::default(), size);
++                set(&view, &Arc::new(t), &layout, content);
++                size.height = Points(15.0);
++                if clip {
++                    let mut s = nsh_core::Style::default();
++                    for (name, value) in [
++                        ("backgroundImage", "linear-gradient(#00ff00, #00ff00)"),
++                        ("backgroundClip", "text"),
++                    ] {
++                        s.set(name, nsh_core::StyleValue::Str(value)).unwrap();
++                    }
++                    *view.state_mut().style = s.view;
++                }
++                view.state_mut().frame =
++                    crate::gtk_test::frame(0.0, 0.0, size.width.0, size.height.0);
++                let pixels = painted(|s| view.draw(s));
++                pixels.iter().map(|p| p[3] > 8).collect::<Vec<_>>()
++            };
++            for s in ["卷", "置", "日", "g"] {
++                let plain = inked(s, false);
++                assert!(plain.contains(&true), "{s} is drawn");
++                assert!(inked(s, true) == plain, "{s}");
++                // The same with lines after it that the box hides.
++                for after in ["\n", "\n置", "\n卷\nÅ"] {
++                    let more = format!("{s}{after}");
++                    assert!(inked(&more, false) == plain, "{more:?}");
++                    assert!(inked(&more, true) == plain, "{more:?} clipped");
++                }
++            }
++        });
++    }
++
++    /// `s` at 40 points with `shadow`, in a view of its size or of `frame`
++    /// (points), whose `state` `edit` sets up.
++    fn shadowed(
++        s: &str,
++        shadow: Option<nsh_core::TextShadow>,
++        frame: Option<(f32, f32)>,
++        edit: impl FnOnce(&mut ViewState),
++    ) -> NshView {
++        let engine = PangoTextEngine::new("sans-serif".into());
++        let style = ResolvedTextStyle {
++            font_size: Points(40.0),
++            line_height: Points(60.0),
++            color: nsh_core::Color(0xff0000ff),
++            ..ResolvedTextStyle::default()
++        };
++        let mut t = text(&[(s, style)]);
++        t.shadow = shadow;
++        let prepared = engine.prepare(&t);
++        let size = engine.measure(&prepared, None);
++        let layout = engine.layout(&prepared, size);
++        let origin = nsh_core::geometry::point(Points(0.0), Points(0.0));
++        let view = NshView::new(1, nsh_core::ViewKind::Text);
++        set(&view, &Arc::new(t), &layout, Bounds::new(origin, size));
++        let (w, h) = frame.unwrap_or((size.width.0.ceil(), size.height.0.ceil()));
++        let mut state = view.state_mut();
++        state.frame = crate::gtk_test::frame(0.0, 0.0, w, h);
++        edit(&mut state);
++        drop(state);
++        view
++    }
++
++    /// The side of the picture [`painted`] takes, and the points of it to
++    /// the left of and above the view.
++    const PICTURE: usize = 400;
++    const AROUND: usize = 100;
++
++    /// What `draw` paints, in and around a view: [`PICTURE`] rows of as many
++    /// pixels, red, green, blue and (premultiplied) alpha.
++    fn painted(draw: impl FnOnce(&gtk::Snapshot)) -> Vec<[u8; 4]> {
++        let renderer = gsk::CairoRenderer::new().upcast::<gsk::Renderer>();
++        renderer.realize(None::<&gtk::gdk::Surface>).unwrap();
++        let pixels = painted_by(&renderer, draw);
++        renderer.unrealize();
++        pixels
++    }
++
++    /// [`painted`] by another renderer.
++    fn painted_by(renderer: &gsk::Renderer, draw: impl FnOnce(&gtk::Snapshot)) -> Vec<[u8; 4]> {
++        let snapshot = gtk::Snapshot::new();
++        draw(&snapshot);
++        let (at, side) = (-(AROUND as f32), PICTURE as f32);
++        let texture = renderer.render_texture(
++            snapshot.to_node().unwrap(),
++            Some(&graphene::Rect::new(at, at, side, side)),
++        );
++        let mut downloader = gtk::gdk::TextureDownloader::new(&texture);
++        downloader.set_format(gtk::gdk::MemoryFormat::R8g8b8a8Premultiplied);
++        let (bytes, stride) = downloader.download_bytes();
++        bytes
++            .chunks(stride)
++            .flat_map(|row| row[..PICTURE * 4].as_chunks::<4>().0.to_vec())
++            .collect()
++    }
++
++    /// The pixels of [`painted`] outside a view `width` by `height`.
++    fn outside(pixels: &[[u8; 4]], (width, height): (f32, f32)) -> Vec<[u8; 4]> {
++        let (w, h) = (width as usize, height as usize);
++        let inside = |i: usize| {
++            (AROUND..AROUND + w).contains(&(i % PICTURE))
++                && (AROUND..AROUND + h).contains(&(i / PICTURE))
++        };
++        (0..pixels.len())
++            .filter(|i| !inside(*i))
++            .map(|i| pixels[i])
++            .collect()
++    }
++
++    fn blue_shadow(x: f32, y: f32, radius: f32) -> Option<nsh_core::TextShadow> {
++        Some(nsh_core::TextShadow {
++            color: nsh_core::Color(0x0000ffff),
++            offset_x: Points(x),
++            offset_y: Points(y),
++            radius: Points(radius),
++        })
++    }
++
++    /// An icon at a text's end, wider than its advance, is drawn whole, as a
++    /// terminal's is over the blank cell after it, unless the view clips it.
++    /// A text wider than its view is cut at the view's edge, with an icon or
++    /// without.
++    #[test]
++    fn an_icon_draws_past_its_view() {
++        crate::gtk_test::run(|| {
++            // Whether `s` draws outside its view, `width` points wide or as
++            // wide as the text, and whether the view shows that.
++            let past = |s: &str, width: Option<f32>, clips: bool| {
++                let view = shadowed(s, None, width.map(|w| (w, 120.0)), |state| {
++                    state.style.overflow_hidden = clips;
++                });
++                let size = view.state().frame.size;
++                let shown = painted(|s| view.draw(s));
++                let whole = painted(|s| draw(s, &view.state(), None));
++                let ink = |pixels: &[[u8; 4]]| {
++                    let outside = outside(pixels, (size.width.0, size.height.0));
++                    outside.iter().any(|p| p[3] > 0)
++                };
++                (ink(&whole), ink(&shown), shown == whole)
++            };
++            assert_eq!(past("W", Some(10.0), false), (true, false, false));
++            // Without a font for it, Pango draws a box, wider than its
++            // advance as well, which GSK's Cairo renderer may leave unclipped.
++            let icon = shadowed("\u{f07c}", None, None, |_| {});
++            let missing = icon.state().text.as_ref().is_some_and(|drawn| {
++                let layout = drawn.layout.downcast::<LinuxLayout>().unwrap();
++                let mut glyphs = layout.runs.iter().flat_map(|run| run.glyphs.iter());
++                glyphs.any(|g| g.id & GLYPH_UNKNOWN_FLAG != 0)
++            });
++            if missing {
++                eprintln!("skipped: no font has the icon");
++                return;
++            }
++            // The folder icon of Nerd Fonts: alone, after and before a letter,
++            // and first in a right-to-left line.
++            for s in ["\u{f07c}", "i\u{f07c}", "\u{f07c} i", "\u{f07c}\u{5d5}"] {
++                let (wide, shown, same) = past(s, None, false);
++                if !wide && s != "\u{f07c} i" {
++                    eprintln!("skipped: no font draws the icon past its advance");
++                    return;
++                }
++                assert!(shown == wide && same, "{s:?}");
++                if wide {
++                    assert_eq!(past(s, None, true), (true, false, false), "{s:?} clipped");
++                }
++            }
++            for s in [
++                "Open",
++                "Open \u{f07c}",
++                "\u{f07c} Open",
++                "\u{f07c} Open \u{f07c}",
++                "Open\n\u{f07c}",
++            ] {
++                assert_eq!(past(s, Some(60.0), false), (true, false, false), "{s:?}");
++            }
++        });
++    }
++
++    /// A text's shadow fades out past every side of its view, unless the
++    /// view clips it (`overflow: "hidden"`), and its damage covers it.
++    #[test]
++    fn a_shadow_paints_past_its_view() {
++        crate::gtk_test::run(|| {
++            for (x, y, radius) in [
++                (0.0, 8.0, 12.0),
++                (0.0, 0.0, 30.0),
++                (-40.0, -50.0, 0.0),
++                (40.0, 50.0, 6.0),
++            ] {
++                let shadow = blue_shadow(x, y, radius);
++                let view = shadowed("MgM", shadow, None, |_| {});
++                let size = view.state().frame.size;
++                let size = (size.width.0, size.height.0);
++                let shown = painted(|s| view.draw(s));
++                assert!(outside(&shown, size).iter().any(|p| p[2] > 0));
++                // All of it: what the glyphs cast with no clip around them.
++                let whole = painted(|s| draw(s, &view.state(), None));
++                assert!(shown == whole, "{x} {y} {radius}");
++
++                let clipped = shadowed("MgM", shadow, None, |s| s.style.overflow_hidden = true);
++                let clipped = painted(|s| clipped.draw(s));
++                assert!(outside(&clipped, size).iter().all(|p| *p == [0; 4]));
++
++                let bounds = |draw: &dyn Fn(&gtk::Snapshot)| {
++                    let snapshot = gtk::Snapshot::new();
++                    draw(&snapshot);
++                    snapshot.to_node().unwrap().bounds()
++                };
++                let cast = bounds(&|s| draw(s, &view.state(), None));
++                // And the pixels hinting adds around it (`TEXT_OVERHANG`).
++                let damage = bounds(&|s| view.draw(s));
++                assert!(
++                    damage.contains_rect(&cast.inset_r(-2.0, -2.0)),
++                    "{damage:?} {cast:?}"
++                );
++            }
++        });
++    }
++
++    /// The room for hinted ink and tall glyphs past a view's frame shows
++    /// nothing of the lines the frame cuts: not their glyphs, their
++    /// backgrounds or their selection.
++    #[test]
++    fn a_cut_line_stays_in_its_view() {
++        crate::gtk_test::run(|| {
++            let engine = PangoTextEngine::new("sans-serif".into());
++            // The rows with ink from the bottom of a view `height` high on.
++            let past = |s: &str, line: f32, height: f32, background: u32, selected: bool| {
++                let first = ResolvedTextStyle {
++                    font_family: Some(nsh_core::FontFamily::new("Noto Sans CJK SC")),
++                    font_size: Points(16.0),
++                    line_height: Points(line),
++                    color: nsh_core::Color(0x000000ff),
++                    ..ResolvedTextStyle::default()
++                };
++                let mut second = first;
++                second.background = (background != 0).then(|| nsh_core::TextBackground {
++                    color: nsh_core::Color(background),
++                    radius: Points(0.0),
++                    node: Default::default(),
++                    top: Points(0.0),
++                    bottom: Points(0.0),
++                });
++                let (one, two) = s.split_at(s.find('\n').map_or(s.len(), |at| at + 1));
++                let t = text(&[(one, first), (two, second)]);
++                let end = t.text.encode_utf16().count() as u32;
++                let prepared = engine.prepare(&t);
++                let size = engine.measure(&prepared, None);
++                let layout = engine.layout(&prepared, size);
++                let view = NshView::new(1, nsh_core::ViewKind::Text);
++                set(
++                    &view,
++                    &Arc::new(t),
++                    &layout,
++                    Bounds::new(Default::default(), size),
++                );
++                {
++                    let mut state = view.state_mut();
++                    state.frame = crate::gtk_test::frame(0.0, 0.0, 60.0, height);
++                    if selected {
++                        state.area_selection = Some((0, end));
++                    }
++                }
++                outside(&painted(|s| view.draw(s)), (60.0, height))
++            };
++            // GTK would drop the clip of this second line.
++            assert!(past("日\n＝", 13.0, 23.0, 0, false) == past("日", 13.0, 23.0, 0, false));
++            for (line, height) in [(24.0, 24.0), (19.0, 19.0), (15.0, 15.0), (19.0, 25.0)] {
++                for selected in [false, true] {
++                    let alone = past("日", line, height, 0, selected);
++                    for background in [0, 0xff0000ff] {
++                        let cut = past("日\n卷Å", line, height, background, selected);
++                        assert!(cut == alone, "{line} {height} {background:x} {selected}");
++                    }
++                }
++            }
++        });
++    }
++
++    /// Lines a view too short for its text cuts stay cut with a shadow, and
++    /// cast none.
++    #[test]
++    fn a_cut_line_casts_no_shadow() {
++        crate::gtk_test::run(|| {
++            let shadow = blue_shadow(0.0, 8.0, 12.0);
++            let frame = (120.0, 60.0);
++            let one = shadowed("MgM", shadow, Some(frame), |_| {});
++            let two = shadowed("MgM\nMgM", shadow, Some(frame), |_| {});
++            assert!(painted(|s| one.draw(s)) == painted(|s| two.draw(s)));
++            // Not even one that would reach up into the view.
++            let up = blue_shadow(0.0, -30.0, 0.0);
++            let one = shadowed("MgM", up, Some(frame), |_| {});
++            let under = shadowed("MgM\nMgM", up, Some(frame), |_| {});
++            assert!(painted(|s| one.draw(s)) == painted(|s| under.draw(s)));
++            // Nor inside the padding of a taller view, which its shadow
++            // would fit in.
++            let pad = |s: &mut ViewState| {
++                s.text.as_mut().unwrap().content.origin.y = Points(30.0);
++            };
++            let near = blue_shadow(0.0, -20.0, 0.0);
++            let padded = shadowed("MgM", near, Some((120.0, 100.0)), pad);
++            let hiding = shadowed("MgM\nMgM", near, Some((120.0, 100.0)), pad);
++            assert!(painted(|s| padded.draw(s)) == painted(|s| hiding.draw(s)));
++            // Until the view grows, with the same text.
++            let tall = (120.0, 120.0);
++            two.state_mut().frame = crate::gtk_test::frame(0.0, 0.0, tall.0, tall.1);
++            let fresh = shadowed("MgM\nMgM", shadow, Some(tall), |_| {});
++            assert!(painted(|s| two.draw(s)) == painted(|s| fresh.draw(s)));
++            // Or starts to clip its shadow too: the hidden line casts one.
++            under.state_mut().style.overflow_hidden = true;
++            let fresh = shadowed("MgM\nMgM", up, Some(frame), |s| {
++                s.style.overflow_hidden = true;
++            });
++            assert!(painted(|s| under.draw(s)) == painted(|s| fresh.draw(s)));
++        });
++    }
++
++    /// The corners a view may clip to: their radius, and whether they are
++    /// continuous.
++    const CORNERS: [(f32, bool); 3] = [(0.0, false), (4.0, false), (4.0, true)];
++
++    fn round_corners(state: &mut ViewState, (radius, continuous): (f32, bool)) {
++        state.style.border_radius = Points(radius);
++        state.style.continuous_corners = continuous;
++    }
++
++    /// A view that clips cuts no stroke that hinting takes a pixel past it,
++    /// and shows nothing of the next line there.
++    #[test]
++    fn a_clipped_line_keeps_its_strokes() {
++        crate::gtk_test::run(|| {
++            let engine = PangoTextEngine::new("sans-serif".into());
++            let drawn = |s: &str, size: f32, height: f32, clips: Option<(f32, bool)>| {
++                let style = ResolvedTextStyle {
++                    font_family: Some(nsh_core::FontFamily::new("Noto Sans CJK SC")),
++                    font_size: Points(size),
++                    line_height: Points(height),
++                    color: Color(0x000000ff),
++                    ..ResolvedTextStyle::default()
++                };
++                let t = text(&[(s, style)]);
++                let prepared = engine.prepare(&t);
++                let measured = engine.measure(&prepared, None);
++                let layout = engine.layout(&prepared, measured);
++                let view = NshView::new(1, nsh_core::ViewKind::Text);
++                // Clear of the corners, and in a window, where a continuous clip
++                // is drawn in pieces.
++                let content = Bounds::new(
++                    nsh_core::geometry::point(Points(8.0), Points(0.0)),
++                    measured,
++                );
++                let window = gtk::Window::new();
++                window.set_child(Some(&view));
++                set(&view, &Arc::new(t), &layout, content);
++                {
++                    let mut state = view.state_mut();
++                    state.frame = crate::gtk_test::frame(0.0, 0.0, 60.0, height);
++                    state.style.overflow_hidden = clips.is_some();
++                    round_corners(&mut state, clips.unwrap_or_default());
++                }
++                // By the window's renderer too: one on a GPU draws what is
++                // clipped to a path into an image of its bounds.
++                WidgetExt::realize(&window);
++                let renderer = window.renderer().expect("a renderer");
++                let pixels = [
++                    painted(|s| view.draw(s)),
++                    painted_by(&renderer, |s| view.draw(s)),
++                ];
++                window.destroy();
++                // The lower half: inside a path, the cairo renderer leaves out
++                // faint pixels at the top of some characters.
++                let from = (AROUND + height as usize / 2) * PICTURE;
++                pixels.map(|p| p[from..].to_vec())
++            };
++            for (size, height) in [(13.0, 14.0), (14.0, 15.0), (15.0, 15.0), (24.0, 25.0)] {
++                for s in ["签", "盒", "全", "卷"] {
++                    let whole = drawn(s, size, height, None);
++                    assert!(whole[0].iter().any(|p| p[3] > 0), "{s} is drawn");
++                    for more in ["", "\n置"] {
++                        for corners in CORNERS {
++                            let s = format!("{s}{more}");
++                            let clipped = drawn(&s, size, height, Some(corners));
++                            assert!(clipped == whole, "{s:?} at {size}/{height}, {corners:?}");
++                        }
++                    }
++                }
++            }
++        });
++    }
++
++    /// Only the glyphs have that pixel: a view that clips cuts backgrounds and
++    /// the selection at its frame, and nothing shows beyond a border.
++    #[test]
++    fn a_clip_gives_room_to_glyphs_alone() {
++        crate::gtk_test::run(|| {
++            let engine = PangoTextEngine::new("sans-serif".into());
++            // Whether a line shows past a view `height` high.
++            let past = |color: Color, selected: bool, border: f32, height: f32, corners| {
++                let style = ResolvedTextStyle {
++                    font_family: Some(nsh_core::FontFamily::new("Noto Sans CJK SC")),
++                    font_size: Points(15.0),
++                    line_height: Points(if selected { 17.0 } else { 15.0 }),
++                    color,
++                    background: (!selected).then(|| nsh_core::TextBackground {
++                        color: Color(0xff0000ff),
++                        radius: Points(0.0),
++                        node: Default::default(),
++                        top: Points(0.0),
++                        bottom: Points(0.0),
++                    }),
++                    ..ResolvedTextStyle::default()
++                };
++                let t = text(&[("签", style)]);
++                let prepared = engine.prepare(&t);
++                let size = engine.measure(&prepared, None);
++                let layout = engine.layout(&prepared, size);
++                let view = NshView::new(1, nsh_core::ViewKind::Text);
++                let content = Bounds::new(Default::default(), size);
++                set(&view, &Arc::new(t), &layout, content);
++                {
++                    let mut state = view.state_mut();
++                    state.frame = crate::gtk_test::frame(0.0, 0.0, 60.0, height);
++                    state.style.overflow_hidden = true;
++                    round_corners(&mut state, corners);
++                    state.style.borders.widths.top = Points(border);
++                    state.style.borders.widths.bottom = Points(border);
++                    state.style.borders.colors = [Color(0x0000ffff); 4];
++                    if selected {
++                        state.area_selection = Some((0, 1));
++                    }
++                }
++                let pixels = outside(&painted(|s| view.draw(s)), (60.0, height));
++                pixels.iter().any(|p| p[3] > 0)
++            };
++            let (clear, black) = (Color::TRANSPARENT, Color(0x000000ff));
++            for at in CORNERS {
++                assert!(!past(clear, false, 0.0, 15.0, at), "a background, {at:?}");
++                assert!(!past(clear, true, 0.0, 16.0, at), "the selection, {at:?}");
++                assert!(
++                    !past(black, false, 1.0, 15.0, at),
++                    "beyond a border, {at:?}"
++                );
++                assert!(past(black, false, 0.0, 15.0, at), "glyphs, {at:?}");
++            }
++        });
++    }
++
++    /// Lines cut at the frame are one text with the others: no shadow over
++    /// their glyphs, no glyph over an underline, and one animated color where
++    /// glyphs overlap.
++    #[test]
++    fn cut_lines_blend_with_the_others() {
++        crate::gtk_test::run(|| {
++            let engine = PangoTextEngine::new("DejaVu Sans".into());
++            let inside = |height: f32, shadow, underline: bool, animated: Option<Color>| {
++                let first = ResolvedTextStyle {
++                    font_size: Points(24.0),
++                    line_height: Points(17.0),
++                    color: Color(0xffffffff),
++                    ..ResolvedTextStyle::default()
++                };
++                let mut lined = first;
++                lined.decoration.underline = underline;
++                lined.underline_offset = Some(Points(1.0));
++                lined.decoration_thickness = Some(Points(2.0));
++                lined.decoration_color = Some(Color(0xff0000ff));
++                let mut t = text(&[("H\n", lined), ("H", first)]);
++                t.shadow = shadow;
++                let prepared = engine.prepare(&t);
++                let size = engine.measure(&prepared, None);
++                let layout = engine.layout(&prepared, size);
++                let view = NshView::new(1, nsh_core::ViewKind::Text);
++                let content = Bounds::new(Default::default(), size);
++                set(&view, &Arc::new(t), &layout, content);
++                {
++                    let mut state = view.state_mut();
++                    state.frame = crate::gtk_test::frame(0.0, 0.0, 64.0, height);
++                    state.anim.color = animated;
++                }
++                // Above what the shadow of a row past the lower frame reaches.
++                let pixels = painted(|s| view.draw(s));
++                pixels[..(AROUND + 20) * PICTURE].to_vec()
++            };
++            let shadow = Some(nsh_core::TextShadow {
++                color: Color(0xff0000ff),
++                offset_x: Points(0.0),
++                offset_y: Points(-4.0),
++                radius: Points(0.0),
++            });
++            for (shadow, underline, animated) in [
++                (shadow, false, None),
++                (None, true, None),
++                (None, false, Some(Color(0xff000080))),
++            ] {
++                let cut = inside(24.0, shadow, underline, animated);
++                assert!(cut.iter().any(|p| p[3] > 0));
++                let whole = inside(34.0, shadow, underline, animated);
++                assert!(cut == whole, "{shadow:?} {underline} {animated:?}");
++            }
++        });
++    }
++
+     /// Nothing of a hidden run is drawn: not its color emoji, its
+     /// decorations or its shadow.
+     #[test]
+@@ -6030,7 +7107,9 @@ mod tests {
+             let layout = engine.layout(&prepared, size);
+             let l = layout.downcast::<LinuxLayout>().unwrap();
+             let mut rects = Vec::new();
+-            l.background_rects(&t, |x, y, w, h, r, _| rects.push((x, y, w, h, r)));
++            l.background_rects(&t, 0..l.lines.len(), |x, y, w, h, r, _| {
++                rects.push((x, y, w, h, r))
++            });
+             (size, rects)
+         };
+         let (size, rects) = boxes(None);
+@@ -6189,6 +7268,36 @@ mod tests {
          assert_eq!(l.hit_test(-5.0, 2.0).offset, 9);
      }
  
@@ -22997,7 +25710,16 @@ index 75530daaa..2e49a72a8 100644
      /// `verticalAlign` on a span (`baseline_shift`): its glyphs, background
      /// and decorations are that far up, and its line grows where it
      /// reaches past the line's other text (with a fixed `lineHeight`, past
-@@ -6361,6 +6601,44 @@ mod tests {
+@@ -6235,7 +7344,7 @@ mod tests {
+             let runs = &l.runs[line.runs.clone()];
+             let ups: Vec<f32> = runs.iter().map(|r| line.baseline - r.baseline).collect();
+             let mut rects = Vec::new();
+-            l.background_rects(t, |_, y, _, h, _, _| rects.push((y, h)));
++            l.background_rects(t, 0..l.lines.len(), |_, y, _, h, _, _| rects.push((y, h)));
+             let extents = runs[1].font.extents;
+             assert!(
+                 (rects[0].0 - (runs[1].baseline - extents.0)).abs() < 0.01
+@@ -6361,6 +7470,44 @@ mod tests {
          l.range_rects(4..4, &mut rects);
          assert_eq!(rects.len(), 3);
      }
@@ -23042,8 +25764,277 @@ index 75530daaa..2e49a72a8 100644
  }
  
  #[cfg(test)]
+@@ -6391,7 +7538,9 @@ mod fallback_tests {
+             let size = engine.measure(&prepared, None);
+             let layout = engine.layout(&prepared, size);
+             let layout = layout.downcast::<LinuxLayout>().unwrap();
+-            layout_vertical_overflow(&t, layout, 0.0, frame.unwrap_or(size.height.0))
++            let frame = frame.unwrap_or(size.height.0);
++            let (above, below) = layout_vertical_overflow(&t, layout, 0.0, frame);
++            (above.ceil(), below.ceil())
+         };
+         let (above, below) = overflow("ÅÉ gjpqy", 10.0, None);
+         assert!(above > 0.0 && below > 0.0, "tight: {above} {below}");
+@@ -6401,7 +7550,7 @@ mod fallback_tests {
+             engine.measure(&engine.prepare(&t), None).height.0
+         };
+         let rounded = overflow("gjpqy", 0.0, Some(natural - 0.5));
+-        assert_eq!(rounded, (0.0, 1.0), "a frame rounded down");
++        assert_eq!(rounded, (1.0, 2.0), "a frame rounded down, and hinting");
+         // A line height so tight that the baseline is at the box's bottom, in
+         // the frame it measures and in one rounded down.
+         for (font_size, line_height) in [(24.0, 16.0), (28.0, 20.0), (36.0, 24.0), (48.0, 32.0)] {
+@@ -6414,7 +7563,7 @@ mod fallback_tests {
+             let l = layout.downcast::<LinuxLayout>().unwrap();
+             let bottom = l.lines[0].baseline + l.runs[0].font.extents.1;
+             for frame in [size.height.0, size.height.0.floor(), size.height.0 - 0.9] {
+-                let (_, below) = layout_vertical_overflow(&t, l, 0.0, frame);
++                let below = layout_vertical_overflow(&t, l, 0.0, frame).1.ceil();
+                 assert!(
+                     frame + below >= bottom,
+                     "{font_size}/{line_height} in {frame}: {below} below, glyphs to {bottom}"
+@@ -6423,6 +7572,34 @@ mod fallback_tests {
+         }
+         let cut = overflow("one\ntwo\nthree", 40.0, Some(40.0));
+         assert_eq!(cut, (0.0, 0.0), "lines past the frame");
++        let hinted = overflow("gjpqy", 0.0, Some(natural));
++        assert_eq!(hinted.1, 1.0, "hinted ink");
++    }
++
++    /// The lines in a frame, but for what rounding to pixels takes off it.
++    #[test]
++    fn lines_split_at_the_frame() {
++        let engine = PangoTextEngine::new("sans-serif".into());
++        let mut t = one("one\ntwo\nthree");
++        t.spans[0].style.line_height = Points(20.0);
++        let prepared = engine.prepare(&t);
++        let size = engine.measure(&prepared, None);
++        let layout = engine.layout(&prepared, size);
++        let layout = layout.downcast::<LinuxLayout>().unwrap();
++        for (top, height, inside) in [
++            (0.0, 60.0, 0..3),
++            (0.0, 20.0, 0..1),
++            (0.0, 19.1, 0..1),
++            (0.0, 22.0, 0..1),
++            (0.0, 40.0, 0..2),
++            (10.0, 30.0, 0..1),
++            (-20.0, 20.0, 1..2),
++        ] {
++            let split = split_lines(layout, top, height);
++            let whole = [0..inside.start, inside.clone(), inside.end..3];
++            assert_eq!(split, whole, "{height} high, {top} down");
++        }
++        assert_eq!(split_lines(layout, -90.0, 20.0), [0..0, 0..0, 0..3]);
+     }
+ 
+     #[test]
+@@ -6626,7 +7803,6 @@ mod font_rendering_tests {
+         let manual = FontRendering {
+             hint_style: HintStyle::Full,
+             hint_metrics: true,
+-            manual: true,
+             ..default
+         };
+         let layout = font_options(manual, false).unwrap();
+@@ -6637,88 +7813,121 @@ mod font_rendering_tests {
+         assert!(!context(&font_map, default, false).is_round_glyph_positions());
+     }
+ 
++    /// The last row of a hinted glyph is also drawn while its color animates
++    /// (a color matrix, drawn into an image of its text's bounds).
+     #[test]
+-    fn cff_unhinted_draw_gates_on_automatic_unhinted_metrics() {
+-        let default = FontRendering::default();
+-        assert!(should_unhint_cff_draw(default));
+-        assert!(!should_unhint_cff_draw(FontRendering {
+-            hint_metrics: true,
+-            ..default
+-        }));
+-        assert!(!should_unhint_cff_draw(FontRendering {
+-            hint_style: HintStyle::None,
+-            ..default
+-        }));
+-        assert!(!should_unhint_cff_draw(FontRendering {
+-            manual: true,
+-            ..default
+-        }));
+-    }
+-
+-    #[test]
+-    fn is_cff_sfnt_detects_otf_and_ttc_headers() {
+-        use std::io::Cursor;
+-
+-        assert!(is_cff_sfnt(Cursor::new(b"OTTO\x00\x01\x00\x00")));
+-        assert!(!is_cff_sfnt(Cursor::new(b"\x00\x01\x00\x00\x00\x0c")));
+-        assert!(!is_cff_sfnt(Cursor::new(b"true\x00\x01\x00\x00")));
+-        assert!(!is_cff_sfnt(Cursor::new(b"")));
+-        assert!(!is_cff_sfnt(Cursor::new(b"OT")));
+-
+-        let make_ttc = |num_fonts: u32, face_magic: &[u8; 4]| {
+-            let mut buf = Vec::new();
+-            buf.extend_from_slice(b"ttcf");
+-            buf.extend_from_slice(&0x0001_0000_u32.to_be_bytes());
+-            buf.extend_from_slice(&num_fonts.to_be_bytes());
+-            buf.extend_from_slice(&16_u32.to_be_bytes());
+-            buf.extend_from_slice(face_magic);
+-            buf
+-        };
+-        assert!(is_cff_sfnt(Cursor::new(make_ttc(1, b"OTTO"))));
+-        assert!(!is_cff_sfnt(Cursor::new(make_ttc(1, b"\x00\x01\x00\x00"))));
+-        assert!(!is_cff_sfnt(Cursor::new(make_ttc(0, b"OTTO"))));
+-        assert!(!is_cff_sfnt(Cursor::new(b"ttcf\x00\x01\x00\x00")));
++    fn a_recolored_glyph_is_whole() {
++        use gtk::prelude::*;
++        crate::gtk_test::run(|| {
++            let mut font = pango::FontDescription::from_string("Noto Sans CJK SC");
++            font.set_absolute_size(f64::from(15 * pango::SCALE));
++            let map = pangocairo::FontMap::new();
++            let context = context(&map, FontRendering::default(), true);
++            let window = gtk::Window::new();
++            WidgetExt::realize(&window);
++            let renderer = window.renderer().expect("a renderer");
++            let rows = |recolor: bool, c: char| {
++                let layout = pango::Layout::new(&context);
++                layout.set_font_description(Some(&font));
++                layout.set_text(&c.to_string());
++                let line = layout.line_readonly(0).unwrap();
++                let run = line.runs().into_iter().next().expect("a glyph");
++                let node = gsk::TextNode::new(
++                    &run.item().analysis().font(),
++                    &run.glyph_string(),
++                    &gtk::gdk::RGBA::BLACK,
++                    &graphene::Point::new(8.0, 25.4),
++                )
++                .expect("ink");
++                let snapshot = gtk::Snapshot::new();
++                if recolor {
++                    let keep = graphene::Matrix::new_identity();
++                    snapshot.push_color_matrix(&keep, &graphene::Vec4::zero());
++                    append_whole(&snapshot, node.upcast_ref());
++                    snapshot.pop();
++                } else {
++                    snapshot.append_node(&node);
++                }
++                let all = graphene::Rect::new(0.0, 0.0, 40.0, 40.0);
++                let texture = renderer.render_texture(snapshot.to_node().unwrap(), Some(&all));
++                let mut pixels = vec![0; 40 * 40 * 4];
++                texture.download(&mut pixels, 40 * 4);
++                let inked = |row: &[u8]| row.iter().any(|v| *v > 8);
++                pixels.chunks(40 * 4).map(inked).collect::<Vec<_>>()
++            };
++            for c in "卷设置日志挂载镜像".chars() {
++                let plain = rows(false, c);
++                assert!(plain.contains(&true), "{c} is drawn");
++                assert_eq!(rows(true, c), plain, "{c}");
++            }
++            window.destroy();
++        });
+     }
+ 
++    /// What GSK keeps of a hinted glyph (its extents, in whole pixels) holds
++    /// all that is drawn of it.
+     #[test]
+-    fn main_font_uses_unhinted_context_only_for_cff_faces() {
+-        use pangocairo::prelude::PangoCairoFontExt;
++    fn hinted_glyphs_fit_their_extents() {
++        use pangocairo::cairo;
+ 
+-        let default = FontRendering::default();
+-        assert!(should_unhint_cff_draw(default));
+-        let map = pangocairo::FontMap::default();
+-        let probe_ctx = context(&map, default, true);
+-        let hint_style_of = |font: &pango::Font| {
+-            let cairo_font = font
+-                .clone()
+-                .downcast::<pangocairo::Font>()
+-                .expect("pangocairo font");
+-            cairo_font
+-                .scaled_font()
++        let draw = font_options(FontRendering::default(), true).unwrap();
++        assert_eq!(draw.hint_style(), HintStyle::Slight);
++        assert_eq!(draw.hint_metrics(), HintMetrics::On);
++        let unhinted = FontRendering {
++            hint_style: HintStyle::None,
++            ..FontRendering::default()
++        };
++        let draw = font_options(unhinted, true).unwrap();
++        assert_eq!(draw.hint_metrics(), HintMetrics::Off);
++
++        // The fonts the main thread draws with, CFF ones as any other.
++        for family in ["Noto Sans CJK SC", "DejaVu Sans"] {
++            let font = main_font(&Arc::from(format!("{family} 13px"))).expect("a font");
++            let font = font.downcast::<pangocairo::Font>().unwrap();
++            let options = pangocairo::prelude::PangoCairoFontExt::scaled_font(&font)
+                 .unwrap()
+                 .font_options()
+-                .unwrap()
+-                .hint_style()
+-        };
+-
+-        let cff_desc = pango::FontDescription::from_string("Noto Sans CJK SC 13px");
+-        if let Some(cff_probe) = map.load_font(&probe_ctx, &cff_desc)
+-            && let Some(path) = font_file_of(&cff_probe)
+-            && is_cff_font_file(&path)
+-        {
+-            let loaded = main_font(&Arc::<str>::from(format!("Noto Sans CJK SC 13px\n{path}")))
+-                .expect("Noto Sans CJK SC loaded");
+-            assert_eq!(hint_style_of(&loaded), HintStyle::None);
+-        }
+-
+-        let ttf_desc = pango::FontDescription::from_string("DejaVu Sans 13px");
+-        if let Some(ttf_probe) = map.load_font(&probe_ctx, &ttf_desc)
+-            && let Some(path) = font_file_of(&ttf_probe)
+-            && !is_cff_font_file(&path)
+-        {
+-            let loaded = main_font(&Arc::<str>::from(format!("DejaVu Sans 13px\n{path}")))
+-                .expect("DejaVu Sans loaded");
+-            assert_eq!(hint_style_of(&loaded), HintStyle::Slight);
++                .unwrap();
++            assert_eq!(options.hint_style(), HintStyle::Slight, "{family}");
++            assert_eq!(options.hint_metrics(), HintMetrics::On, "{family}");
++        }
++
++        const SIDE: i32 = 64;
++        const BASELINE: i32 = 40;
++        let map = pangocairo::FontMap::new();
++        let context = context(&map, FontRendering::default(), true);
++        // Without the font another one is tested: it has to fit as well.
++        for size in 11..=16 {
++            let mut font = pango::FontDescription::from_string("Noto Sans CJK SC");
++            font.set_absolute_size(f64::from(size * pango::SCALE));
++            for c in "设置与日志挂载镜像刷新浅色外置磁盘卷概览文件终端安全弹出".chars()
++            {
++                let layout = pango::Layout::new(&context);
++                layout.set_font_description(Some(&font));
++                layout.set_text(&c.to_string());
++                let baseline = layout.baseline();
++                let (ink, _) = layout.extents();
++                let top = (ink.y() - baseline).div_euclid(pango::SCALE);
++                let bottom = -(baseline - ink.y() - ink.height()).div_euclid(pango::SCALE);
++
++                let mut surface =
++                    cairo::ImageSurface::create(cairo::Format::A8, SIDE, SIDE).unwrap();
++                {
++                    let cr = cairo::Context::new(&surface).unwrap();
++                    let line = layout.line_readonly(0).unwrap();
++                    cr.move_to(16.0, f64::from(BASELINE));
++                    pangocairo::functions::show_layout_line(&cr, &line);
++                }
++                let stride = surface.stride() as usize;
++                let pixels = surface.data().unwrap();
++                for (y, row) in pixels.chunks(stride).enumerate() {
++                    let y = y as i32 - BASELINE;
++                    assert!(
++                        (top..bottom).contains(&y) || row.iter().all(|a| *a == 0),
++                        "{c} at {size}px has ink in row {y}, outside {top}..{bottom}"
++                    );
++                }
++            }
+         }
+     }
+ }
 diff --git a/crates/nsh-platform-linux/src/text_input.rs b/crates/nsh-platform-linux/src/text_input.rs
-index 4f41b9e49..5f68fafab 100644
+index 4f41b9e49..43ff25413 100644
 --- a/crates/nsh-platform-linux/src/text_input.rs
 +++ b/crates/nsh-platform-linux/src/text_input.rs
 @@ -166,7 +166,7 @@ impl Editor {
@@ -23860,7 +26851,7 @@ index 4f41b9e49..5f68fafab 100644
 +            );
 +            buffer.set_text("short again");
 +            lines.apply(&view, 0, 0, "");
-+            assert!(buffer.start_iter().tags().is_empty());
++            assert!(!tagged(&plain, 0) && !tagged(&piece, 0));
 +            window.destroy();
 +        });
 +    }
@@ -23868,7 +26859,60 @@ index 4f41b9e49..5f68fafab 100644
      /// A fallback font in a line (CJK here) leaves the line's height and
      /// baseline as they are, typed or composed.
      #[test]
-@@ -3174,11 +3593,19 @@ mod tests {
+@@ -3003,7 +3422,10 @@ mod tests {
+                         let buffer = view.buffer();
+                         buffer.set_text(text);
+                         boxes.apply(&view, 0, buffer.line_count() - 1, "");
+-                        let mut measured = nsh_core::AttributedText::default();
++                        let mut measured = nsh_core::AttributedText {
++                            input: true,
++                            ..Default::default()
++                        };
+                         measured.push(text, style);
+                         if text.is_empty() || text.ends_with('\n') {
+                             measured.push("\u{200b}", style);
+@@ -3099,6 +3521,40 @@ mod tests {
+         });
+     }
+ 
++    /// A text input is measured as wide as GTK lays its text out: with other
++    /// advances its box would have fewer lines than it shows.
++    #[test]
++    fn inputs_are_measured_as_wide_as_gtk_lays_them_out() {
++        use nsh_core::TextEngine;
++        crate::gtk_test::run(|| {
++            let engine = crate::text::PangoTextEngine::new("sans-serif".into());
++            for family in ["DejaVu Sans", "Liberation Sans", "Noto Sans CJK SC"] {
++                for font_size in [12.0, 13.0, 15.0, 16.0] {
++                    let style = ResolvedTextStyle {
++                        font_size: Points(font_size),
++                        font_family: Some(nsh_core::FontFamily::new(family)),
++                        ..Default::default()
++                    };
++                    let view = gtk::TextView::new();
++                    for text in ["iiiiiiiiii", "The quick brown fox", "设置与日志 km6"] {
++                        let layout = gtk::pango::Layout::new(&view.ltr_context());
++                        let font = crate::text::main_font_description(&style);
++                        layout.set_font_description(Some(&font));
++                        layout.set_text(text);
++                        let gtk = (layout.size().0 as f32 / gtk::pango::SCALE as f32).ceil();
++                        let mut measured = nsh_core::AttributedText {
++                            input: true,
++                            ..Default::default()
++                        };
++                        measured.push(text, style);
++                        let width = engine.measure(&engine.prepare(&measured), None).width.0;
++                        assert_eq!(width, gtk, "{family} at {font_size}: {text}");
++                    }
++                }
++            }
++        });
++    }
++
+     /// No line of a paragraph in two fonts runs into the next, also where the
+     /// fonts' centers are far apart, as Liberation Mono's and a Chinese one's.
+     #[test]
+@@ -3174,11 +3630,19 @@ mod tests {
          });
      }
  
@@ -23889,7 +26933,7 @@ index 4f41b9e49..5f68fafab 100644
  
          thread_local! {
              static PREEDIT: RefCell<String> = const { RefCell::new(String::new()) };
-@@ -3209,17 +3636,12 @@ mod tests {
+@@ -3209,17 +3673,12 @@ mod tests {
  
          /// Makes it the input method of `view`.
          pub(super) fn attach(view: &gtk4::TextView) -> gtk4::IMContext {
@@ -23910,7 +26954,7 @@ index 4f41b9e49..5f68fafab 100644
              im
          }
  
-@@ -3493,6 +3915,92 @@ mod tests {
+@@ -3493,6 +3952,92 @@ mod tests {
              .any(|p| p[0] > 160 && p[1] < 80 && p[2] < 80 && p[3] > 160)
      }
  
@@ -24003,7 +27047,7 @@ index 4f41b9e49..5f68fafab 100644
      /// A theme in the user's `gtk.css` styles GTK's own text widgets, not an
      /// app's inputs (nor the editors' keyboard sinks, which are inputs that
      /// draw nothing).
-@@ -3577,7 +4085,7 @@ mod tests {
+@@ -3577,7 +4122,7 @@ mod tests {
      mod holding_im {
          use std::cell::RefCell;
  
@@ -24012,7 +27056,7 @@ index 4f41b9e49..5f68fafab 100644
  
          pub(super) const NAME: &str = "nsh-test-holding";
  
-@@ -3619,10 +4127,6 @@ mod tests {
+@@ -3619,10 +4164,6 @@ mod tests {
          glib::wrapper! {
              pub(super) struct Im(ObjectSubclass<Imp>) @extends gtk::IMContext;
          }
@@ -24023,7 +27067,7 @@ index 4f41b9e49..5f68fafab 100644
      }
  
      /// #7797: an input method that holds its client keeps no editor alive
-@@ -3634,7 +4138,7 @@ mod tests {
+@@ -3634,7 +4175,7 @@ mod tests {
          use crate::gtk_test::{apply, frame, run, show, surface, view, wait_until};
  
          run(|| {
@@ -24032,7 +27076,7 @@ index 4f41b9e49..5f68fafab 100644
              for multiline in [false, true] {
                  let input = |multiline| MountItem::Input {
                      id: 2,
-@@ -3670,6 +4174,10 @@ mod tests {
+@@ -3670,6 +4211,10 @@ mod tests {
                      editor.set_property("im-module", holding_im::NAME);
                      let im = im_context(&editor).expect("an input method");
                      im.reset();
@@ -24043,7 +27087,7 @@ index 4f41b9e49..5f68fafab 100644
                      editor.downgrade()
                  };
                  let window = show(&surface);
-@@ -4169,6 +4677,81 @@ mod tests {
+@@ -4169,6 +4714,81 @@ mod tests {
              );
          });
      }
@@ -24125,8 +27169,20 @@ index 4f41b9e49..5f68fafab 100644
  }
  
  /// The caret's blink. GTK fades the caret of a focused field in and out on
+diff --git a/crates/nsh-platform-linux/src/transition.rs b/crates/nsh-platform-linux/src/transition.rs
+index 691b9da13..6b4acbf87 100644
+--- a/crates/nsh-platform-linux/src/transition.rs
++++ b/crates/nsh-platform-linux/src/transition.rs
+@@ -105,6 +105,7 @@ fn animate(surface: &Rc<Surface>, view: &NshView, f: impl FnOnce(&mut Live)) {
+                     // An image decoded for a frame on the way to its
+                     // target checks the size it settled at, once.
+                     crate::image::resized(surface, &view);
++                    crate::popup::landed(&view);
+                 }
+                 next
+             }
 diff --git a/crates/nsh-platform-linux/src/view.rs b/crates/nsh-platform-linux/src/view.rs
-index 36009a032..bebc2b255 100644
+index 36009a032..f18da23d0 100644
 --- a/crates/nsh-platform-linux/src/view.rs
 +++ b/crates/nsh-platform-linux/src/view.rs
 @@ -136,6 +136,9 @@ pub(crate) struct Native {
@@ -24139,7 +27195,90 @@ index 36009a032..bebc2b255 100644
  }
  
  /// Everything the mounter set on one view.
-@@ -596,8 +599,12 @@ fn placement(
+@@ -279,23 +282,29 @@ impl ViewState {
+     /// node: GTK damages the bounds of the nodes that differ between frames
+     /// and of the subtrees that moved, and this node is in both whenever
+     /// the text is (`phase` flips in the first snapshot after a
+-    /// [`NshView::changed`]).
+-    fn draw_overhang(&self, snapshot: &gtk::Snapshot, phase: bool) {
++    /// [`NshView::changed`]). The glyphs stay in `content`, their shadow
++    /// reaches past it by `shadow` ([`crate::text::shadow_overflow`]).
++    fn draw_overhang(
++        &self,
++        snapshot: &gtk::Snapshot,
++        phase: bool,
++        content: crate::text::Edges,
++        shadow: Option<[f32; 4]>,
++    ) {
+         if self.text.is_none() && self.input.is_none() {
+             return;
+         }
+         // Any change of its bounds damages the old and the new ones.
+         let m = TEXT_OVERHANG + if phase { 1.0 / 64.0 } else { 0.0 };
+-        // Glyphs in a tight line and underlines reach past the frame.
+-        let (above, below) = crate::text::vertical_overflow(self);
++        let [mut left, mut top, mut right, mut bottom] = content;
++        if let Some([above, after, below, before]) = shadow {
++            (left, top) = (left - before, top - above);
++            (right, bottom) = (right + after, bottom + below);
++        }
++        let (width, height) = (right - left + 2.0 * m, bottom - top + 2.0 * m);
+         snapshot.append_color(
+             &gtk::gdk::RGBA::TRANSPARENT,
+-            &graphene::Rect::new(
+-                -m,
+-                -m - above,
+-                self.frame.size.width.0 + 2.0 * m,
+-                self.frame.size.height.0 + 2.0 * m + above + below,
+-            ),
++            &graphene::Rect::new(left - m, top - m, width, height),
+         );
+     }
+ 
+@@ -384,11 +393,10 @@ impl ViewState {
+         })
+     }
+ 
+-    /// Extra points this view's own text, outset shadows, outline or filters
+-    /// may paint outside its frame.
++    /// Extra points this view's own text and its shadow, outset shadows,
++    /// outline or filters may paint outside its frame.
+     fn outer_paint_margin(&self) -> f32 {
+-        let (above, below) = crate::text::vertical_overflow(self);
+-        let mut m = TEXT_OVERHANG.max(above).max(below);
++        let mut m = TEXT_OVERHANG.max(crate::text::most_overflow(self));
+         if self.style.outline.is_visible() {
+             m = m.max(
+                 (self.style.outline.offset + self.style.outline.width)
+@@ -423,6 +431,12 @@ impl ViewState {
+                 }
+             }
+         }
++        // The filters go over the shadow: they reach past it.
++        if let Some(shadow) = crate::text::shadow_overflow(self)
++            && !self.clips()
++        {
++            m += shadow.into_iter().fold(0.0, f32::max);
++        }
+         m
+     }
+ 
+@@ -474,14 +488,6 @@ impl ViewState {
+         Some(m.translate(&graphene::Point::new(-ox, -oy)))
+     }
+ 
+-    /// The rounded rectangle of its bounds.
+-    pub(crate) fn rounded_bounds(&self) -> gsk::RoundedRect {
+-        rounded(
+-            graphene::Rect::new(0.0, 0.0, self.frame.size.width.0, self.frame.size.height.0),
+-            self.radii(),
+-        )
+-    }
+-
+     /// Its transform (static entries, overridden by animated ones) around
+     /// its transform origin, or `None` when it has none.
+     pub(crate) fn transform(&self) -> Option<gsk::Transform> {
+@@ -596,8 +602,12 @@ fn placement(
          Some(own) => t.transform(Some(&own)),
          None => t,
      };
@@ -24154,7 +27293,7 @@ index 36009a032..bebc2b255 100644
      }
      let (dx, dy) = t.to_translate();
      let nudge = exact_damage(dx, dy) - dx;
-@@ -608,6 +615,25 @@ fn placement(
+@@ -608,6 +618,25 @@ fn placement(
      }
  }
  
@@ -24180,7 +27319,98 @@ index 36009a032..bebc2b255 100644
  /// `v` (points) rounded to the nearest device pixel at `scale` pixels a point.
  pub(crate) fn snap(v: f32, scale: f32) -> f32 {
      if scale <= 0.0 {
-@@ -1024,6 +1050,9 @@ mod imp {
+@@ -662,7 +691,7 @@ impl Drop for ScaleScope {
+ /// text node by the glyphs' unhinted ink, while the cairo renderer draws
+ /// them hinted, with the baseline rounded to the pixel grid, a pixel or so
+ /// beyond. Damage that follows the bounds misses those pixels.
+-const TEXT_OVERHANG: f32 = 2.0;
++pub(crate) const TEXT_OVERHANG: f32 = 2.0;
+ 
+ struct OrderedReadingChildren {
+     ordered: Vec<glib::WeakRef<gtk::Widget>>,
+@@ -861,14 +890,25 @@ mod imp {
+             if !crate::shader::tracing() {
+                 self.damage.set((phase, false));
+             }
+-            state.draw_overhang(snapshot, phase);
++            // Glyphs in a tight line, underlines and icons may reach past it.
++            let (above, below, beside) = crate::text::overflow(&state);
++            let (width, height) = (state.frame.size.width.0, state.frame.size.height.0);
++            let content = [-beside, -above, width + beside, height + below];
++            let clip = state.clips();
++            let shadow = if clip {
++                None
++            } else {
++                crate::text::shadow_overflow(&state)
++            };
++            state.draw_overhang(snapshot, phase, content, shadow);
+             let soft = crate::decor::soft_shadows(obj.upcast_ref(), &state);
+             crate::decor::draw_background(snapshot, &state, soft, obj.upcast_ref());
+-            let clip = state.clips();
+             // A continuous-cornered clip is drawn in pieces from a node of
+             // what it clips ([`crate::decor::append_clipped`]), not as a
+-            // path mask over all of it.
+-            let piecewise = if clip {
++            // path mask over all of it. Glyphs with room past it have a clip of
++            // their own: such a text's view is masked whole.
++            let room = crate::text::clip_room(&state);
++            let piecewise = if clip && room.is_none() {
+                 crate::decor::piecewise_clip(obj.upcast_ref(), &state)
+             } else {
+                 None
+@@ -883,19 +923,25 @@ mod imp {
+             // drawing stays in its backing store: a cell the core has not
+             // placed yet (no frame) draws nothing.
+             if !clip {
+-                // Glyphs in a tight line and underlines may reach past it.
+-                let (above, below) = crate::text::vertical_overflow(&state);
+-                snapshot.push_clip(&graphene::Rect::new(
+-                    0.0,
+-                    -above,
+-                    state.frame.size.width.0,
+-                    state.frame.size.height.0 + above + below,
+-                ));
++                let [left, top, right, bottom] = content;
++                snapshot.push_clip(&graphene::Rect::new(left, top, right - left, bottom - top));
+             }
+             crate::shader::draw(snapshot, &state);
+             crate::gpu::draw(snapshot, &state);
+-            crate::decor::draw_text_background(snapshot, &state);
+-            crate::text::draw(snapshot, &state);
++            let glyphs = |draw: &dyn Fn()| {
++                if let Some(room) = room {
++                    snapshot.pop();
++                    crate::decor::push_clip_with_room(snapshot, &state, room);
++                }
++                draw();
++                if room.is_some() {
++                    snapshot.pop();
++                    crate::decor::push_clip(snapshot, &state);
++                }
++            };
++            glyphs(&|| crate::decor::draw_text_background(snapshot, &state));
++            crate::text::draw_behind(snapshot, &state);
++            glyphs(&|| crate::text::draw(snapshot, &state, shadow.map(|_| content)));
+             // The surface's own scale, fractional ones included.
+             let scale = inherited_scale(&obj, self.resized.borrow().is_some()) as f64;
+             crate::image::draw(snapshot, &state, scale as f32);
+@@ -915,14 +961,7 @@ mod imp {
+                 && draw_extra.is_none()
+                 && !state.has_spatial_filter()
+             {
+-                let own_clip = state.clips().then(|| {
+-                    ClipRect::new(
+-                        0.0,
+-                        0.0,
+-                        state.frame.size.width.0,
+-                        state.frame.size.height.0,
+-                    )
+-                });
++                let own_clip = clip.then(|| ClipRect::new(0.0, 0.0, width, height));
+                 let (prev, pushed_ancestor) = CLIP.with(|c| {
+                     let mut stack = c.borrow_mut();
+                     let prev = stack.current;
+@@ -1024,6 +1063,9 @@ mod imp {
      impl WidgetImpl for NshView {
          fn focus(&self, direction: gtk::DirectionType) -> bool {
              let view = self.obj();
@@ -24190,7 +27420,7 @@ index 36009a032..bebc2b255 100644
              if crate::key_focus::traversal_skips(&view)
                  || crate::key_focus::refuses_traversal(&view)
              {
-@@ -1153,6 +1182,14 @@ mod imp {
+@@ -1153,6 +1195,14 @@ mod imp {
              if root {
                  // Its window is laid out, and this frame not yet shown.
                  crate::window::root_drawing(&self.obj());
@@ -24205,7 +27435,7 @@ index 36009a032..bebc2b255 100644
              }
              let started = (root && crate::fps::measuring()).then(nsh_core::time::Instant::now);
              let _inherit = ScaleScope::enter(inherited_scale(&self.obj(), root));
-@@ -1518,10 +1555,10 @@ impl NshView {
+@@ -1518,10 +1568,10 @@ impl NshView {
                  None => {
                      if zoomed {
                          let _guard = set_clip_current(None);
@@ -24218,7 +27448,7 @@ index 36009a032..bebc2b255 100644
                      }
                  }
              }
-@@ -1686,6 +1723,8 @@ impl NshView {
+@@ -1686,6 +1736,8 @@ impl NshView {
                  None => s.natives.push(Native {
                      widget: widget.clone(),
                      rect,
@@ -24227,7 +27457,7 @@ index 36009a032..bebc2b255 100644
                  }),
              }
          }
-@@ -1699,6 +1738,43 @@ impl NshView {
+@@ -1699,6 +1751,43 @@ impl NshView {
          self.queue_allocate();
      }
  
@@ -24271,7 +27501,7 @@ index 36009a032..bebc2b255 100644
      /// Stops hosting `widget`.
      pub(crate) fn remove_native(&self, widget: &impl IsA<gtk::Widget>) {
          let widget = widget.as_ref();
-@@ -1832,7 +1908,7 @@ mod tests {
+@@ -1832,7 +1921,7 @@ mod tests {
          geometry::{Axis, bounds, point, px, size},
      };
  
@@ -24280,7 +27510,7 @@ index 36009a032..bebc2b255 100644
  
      /// A list's recycled cells are read in the order they show, not in the
      /// order their widgets were made in: a scroll view's content, and a
-@@ -1994,6 +2070,30 @@ mod tests {
+@@ -1994,6 +2083,30 @@ mod tests {
          assert_eq!(snap(-3.2, 1.0), -3.0);
      }
  
@@ -24311,7 +27541,7 @@ index 36009a032..bebc2b255 100644
      #[test]
      fn exact_damage_moves_whole_dx_off_the_truncating_path() {
          // The path GTK 4.22 truncates: whole dx, fractional dy.
-@@ -2099,6 +2199,55 @@ mod tests {
+@@ -2099,6 +2212,55 @@ mod tests {
          });
      }
  
@@ -24367,6 +27597,49 @@ index 36009a032..bebc2b255 100644
      /// The parent's border is red, the child over it blue.
      fn border_and_child(
          kind: ViewKind,
+@@ -2403,6 +2565,42 @@ mod tests {
+         });
+     }
+ 
++    /// An offscreen text whose shadow reaches back into the viewport is kept.
++    #[test]
++    fn viewport_culling_keeps_a_text_whose_shadow_shows() {
++        use std::sync::Arc;
++
++        use nsh_core::{AttributedText, Color, ResolvedTextStyle, TextEngine, TextShadow};
++
++        use super::{ClipRect, child_clip_rect};
++        use crate::text::PangoTextEngine;
++
++        crate::gtk_test::run(|| {
++            let clip = ClipRect::new(0.0, 0.0, 300.0, 400.0);
++            let engine = PangoTextEngine::new("sans-serif".into());
++            let culled = |shadow: Option<TextShadow>| {
++                let mut text = AttributedText::default();
++                text.push("shadow", ResolvedTextStyle::default());
++                text.shadow = shadow;
++                let prepared = engine.prepare(&text);
++                let size = engine.measure(&prepared, None);
++                let layout = engine.layout(&prepared, size);
++                let view = NshView::new(2, ViewKind::Text);
++                let content = bounds(point(px(0.0), px(0.0)), size);
++                crate::text::set(&view, &Arc::new(text), &layout, content);
++                view.state_mut().frame = bounds(point(px(0.0), px(600.0)), size);
++                child_clip_rect(&view, clip, 0.0, 0.0, None).1
++            };
++            assert!(culled(None));
++            assert!(!culled(Some(TextShadow {
++                color: Color(0x000000ff),
++                offset_x: px(0.0),
++                offset_y: px(-300.0),
++                radius: px(0.0),
++            })));
++        });
++    }
++
+     #[test]
+     fn spin_and_pulse_keyframes_tick_without_parent_reallocation() {
+         use nsh_core::{KeyframeAnimation, Keyframes, MountItem, ROOT_ID, ViewStyle};
 diff --git a/crates/nsh-platform-linux/src/wheel_offer.rs b/crates/nsh-platform-linux/src/wheel_offer.rs
 new file mode 100644
 index 000000000..793d441d3
@@ -28901,7 +32174,7 @@ index 8730f4da9..5986951cd 100644
    Rust's `asset!` does the same for a crate image (`nsh-macros` `assets.rs`): `ImageAsset::scales` lists the siblings it
    finds (`assets!()` already ships the whole directory) and `include_bytes!`s them, so a changed variant rebuilds the
 diff --git a/docs/dev/linux.md b/docs/dev/linux.md
-index 90f26ff19..c50fc6098 100644
+index 90f26ff19..4d05dd82e 100644
 --- a/docs/dev/linux.md
 +++ b/docs/dev/linux.md
 @@ -17,7 +17,13 @@ packages (`libgtk-4-dev` on Debian / Ubuntu, `gtk4` on Arch, `gtk4-devel` on Fed
@@ -28934,7 +32207,36 @@ index 90f26ff19..c50fc6098 100644
  
  Features: `js` (default; JS apps; without it the crate only runs Rust apps and links no QuickJS), `dev` (the dev
  server client, log forwarding, the error overlay: `dev.rs`) and `webview` (web views with WebKitGTK 6.0, the `webkit6`
-@@ -128,6 +136,14 @@ log carries too.
+@@ -73,6 +81,8 @@ log carries too.
+   then the outline. As in CSS, a child placed over the border covers it. A view that clips (`overflow: hidden`, a scroll
+   view, an image) clips its children to its rounded border box, and a web view, video or native component is filled by its
+   widget: their border is drawn after the children and the widget (`ViewState::border_over_children`).
++  A view's own content is clipped to its box even when its children are not. A text's shadow is drawn past that clip; if
++  the clip hides some of the glyphs it goes around them, inside the shadow's node (`text::draw_shadowed`).
+ - **One hop per commit.** The engine runs on its own thread (`nsh_engine::Engine`); its sink queues each commit and wakes
+   the main loop once (`MainContext::invoke_with_priority`), and the main thread applies every queued batch in order
+   (`surface.rs`, `mount.rs`). The wake-up runs at `G_PRIORITY_HIGH_IDLE` (`DRAIN_PRIORITY`): after input, before the
+@@ -108,12 +118,17 @@ log carries too.
+   new configuration; configurations already used by shaping threads stay immutable.
+   The final layout is plain data, per glyph run the font's
+   description, glyph ids and positions; the main thread loads the same fonts by description from GTK's font map and
+-  draws `gsk::TextNode`s where the engine put them. Hinted metrics and rounded positions are off on both sides, so
+-  what was measured is what is drawn (`text.rs`). A line without a `lineHeight` is its font's ascent,
++  draws `gsk::TextNode`s where the engine put them. Layout has neither hinted
++  metrics nor rounded positions; drawing hints glyphs and has hinted metrics for that, which moves no glyph sideways
++  (`text::font_options`). An input's text is laid out by GTK, on whole pixels: the engine measures it (`AttributedText::input`)
++  with rounded advances as well. A line without a `lineHeight` is its font's ascent,
+   descent and line gap tall, the gap half above and half below, as a browser's `line-height: normal` is. Pango's own
+   lines leave the gap out, so `natural_line_heights` sets the height on each span; a `lineHeight` does not count it.
+   Lines without characters (an empty text's, the one after a final break) take their height from attributes that
+   reach past the text's end.
++  A text view cuts what its glyphs draw left and right of it, except an icon (a private-use character) that starts or
++  ends a text that fits the view: a Nerd Font draws those up to two cells wide on an advance of one
++  (`text::layout_icon_overflow`). A text wider than its view is cut at the view's edge, icon or not.
+ - **Animations run on the frame clock**: native animation values (`animation.rs` over `nsh_core::animation`, the
+   Android animator's design), JS frame requests, `LayoutAnimation`, style transitions and keyframes (`transition.rs`;
+   curves, interpolation and timing in `nsh_core::transition`, shared with Windows, GPUI and macOS), scroll glides and
+@@ -128,6 +143,14 @@ log carries too.
    endless animation, a JS frame request) waits for the frame clock. The tick callback sits on the clock of a window that
    shows (`window::tick_root`: the main window's, else one of the app's own), and moves whenever the main window or
    an app window maps or unmaps, so a frame asked for while no window shows runs once one does.
@@ -28949,7 +32251,7 @@ index 90f26ff19..c50fc6098 100644
  - **Embedding**: `AppView` (`app.rs`) is one surface as a widget; `run_app` opens one in a window. `set_ui_sets`
    serves the UI sets beside the runtime's modules (`nsh/base` by default; an app with Rust components of its own passes
    `nsh_base::registry()` and its sets).
-@@ -141,28 +157,33 @@ log carries too.
+@@ -141,28 +164,33 @@ log carries too.
  | Decoration | `decor.rs` | GSK nodes: box shadows, colors, gradients, inset shadows, borders (under the children, over them in a view that clips), outlines, filters |
  | Images | `image.rs` | Loaded through the core's shared loader and decoded images (`docs/dev/images.md` "Loading and memory"): decoded at the view's size bucket (the `image` crate's `thumbnail` when shrinking, GDK's PNG / JPEG / TIFF loaders otherwise, the `image` crate for GIF and WebP), textures in the process's image budget, leased by the views showing them; a view that grows loads the next bucket; animated GIF / WebP play on timers of their frame delays (paused while unmapped); blur and tint at draw time |
  | Canvas | `canvas.rs` | The recorded drawing replayed with Cairo into an image surface at the surface's (fractional) scale, shown as 256 px texture tiles; animations redraw only their damage over the kept pixels of the drawing's static part, canvases out of sight wait (`docs/dev/canvas.md`); `fillRect` / `fillText` set the current path aside once (in device space) until an operation uses it; shadows blurred into a mask; conic gradients as mesh patterns; images are decoded in Cairo's format on the loader's threads and drawn from the texture's own pixels, a large one in pages of its own that go back to the system when it is dropped (`canvas/pixels.rs`) |
@@ -28992,7 +32294,7 @@ index 90f26ff19..c50fc6098 100644
  ## File drop destinations
  
  Views listening to `onFileDrop` install a root `GtkDropTarget` for `GdkFileList`
-@@ -208,6 +229,14 @@ bubble back up. What NSH adds:
+@@ -208,6 +236,14 @@ bubble back up. What NSH adds:
    single line submits from `gtk::Text`'s `activate`, which GTK emits only after the input method passed on the return.
    An editor given up (its input unmounted, or `multiline` changed) is taken off its input method: the Fcitx and IBus
    modules hold their client widget, which would keep it alive.
@@ -29007,7 +32309,7 @@ index 90f26ff19..c50fc6098 100644
  - **At the window**, keys nothing focused used: going back (`navigation::key_pressed`: Escape, which cancels an active
    composition first, then leaves a focused field unless the field is in the newest dialog, which then goes back (a
    stack in it pops, else it gets `onRequestClose`, `"cancel"`), as native dialogs close on the first Escape, or the
-@@ -406,14 +435,50 @@ the panel collapses it to a pill of the frame rate and the process' CPU, and a c
+@@ -406,14 +442,50 @@ the panel collapses it to a pill of the frame rate and the process' CPU, and a c
  second while mapped; disabling the monitor removes the panel and timer as well as stopping measurement.
  `examples/gallery/tools/perf.py` runs the gallery under it, idle and scrolling on every demo, and prints a table.
  
@@ -29062,7 +32364,7 @@ index 90f26ff19..c50fc6098 100644
  ## Not implemented, or different
  
  - **Web views** (with the `webview` feature): the `webview` capability also applies to the navigations of frames (an
-@@ -422,6 +487,7 @@ memory (~28 MB for the Rust app) at a much higher CPU cost for animated content.
+@@ -422,6 +494,7 @@ memory (~28 MB for the Rust app) at a much higher CPU cost for animated content.
    nothing, as on iOS. Script dialogs (`alert`, `confirm`) are WebKitGTK's own, drawn inside the page (iOS and macOS show
    none). The test agent's presses focus a page but do not click into it (GTK never sees them). Without the
    feature a `WebView` shows a neutral placeholder and ignores its commands.
@@ -29084,7 +32386,7 @@ index b991ebe9e..68b0c60ff 100644
  | Window state (`nsh/desktop`'s `WindowRef.state()`, `displays`, `setPlacement`) | `window_state.rs` | The window's move, resize, (de)miniaturize, full screen and screen notifications read its state again into the environment, which the engine holds back until a move stops; the displays are `NSScreen.screens`, in NSH's screen coordinates (the primary screen's top left, `y` down), sent before the app starts and again when the screens change, each with an id that stays from one launch to the next and its notch as a cutout (`NSScreen`'s auxiliary top areas and safe area); `setPlacement` restores the frame, then zooms or enters full screen; `hide()` (and a main window kept alive on close) takes a full screen window out of full screen first and orders it out once it is back on its desktop, so its space goes with it; AppKit ignores `toggleFullScreen:` while full screen animates, so a hide, `setMode` or `setPlacement` asked for then waits for the animation's end, and the last mode or placement asked for applies then (`FullScreenHide`) |
  | Windows (`nsh/desktop`'s `<Window>`, `Window.open`, `WindowRef`) | `window.rs` | Every window renders from the surface's one engine. A window of the app's own is a dialog root the core sends `OpenWindow` for: it leaves the main window's modals and becomes the content of a window of its own, its size the root's, its input routed to the surface with that root as the one events are picked in, shown once its first frame is in (focused, when the app called `focus()` meanwhile: `Window.open(..).focus()`). Kinds pick the class: `normal` and `dialog` are `NshWindow`s (a dialog is a child window of its parent; a modal one holds its parent's input), `panel` an `NSPanel` with the small title bar, `popup` and `overlay` borderless panels (an overlay ignores the mouse; a `pointerEvents: "box-none"` window takes it only over its views, as the input's picking finds them with the root aside: `box_none.rs`; a host's window the app is embedded in is left as it is); a panel whose `activate` attribute is false (the default of `panel` and `overlay`, not of `popup`) is non-activating (`NonactivatingPanel`) and never activates the app. `SetAttributes` maps each attribute onto the window (style mask, content size limits and aspect ratio, level, collection behavior, `NSVisualEffectView` backdrops, sharing type, document edited, represented URL, tabbing), the same code for the main window; requests are intents (`setMode` zooms or enters full screen, `requestAttention` asks the app's Dock icon); one whose AppKit call resizes the window within it (a mode, a placement, an animated `setBounds`) applies on the main queue's next turn, after the batch that asked for it, and the requests asked for after it wait behind it, so they keep their order. Each window reports its state (moves and resizes once they settle) and its hidden title bar's area on its root; `SetContentSize` (`sizeToContent`) sizes the content area (clamped to `minSize`/`maxSize` and the window's level-appropriate screen area), keeping the top left corner unless a window that started inside its screen area would grow past the bottom edge, in which case it shifts upward within that area. Popups the core places in a window's root, and dialogs presented in a window (`ModalConfig.window`), show in that window (those of its first render, presented in the batch that opens it before it is a window, move to it when it opens): their sizing, focus, Escape and back follow the window the key is in, and so do the app's shortcuts, sheets (alerts, open and save panels) and context menus. The close, Escape and blur policies are held natively and answered on the main thread; the app hears of them afterwards (the main window's close press waits briefly for the app's turn). `windowControl` views act as the window's buttons (and read as them to VoiceOver), `windowResize` views resize the window by their edge. AppKit's Dock lists apps, not windows: `taskbar` is the Window menu and Cmd+`, `progress` the app's Dock tile (the last window that set one), and `requestAttention` bounces the app's icon |
 diff --git a/docs/dev/pitfalls.md b/docs/dev/pitfalls.md
-index c2ce93b58..d4db39c78 100644
+index c2ce93b58..05c367e63 100644
 --- a/docs/dev/pitfalls.md
 +++ b/docs/dev/pitfalls.md
 @@ -1199,8 +1199,14 @@ Things that were found the hard way. Read the section of the area you change bef
@@ -29103,7 +32405,26 @@ index c2ce93b58..d4db39c78 100644
  - **inotify reports reads** (`Access` events), FSEvents does not: file watchers (`nsh dev`, `cargo run`'s xtask) ignore
    `Access` events, or the build's own reads of the sources start the next build, forever. inotify also reports paths
    under the watched one as given: watch a canonical path (a `..` in it makes every path look like a dot entry).
-@@ -1253,6 +1259,11 @@ Things that were found the hard way. Read the section of the area you change bef
+@@ -1244,15 +1250,28 @@ Things that were found the hard way. Read the section of the area you change bef
+   draws the glyphs hinted with the baseline on the pixel grid, a pixel or so beyond. A view with text (or a text field)
+   adds a clear node `TEXT_OVERHANG` around its bounds that changes with each `NshView::changed`, so its damage covers
+   that (`ViewState::draw_overhang`).
++- **GSK cuts hinted glyphs whose metrics are not hinted**: its GPU renderers keep of a glyph what its extents hold, and
++  cairo reports the unhinted ones with `HintMetrics::Off`, GTK's automatic font rendering included. FreeType's hinter
++  moves the strokes of CFF fonts (Noto Sans CJK) out of them, so characters lose their top or bottom row. Fonts that
++  draw hinted glyphs have hinted metrics (`text::font_options`), and GTK's own widgets do too (`text::hint_gtk_text`,
++  from GTK 4.16, unless the desktop sets font rendering itself). A text node's bounds may miss a row of a
++  glyph on a fractional baseline: where GSK draws a text into an image of them (color matrix, mask, shadow),
++  `text::append_whole` makes room.
+ - **Glyphs reach past their text's frame**: with a `lineHeight` shorter than the font, in a taller fallback font, or in a
+-  frame that rounding made a pixel shorter than the text. A browser draws them, so `text::vertical_overflow` widens the
+-  view's clip and damage by as much; lines past the frame of a box too short for its text are still cut.
++  frame that rounding made a pixel shorter than the text. A browser draws them, so `text::overflow` widens the
++  view's clip and damage by as much; the lines not in the frame of a box too short for its text are cut
++  at the frame itself (`text::split_lines`).
+ - **WebKitGTK hands back keys a page did not use, except arrows**: `PageClientImpl::doneWithKeyEvent` puts unused key
+   presses back into GTK (so the window's bubble-phase controllers see Escape), but always keeps arrow keys, so Alt+Left
+   never reaches the window from a focused page. `native/web.rs` takes the history keys in a capture-phase controller on
    the web view.
  - **WebKitGTK's `decide-policy` does not say which frame a navigation is for** (`WebKitNavigationAction` has no main
    frame flag, and subframe navigations come through it too): a policy decided there applies to frames as well.
@@ -29115,7 +32436,7 @@ index c2ce93b58..d4db39c78 100644
  - **GTK delivers pointer events by allocation**, ignoring NSH's clipping (`overflow: hidden` in `snapshot`), `hidden`
    and `pointerEvents`: a hosted widget (a web view's page) gets clicks and wheels outside what is drawn of it unless
    the root's capture controller stops them (`input.rs`'s `shields_page`).
-@@ -1261,6 +1272,10 @@ Things that were found the hard way. Read the section of the area you change bef
+@@ -1261,6 +1280,10 @@ Things that were found the hard way. Read the section of the area you change bef
    root again when its size is the one it had. The main window's state reads it shown once it is sized
    (`window::report_once_sized`, from its `map`), and an app whose window starts hidden is laid out at the window's
    default size (`window::launch_hidden`).

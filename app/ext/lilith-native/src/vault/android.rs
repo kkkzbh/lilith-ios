@@ -11,10 +11,12 @@ use nsh::{
     jni::{
         JNIEnv,
         errors::Result as Java,
-        objects::{JByteArray, JObject, JValue},
+        objects::{JByteArray, JObject, JString, JValue},
     },
     with_env,
 };
+
+use crate::android;
 
 const STORE: &str = "AndroidKeyStore";
 /// 钥匙在 Android Keystore 里的名字。
@@ -97,9 +99,24 @@ pub fn remove(name: &str) -> Result<(), String> {
     }
 }
 
+/// 密钥是在单独的线程里读写的，nsh 的目录在那里拿不到，所以直接问系统。换一台设备就打不开，用不参加备份的那个目录。
 fn path(name: &str) -> Result<PathBuf, String> {
-    let folder = nsh_core::data_dir().ok_or("没有可以存东西的目录")?;
-    Ok(folder.join("vault").join(name))
+    let folder = with_env(|env| {
+        let folder = env
+            .call_method(
+                android::app(),
+                "getNoBackupFilesDir",
+                "()Ljava/io/File;",
+                &[],
+            )?
+            .l()?;
+        let folder = env
+            .call_method(folder, "getPath", "()Ljava/lang/String;", &[])?
+            .l()?;
+        Ok(String::from(env.get_string(&JString::from(folder))?))
+    });
+    let folder = folder.map_err(|error| format!("安卓没有给出存东西的目录：{error}"))?;
+    Ok(Path::new(&folder).join("vault").join(name))
 }
 
 /// 先写到旁边再换过去，写到一半断电也不会丢了原来的。

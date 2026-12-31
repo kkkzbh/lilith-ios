@@ -7,7 +7,7 @@ export function Brand(props: { mark: AppMark; size: number; ink?: string }) {
     const src = () => {
         const { light, dark = light } = props.mark;
         const svg = colorScheme() === 'dark' ? dark : light;
-        const inked = svg.replaceAll('currentColor', props.ink ?? token('foreground'));
+        const inked = svg.replaceAll('currentColor', props.ink ?? token('ink'));
         return `data:image/svg+xml,${encodeURIComponent(inked)}`;
     };
     return (

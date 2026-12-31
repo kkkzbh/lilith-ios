@@ -1,8 +1,9 @@
 /** 卡片在原处换了一页之后，让整张露出来。 */
-import { effect, type ListRef, safeArea, signal, untracked, type ViewRef } from 'nsh';
+import { effect, type ListRef, signal, untracked, type ViewRef } from 'nsh';
 import { rows } from '../bot/chat';
 import { dockRoom } from './dock';
 import { FOOT } from './flight';
+import { headroom } from '../ui/top-row';
 
 interface Turned {
     readonly id: string;
@@ -29,7 +30,7 @@ export function followTurns(list: () => ListRef | undefined): void {
 
 async function show(list: ListRef, one: Turned): Promise<void> {
     const index = rows().findIndex(({ item }) => item.id === one.id);
-    const room = dockRoom() + safeArea().top;
+    const room = dockRoom() + headroom();
     const [frame, card, row] = await Promise.all(
         [list, one.card, one.row].map((view) => view.measure()),
     );

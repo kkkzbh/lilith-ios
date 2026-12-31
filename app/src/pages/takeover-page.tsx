@@ -28,7 +28,7 @@ import { reasonOf } from '../bot/client';
 import { pagesOf, pictureIn, watch, type Watching } from '../bot/takeover';
 import { goBack, type TakeoverRoute } from '../routes';
 import { IconButton } from '../ui/button';
-import { OptionFace } from '../ui/option';
+import { OptionFace, pressable } from '../ui/option';
 import { MenuButton } from '../ui/press';
 import { roomy } from '../ui/roomy';
 import { NOTCH } from '../ui/wheel';
@@ -135,9 +135,9 @@ function Tabs(props: { tabs: readonly Tab[]; tab: string | null; onPick: (id: st
                     checked: one.id === props.tab,
                 }))}
                 onSelect={({ id }) => props.onPick(id)}
-                class="shrink rounded-[16px]"
+                class={`shrink ${pressable(true)}`}
             >
-                <OptionFace label={now() ? nameOf(now()!) : '标签页'} after="unfold" />
+                <OptionFace flat label={now() ? nameOf(now()!) : '标签页'} after="unfold" />
             </MenuButton>
         </View>
     );

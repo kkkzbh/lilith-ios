@@ -1,17 +1,20 @@
 /** 一页里的内容点了以后怎么办：交给 Bot 做、就地打开，还是去别的页。 */
-import { batch } from 'nsh';
-import type { AppActed } from '../../../src/host/app/contract';
+import { batch, platform } from 'nsh';
+import type { AppActed, AppBlock } from '../../../src/host/app/contract';
 import type { BlockHost } from '../blocks/blocks';
 import { account } from '../bot/account';
 import { act } from '../bot/chat';
 import { pageAt } from '../bot/screens';
+import { startWriting } from '../chat/composer';
 import {
+    backToChat,
     closePages,
     type InlineRoute,
     openInline,
     openPages,
     openScreen,
     type ScreenRoute,
+    split,
     topPage,
 } from '../routes';
 import { browse } from '../ui/browse';
@@ -46,8 +49,39 @@ export function hostOf(route: ScreenRoute | InlineRoute): BlockHost {
             return true;
         },
         open: (title, blocks) => openInline({ title, blocks }, from),
-        go: (page) => openScreen(page),
+        go(page, by) {
+            if (by?.card && from !== null) spread(from, page);
+            openScreen(page, false, { from: by });
+        },
+        talk() {
+            // 两栏时对话一直露着，只收起这一页
+            if (split()) closePages(route);
+            else backToChat();
+            if (platform.desktop) startWriting();
+        },
+        ...(from === null ? {} : { page: from }),
+        ...(route.page === 'screen' && route.from?.row ? { row: route.from.row } : {}),
     };
+}
+
+/** 点开一张卡：整张列表还没读过时，先照这张卡上的画，它滑过去时才有东西接着。 */
+function spread(from: string, page: string): void {
+    const whole = pageAt(page);
+    if (whole.screen()) return;
+    const card = pageAt(from)
+        .screen()
+        ?.blocks.find((block) => block.kind === 'cell' && block.page === page);
+    if (card?.kind !== 'cell') return;
+    const blocks = card.blocks.map((block): AppBlock => {
+        if (block.kind !== 'rows') return block;
+        const rows = block.rows.map((row) => ({
+            ...row,
+            within: undefined,
+            fold: 'shut' as const,
+        }));
+        return { ...block, rows };
+    });
+    whole.replace({ title: card.title ?? '', blocks: [{ ...card, blocks }] });
 }
 
 const titleOf = (route: ScreenRoute | InlineRoute): string =>

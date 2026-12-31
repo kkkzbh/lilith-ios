@@ -1,20 +1,11 @@
 /** 按 Ctrl+F、手机上点首页的放大镜出来的一条：写要找的字，看找到第几处，上一处下一处，Esc 收起。 */
-import {
-    effect,
-    type InputRef,
-    keymap,
-    platform,
-    safeArea,
-    signal,
-    Text,
-    untracked,
-    View,
-} from 'nsh';
+import { effect, type InputRef, keymap, platform, signal, Text, untracked, View } from 'nsh';
 import { Input } from 'nsh/base';
 import { link } from '../bot/chat';
 import { write } from '../figure/beside';
 import { room } from '../place';
 import { IconButton } from '../ui/button';
+import { headroom } from '../ui/top-row';
 import { roomy } from '../ui/roomy';
 import { dockRoom } from './dock';
 import {
@@ -76,7 +67,7 @@ export function FindBar(props: { onClose: () => void }) {
             class="absolute right-4 z-30 w-[320px] flex-row items-center rounded-[16px] border-[1.5px] border-line bg-card pr-1 pl-4"
             style={{
                 height: roomy(42),
-                top: safeArea().top + (room().width < BESIDE_DOCK ? dockRoom() - 12 : 14),
+                top: headroom() + (room().width < BESIDE_DOCK ? dockRoom() - 12 : 14),
             }}
         >
             <Input

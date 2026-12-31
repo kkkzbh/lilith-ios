@@ -16,7 +16,9 @@ import {
     type ViewRef,
     windowSize,
 } from 'nsh';
+import { out as onDesktop } from '../figure/desktop';
 import { sidePages, slidOut, split, unfolded } from '../routes';
+import { onceDrawn } from '../ui/drawn';
 import { UNFOLD, UNFOLD_MS } from '../ui/motion';
 
 const [DEFAULT, NARROWEST] = [420, 340];
@@ -32,8 +34,10 @@ const between = (width: number) =>
     Math.max(NARROWEST, Math.min(Math.round(width), windowSize().width - CHAT_LEAST));
 /** 右边那一栏多宽。 */
 export const sideWidth = computed(() => between(wanted()));
-/** 对话右边让出多宽；一开始展开就让到位，路上由动画补。 */
-export const roomForSide = () => (unfolded() ? sideWidth() : 0);
+/** 动起来了：对话给它让位。比 {@link unfolded} 晚，要等这一栏画好。 */
+const making = signal(untracked(unfolded));
+/** 对话右边让出多宽；一开始动就让到位，路上由动画补。 */
+export const roomForSide = () => (making() ? sideWidth() : 0);
 
 /** 改宽度，超出范围时取最接近的。 */
 export function resize(width: number): void {
@@ -49,8 +53,8 @@ interface Point {
 }
 
 const flyingNow = signal(false);
-/** 头像正在对话顶上和首页之间飞；两头的都先不显示。 */
-export const flying = () => flyingNow();
+/** 头像正在对话顶上和首页之间飞；两头的都先不显示。她在桌面上时没有东西可飞。 */
+export const flying = () => flyingNow() && !onDesktop();
 /** 首页上的她正中在哪里，头像飞到那里。 */
 export const seat = { x: createAnimatedValue(0), y: createAnimatedValue(0) };
 /** 同一处，离右边算起，窗口变宽变窄时不变；首页没开着时为 null。 */
@@ -107,14 +111,32 @@ export function followSide(make: (motion: typeof UNFOLD) => void): void {
                 });
             // 换成两栏时本来就开着，不用再展开一次
             if (arranged || reduceMotion()) {
+                making.set(open);
                 out.set(open ? 1 : 0);
                 return land();
             }
+            if (open) {
+                // 第一次打开时，建好这一栏要不少工夫；画出来了再动，路上才不会停住、又一下跳过去
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                const cancel = onceDrawn(() => {
+                    make(UNFOLD);
+                    batch(() => {
+                        making.set(true);
+                        flyingNow.set(homeShown());
+                    });
+                    void out.spring(1, UNFOLD);
+                    timer = setTimeout(land, UNFOLD_MS);
+                });
+                return () => {
+                    cancel();
+                    clearTimeout(timer);
+                };
+            }
             make(UNFOLD);
-            void out.spring(open ? 1 : 0, UNFOLD);
-            if (open) flyingNow.set(homeShown());
-            else if (!flyingNow() && homeShown()) {
-                // 大头像已经滚出去了，就不必再飞回来
+            making.set(false);
+            void out.spring(0, UNFOLD);
+            if (!flyingNow() && homeShown()) {
+                // 首页上的她已经滚出去了，就不必再飞回来
                 void sit(her).then(() => flyingNow.set(!unfolded() && (seated()?.y ?? 0) > 0));
             }
             const timer = setTimeout(land, UNFOLD_MS);
