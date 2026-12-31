@@ -323,6 +323,7 @@ function say(speech: Spoken): void {
         sound: listening && !silent && !meeting ? soundOf(speech) : null,
         polite: from !== 'skin' && from !== 'aside',
         onBegin: () => void (offer && quietly('/watch/said', { offer })),
+        more: () => mouth?.following ?? false,
         onDone: () => {
             mouth?.spoken(speech.id);
             life?.onSpoken();

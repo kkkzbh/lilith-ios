@@ -301,7 +301,7 @@ test('宽窗口里设置占满整个窗口，左边挑一类，里面打开的�
     await app.waitFor('role:tab[连接]');
     await settle(app);
     // 先是只管这台设备的几样
-    expect(app.shows('text:这三项只影响这台设备')).toBe(true);
+    expect(app.shows('role:radiogroup[字号]')).toBe(true);
 
     await app.press('role:tab[连接]');
     await app.press('text:添加连接');
@@ -343,22 +343,22 @@ test('设置开着时窗口变窄变宽，还在挑中的那一类', async () =>
     await app.press('label:返回');
     await app.waitFor('text:DeepSeek');
     await app.press('text:通用');
-    await app.waitFor('text:这三项只影响这台设备');
+    await app.waitFor('role:radiogroup[字号]');
     await app.setViewport(1200, 900);
     await app.waitFor('role:tab[连接]');
-    expect(app.shows('text:这三项只影响这台设备')).toBe(true);
+    expect(app.shows('role:radiogroup[字号]')).toBe(true);
 });
 
 test('主题、亮暗和字号记在这台设备上，下次打开还是', async () => {
     const app = await paired(SCREENS, WIDE);
     await enter(app);
     await app.press('label:设置');
-    await app.press('role:radio[/^绯红/]');
+    await app.press('role:radio[绯红]');
     await app.press('role:radio[暗]');
     await app.press('role:radio[110%]');
     await settle(app);
     const picked = (from: App) =>
-        ['role:radio[/^绯红/]', 'role:radio[暗]', 'role:radio[110%]'].map(
+        ['role:radio[绯红]', 'role:radio[暗]', 'role:radio[110%]'].map(
             (one) => from.accessibility(one)?.checked === 'true',
         );
     expect(picked(app)).toEqual([true, true, true]);
