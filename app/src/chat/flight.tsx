@@ -42,7 +42,8 @@ interface Flight {
 }
 
 /** 说的话和输入框排在居中的一栏里，宽的窗口上两边空着；宽度和网页一样。 */
-export const COLUMN = 'w-full max-w-[728px] self-center';
+export const COLUMN_WIDTH = 728;
+export const COLUMN = `w-full max-w-[${COLUMN_WIDTH}px] self-center`;
 /** 这一栏离边上至少多远，对话最底下留多少，和对话页里写的一样。 */
 export const [SIDE, FOOT] = [16, 28];
 /** 气泡里的字离它的左边和上边多远，右边留多少，见 {@link Bubble}。 */

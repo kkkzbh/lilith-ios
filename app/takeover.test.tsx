@@ -24,7 +24,7 @@ async function asked(
         card: {
             kind: 'ask',
             title: '过一下滑块',
-            blocks: [{ kind: 'takeover', label: '打开接管窗口', act: 'ask/3/done' }],
+            blocks: [{ kind: 'takeover', label: '打开接管窗口', ask: '3', act: 'ask/3/done' }],
             until: Date.now() + 600_000,
         },
     });
@@ -33,7 +33,7 @@ async function asked(
             body: frame({ ...FIRST, items: [...FIRST.items!, card] }),
             open: true,
         },
-        [`GET ${API}/takeover/pages`]: { body: { pages: TABS } },
+        [`GET ${API}/takeover/pages?ask=3`]: { body: { pages: TABS } },
         [`GET ${API}/takeover/stream*`]: { body: SHOWN, open: true },
         [`POST ${API}/takeover/input`]: ({ body }) => {
             sent.push(...(JSON.parse(body!) as { inputs: TakeoverInput[] }).inputs);

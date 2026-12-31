@@ -97,6 +97,8 @@ export function Bubble(props: {
     onSize?: (size: { width: number; height: number }) => void;
     /** 底色那一层的名字后面加 `-inside`，线加 `-line`。 */
     testID?: string;
+    /** 放在框外面、紧挨着它的，自己用绝对位置；鼠标指着框或者它，都算 `group/bubble` 被指着。 */
+    beside?: JSX.Element;
     children?: JSX.Element;
 }) {
     const shape = () => shapeOf(props.tone, props.shade ?? 3, props.radius);
@@ -105,7 +107,7 @@ export function Bubble(props: {
             ref={(view: ViewRef) => props.ref?.(view)}
             testID={props.testID}
             // 里面的字再长也不超出外面给的宽度：到边就折行，一长串不断的字符也从中间断开
-            class={`max-w-full ${shape().outside}`}
+            class={`group/bubble max-w-full ${shape().outside}`}
             onLayout={({ bounds }) => props.onSize?.(bounds.size)}
             style={{ ...shape().outer, opacity: props.hidden ? 0 : 1 }}
         >
@@ -121,6 +123,7 @@ export function Bubble(props: {
                 radius={props.radius}
                 testID={props.testID && `${props.testID}-line`}
             />
+            {props.beside}
         </View>
     );
 }

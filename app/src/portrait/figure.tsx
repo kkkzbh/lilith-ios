@@ -10,11 +10,12 @@ export const Figure = gpuView<
         react: AppLook | null;
         look: readonly [number, number] | null;
         talking: boolean;
+        trinkets: readonly string[];
         playing: boolean;
         faded: boolean;
     },
     { ready: null; failed: { message: string } }
 >('lilith/figure', {
-    props: ['src', 'mood', 'react', 'look', 'talking', 'playing', 'faded'],
+    props: ['src', 'mood', 'react', 'look', 'talking', 'trinkets', 'playing', 'faded'],
     events: ['ready', 'failed'],
 });

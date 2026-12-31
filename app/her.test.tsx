@@ -1,5 +1,5 @@
 /** 她站在桌面上时说话：什么出气泡，什么出声，什么时候只出字。什么时候开口的规则见 `src/figure/life.test.ts`。 */
-import { type App, expect, test } from 'nsh/test';
+import { type App, expect, open, test } from 'nsh/test';
 import { asked, beside, first, opened, says, speech, standing, told } from './standing';
 import { API, frame, item, taking } from './testing';
 
@@ -286,4 +286,30 @@ test('坐着沙发回到窗口里，再出来时站着', async () => {
     await app.press('label:到桌面上');
     await app.clock!.runFor(1_000);
     expect(app.texts('id:pose')).toEqual(['stand']);
+});
+
+test('在桌面上戴的帽子和眼镜，回到窗口里还戴着，重新打开也是', async () => {
+    const app = await standing();
+    const stills = () =>
+        app
+            .requests()
+            .filter(({ url }) => url.includes('/dressed/'))
+            .map(({ url }) => decodeURIComponent(url.split('/').at(-1)!));
+    for (const item of ['打扮 > 贝雷帽', '打扮 > 墨镜']) {
+        await app.rightClick('id:her');
+        await app.chooseMenuItem(item);
+    }
+    // 会动的她还没画好时先看到的那张，趁她还在桌面上就下载好
+    await app.waitUntil(() => stills().length === 2);
+    expect(stills()).toEqual(['贝雷帽.png', '墨镜+贝雷帽.png']);
+    await app.press('text:叫她回来');
+    await app.waitUntil(() => app.texts('id:worn')[0] === '贝雷帽,墨镜');
+
+    const again = await open('./her-probe.tsx', {
+        platform: 'linux',
+        storage: app.storage(),
+        network: { [`GET ${API}/stream*`]: { body: frame(first), open: true } },
+    });
+    await again.press('label:/打开任务和设置/');
+    await again.waitUntil(() => again.texts('id:worn')[0] === '贝雷帽,墨镜');
 });

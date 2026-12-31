@@ -32,6 +32,7 @@ const LONGEST_STEP: f64 = 0.1;
 /// - `react`：做一次反应，`{ face?, act? }`，每次给一个新的；
 /// - `look`：看向一处，`[右, 上]`，看正前方时没有；
 /// - `talking`：在动嘴；
+/// - `trinkets`：戴着的配饰；
 /// - `playing`：要不要动，停下时留在这一帧；
 /// - `faded`：没有颜色。
 ///
@@ -43,6 +44,9 @@ pub struct FigureView {
     react: Option<Look>,
     look: Option<[f64; 2]>,
     talking: bool,
+    trinkets: Vec<String>,
+    /// 配饰已经照 `trinkets` 戴好了。
+    worn: bool,
     playing: bool,
     faded: bool,
     /// 读好的她；读不出来时为 `None`，不再试。
@@ -58,6 +62,10 @@ impl GpuRenderer for FigureView {
             "react" => self.react = read(value),
             "look" => self.look = read(value),
             "talking" => self.talking = read(value).unwrap_or_default(),
+            "trinkets" => {
+                self.trinkets = read(value).unwrap_or_default();
+                self.worn = false;
+            }
             "playing" => self.playing = read(value).unwrap_or_default(),
             "faded" => self.faded = read(value).unwrap_or_default(),
             _ => {}
@@ -83,6 +91,7 @@ impl GpuRenderer for FigureView {
             match scene {
                 Ok(scene) => {
                     self.scene = Some(scene);
+                    self.worn = false;
                     frame.emit("ready", JsonValue::Null);
                 }
                 Err(message) => frame.emit("failed", serde_json::json!({ "message": message })),
@@ -91,6 +100,9 @@ impl GpuRenderer for FigureView {
         let Some((her, painter)) = &mut self.scene else {
             return blank(frame);
         };
+        if !std::mem::replace(&mut self.worn, true) {
+            her.wear(&self.trinkets);
+        }
         // 动作文件里没有的样子不影响别的
         if let Some(mood) = self.mood.take() {
             let _ = her.feel(&mood);
@@ -104,7 +116,7 @@ impl GpuRenderer for FigureView {
         if self.playing {
             her.advance(seconds);
         }
-        let camera = framed(her.manners.disc, [frame.width(), frame.height()]);
+        let camera = framed(her.disc(), [frame.width(), frame.height()]);
         painter.paint(frame, &her.body, camera, self.faded, 1.0);
     }
 }

@@ -10,7 +10,6 @@ import {
     Image,
     type JSX,
     platform,
-    signal,
     Text,
     untracked,
     View,
@@ -34,9 +33,11 @@ import { previewOf } from '../bot/downloads';
 import { today } from '../bot/clock';
 import { clockOf, type Row, timeLabel } from '../bot/rows';
 import { toggleVoice, voiceOf } from '../bot/voice';
+import { roomForSide } from '../pages/side';
 import { openScreen } from '../routes';
 import { type Action, Actions } from '../ui/actions';
 import { Bubble } from '../ui/bubble';
+import { copy, justCopied } from '../ui/copied';
 import { HOVER } from '../ui/hover';
 import { Icon } from '../ui/icon';
 import { FADE, GROW, rise } from '../ui/motion';
@@ -45,30 +46,13 @@ import { Attachments } from './attachments';
 import { Card, Choice } from './card';
 import { FileActions } from './file-actions';
 import { foundIn } from './find';
-import { COLUMN, isFlying, landingReady } from './flight';
+import { COLUMN, COLUMN_WIDTH, isFlying, landingReady } from './flight';
 import { FromQQ } from './from-qq';
 import { isMarked, Markdown } from './markdown';
 import { selectIn } from './select-text';
 import { Written } from './written';
 
 type Of = { item: () => AppItem };
-
-/** 用鼠标选中的一段字，从哪一条到哪一条。 */
-interface Selected {
-    readonly text: string;
-    readonly anchor?: { readonly key: string | number };
-    readonly focus?: { readonly key: string | number };
-}
-export const selected = signal<Selected>({ text: '' });
-
-/** 选中的字里有没有这一条的。 */
-function reaches({ text, anchor, focus }: Selected, id: string): boolean {
-    if (!text || !anchor || !focus) return false;
-    const [one, other, at] = [anchor.key, focus.key, id].map((key) =>
-        rows().findIndex(({ item }) => item.id === key),
-    ) as [number, number, number];
-    return Math.min(one, other) <= at && at <= Math.max(one, other);
-}
 
 /** 这一行画成什么。不认识的种类当文字，有卡片的当卡片，见约定。 */
 function shapeOf({ side, kind, card }: AppItem) {
@@ -157,7 +141,12 @@ export function Message(props: { row: () => Row }) {
                         </View>
                         <Caption item={item} />
                     </View>
-                    <If when={gapOf(item())}>{(gap) => <View class={`shrink-0 ${gap()}`} />}</If>
+                    {/* 复制图标伸到这一截里，它不接鼠标，图标才点得到 */}
+                    <If when={gapOf(item())}>
+                        {(gap) => (
+                            <View class={`shrink-0 ${gap()}`} style={{ pointerEvents: 'none' }} />
+                        )}
+                    </If>
                 </View>
             )}
         </View>
@@ -247,23 +236,64 @@ function Step(props: { label: string; onPress: () => void }) {
     );
 }
 
+/** 图标连着它四周能点的地方多宽，正好是一行字的气泡里除去上下的高。 */
+const MARK = 34;
+/** 自己的消息靠着这一栏的右边，外面还放得下图标、又不挨着滚动条。 */
+const roomOutside = computed(
+    () => room().width - (look() === 'window' ? roomForSide() : 0) >= COLUMN_WIDTH + 2 * (MARK + 8),
+);
+
+/**
+ * 鼠标指着气泡时，它右边的复制图标，和最后一行字一样高；右边放不下时在左边。一直放着、只是看不见，指着时由系统那边
+ * 显示，不经过这里的代码。手机上没有鼠标，不建，复制在按住弹出的菜单里。
+ */
+function CopyMark(props: Of) {
+    if (!platform.desktop) return null;
+    const done = () => justCopied(props.item().id);
+    const onLeft = () => props.item().side === 'mine' && !roomOutside();
+    return (
+        <If when={props.item().text}>
+            {/* 和气泡一样高，鼠标从哪一行挪过来都不会中途离开 */}
+            <View
+                class={`absolute top-0 bottom-0 justify-end pb-[5px] ${onLeft() ? 'right-full' : 'left-full'}`}
+            >
+                <Press
+                    inset
+                    accessibilityLabel={done() ? '已复制' : '复制整条'}
+                    onPress={() => void copy(props.item().text, props.item().id)}
+                    class={`group items-center justify-center opacity-0 transition-opacity duration-150 group-hover/bubble:opacity-100 focus-visible:opacity-100 ${
+                        // 没有底、直接浮在桌面上时，和时间一样垫一块
+                        look() === 'bubbles' ? 'rounded-full bg-card' : 'rounded-[10px]'
+                    }`}
+                    style={{ width: MARK, height: MARK }}
+                >
+                    <Icon
+                        name={done() ? 'check' : 'copy'}
+                        size={16}
+                        class="tint-muted-foreground group-hover:tint-foreground"
+                    />
+                </Press>
+            </View>
+        </If>
+    );
+}
+
 /** 按住、点右键整条消息能做的事。 */
 function MessageActions(props: Of & { children: () => JSX.Element }) {
     const actions = (): Action[] => {
         const { id, text } = props.item();
-        // 在选中的字上点了右键，复制的就是选中的
-        const copy = () => {
-            const part = reaches(selected(), id) ? selected().text : text;
-            void Clipboard.writeText(part);
-        };
         return [
             ...(failureOf(id) !== null
                 ? [{ label: '重发', icon: 'again' as const, run: () => resend(id) }]
                 : []),
-            ...(text ? [{ label: '复制', icon: 'copy' as const, run: copy }] : []),
-            // 电脑上直接用鼠标选
+            // 电脑上直接用鼠标选，整条复制用气泡旁边的图标
             ...(text && !platform.desktop
                 ? [
+                      {
+                          label: '复制',
+                          icon: 'copy' as const,
+                          run: () => void Clipboard.writeText(text),
+                      },
                       {
                           label: '选取文字',
                           icon: 'select' as const,
@@ -317,6 +347,7 @@ function Words(props: Of) {
                                     tone={mine() ? 'mine' : 'theirs'}
                                     hidden={isFlying(props.item().id)}
                                     onSize={(size) => landingReady(props.item().id, size)}
+                                    beside={<CopyMark item={props.item} />}
                                     class={`pt-[8.5px] pr-[12.5px] pb-[7.5px] pl-[15.5px] ${
                                         props.item().state === 'unread' ? 'opacity-55' : ''
                                     }`}
@@ -352,7 +383,7 @@ function Voice(props: Of) {
     return (
         <MessageActions item={props.item}>
             {() => (
-                <Bubble tone="theirs">
+                <Bubble tone="theirs" beside={<CopyMark item={props.item} />}>
                     <Press
                         accessibilityLabel={`${on() ? '停下' : '播放'}语音：${props.item().text}`}
                         onPress={() => void toggleVoice(props.item())}

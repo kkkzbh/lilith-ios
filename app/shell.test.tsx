@@ -112,8 +112,8 @@ test('用键盘换了页，焦点跟到标题栏上，回车就能退回来', as
         for (const key of keys) await app.keyboard.press(key);
         await settle(app);
     };
-    // 从输入框往后：发送、对话里的提醒、头像
-    await press('Tab', 'Tab', 'Tab', 'Enter');
+    // 从输入框往后：发送、两句话旁边的复制、对话里的提醒、头像
+    await press('Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Enter');
     expect(app.shows('text:喜欢喝水')).toBe(true);
     await press('Enter');
     expect(talk(app)).toBe(1200);
@@ -228,6 +228,10 @@ test('窗口按钮所在的一条也是侧栏的底色，里面的东西从它�
     const [column, back] = [app.layout('id:categories')!, app.layout('label:返回')!];
     expect([column.y, column.height]).toEqual([0, 900]);
     expect(back.y).toBeGreaterThanOrEqual(34);
+    // 右边的标题和内容都在窗口按钮那一条下面
+    const [top, title] = [app.layout('id:settings-top')!, app.layout('role:header[通用]')!];
+    expect([top.y, top.height]).toEqual([0, 34]);
+    expect(title.y).toBeGreaterThanOrEqual(top.height);
 });
 
 test('手机横过来仍是一栏', async () => {
@@ -340,13 +344,30 @@ test('设置开着时窗口变窄变宽，还在挑中的那一类', async () =>
     await app.setViewport(390, 844);
     await app.waitUntil(() => !app.shows('role:tab[连接]'));
     expect(app.shows('text:登录密码')).toBe(true);
-    await app.press('label:返回');
+    await app.press('id:settings >> label:返回');
     await app.waitFor('text:DeepSeek');
     await app.press('text:通用');
     await app.waitFor('role:radiogroup[字号]');
     await app.setViewport(1200, 900);
     await app.waitFor('role:tab[连接]');
     expect(app.shows('role:radiogroup[字号]')).toBe(true);
+});
+
+test('手机上设置圆着展开、收回去时，底下的首页一直在', async () => {
+    const app = await paired(SCREENS);
+    await enter(app);
+    await app.waitFor('text:喜欢喝水');
+    await app.press('label:设置');
+    await app.waitFor('text:DeepSeek');
+    expect(app.layout('text:喜欢喝水')).not.toBeNull();
+    await app.press('id:settings >> text:连接');
+    await app.waitFor('text:添加连接');
+    await app.back();
+    await app.waitFor('text:添加连接', { state: 'gone' });
+    expect(app.shows('id:settings')).toBe(true);
+    await app.back();
+    await app.waitFor('id:settings', { state: 'gone' });
+    expect(app.shows('text:喜欢喝水')).toBe(true);
 });
 
 test('主题、亮暗和字号记在这台设备上，下次打开还是', async () => {

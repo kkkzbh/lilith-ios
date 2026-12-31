@@ -23,7 +23,7 @@ import { Composer, dragging, startWriting } from '../chat/composer';
 import { Dock, dockRoom, placed } from '../chat/dock';
 import { finding, goal, openFind } from '../chat/find';
 import { FindBar } from '../chat/find-bar';
-import { Message, selected } from '../chat/message';
+import { Message } from '../chat/message';
 import { COLUMN, Flights, FOOT, SIDE } from '../chat/flight';
 import { usePeek } from '../chat/peek';
 import { PeekFigure } from '../chat/peek-figure';
@@ -139,7 +139,6 @@ export function ChatPage() {
                 class="z-10 flex-1"
                 // 手机上按住一条是菜单，不选字
                 selectable={platform.desktop}
-                onSelectionChange={selected.set}
                 style={{ transform: slide.transform, pointerEvents: 'box-none' }}
             >
                 {/* 列表等有了内容才放上来，一出来就停在底部；先放一个空的，内容到了要从头滚下去 */}

@@ -5,6 +5,7 @@ import back from './icons/back.svg';
 import check from './icons/check.svg';
 import chevron from './icons/chevron.svg';
 import close from './icons/close.svg';
+import copy from './icons/copy.svg';
 import down from './icons/down.svg';
 import expand from './icons/expand.svg';
 import fold from './icons/fold.svg';
@@ -31,6 +32,7 @@ const ICONS = {
     check,
     chevron,
     close,
+    copy,
     down,
     expand,
     fold,

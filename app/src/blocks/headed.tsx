@@ -10,7 +10,9 @@ import { InkIcon } from '../ui/ink-icon';
 import { inkNamed } from '../ui/ink-icons';
 import { ENLARGE, NOD } from '../ui/motion';
 import { Press } from '../ui/press';
+import { Tools } from '../ui/row-button';
 import type { Desk } from './desk';
+import { Beside } from './outer';
 
 type HeadedCell = Extract<AppBlock, { readonly kind: 'cell' }>;
 
@@ -37,6 +39,7 @@ export function Headed(props: { block: HeadedCell; desk: Desk; children: JSX.Ele
                 <Bar
                     block={props.block}
                     page={page()}
+                    own={props.block.page !== undefined && page() === undefined}
                     onPress={() => host.go(page()!, { card: true })}
                 />
                 {props.children}
@@ -47,8 +50,15 @@ export function Headed(props: { block: HeadedCell; desk: Desk; children: JSX.Ele
 
 const nameOf = (page: string) => `card/${page}`;
 
-function Bar(props: { block: HeadedCell; page: string | undefined; onPress: () => void }) {
+function Bar(props: {
+    block: HeadedCell;
+    page: string | undefined;
+    /** 写的就是这一页的标题。 */
+    own: boolean;
+    onPress: () => void;
+}) {
     const nod = createMotion();
+    const beside = Beside();
     const inside = () => (
         <>
             <If when={inkNamed(props.block.icon)}>
@@ -65,6 +75,11 @@ function Bar(props: { block: HeadedCell; page: string | undefined; onPress: () =
             >
                 {props.block.title!}
             </Text>
+            <If when={props.own}>
+                <View class="-ml-1 flex-row items-center gap-1">
+                    <Tools tools={beside()} />
+                </View>
+            </If>
             <If when={props.page}>
                 <View class="-translate-x-[6px] opacity-0 transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100">
                     <Icon name="chevron" size={14} />

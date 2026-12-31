@@ -297,6 +297,7 @@ test('鼠标移到她身上就先叫醒耳机，静音时不叫', async () => {
     const portrait = {
         figure: `${skin}figure.bin`,
         desktop: null,
+        dressed: null,
         life: null,
         script: `${skin}script.json`,
     };
@@ -324,6 +325,7 @@ test('轮到她出声了就叫醒耳机；Bot 答得慢时不干等，照常说'
     const portrait = {
         figure: `${skin}figure.bin`,
         desktop: null,
+        dressed: null,
         life: null,
         script: `${skin}script.json`,
     };

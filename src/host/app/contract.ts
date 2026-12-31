@@ -75,7 +75,7 @@
  *   {@link AppPieces}。`GET /pieces/<编号>` 问收到哪里了。
  * - `GET /files/<id>`、`GET /files/<id>/preview`：原文件，和缩到适合手机看的图片；内容不会变。认得
  *   `Range`，一次要一段。
- * - `GET /takeover/pages`、`GET /takeover/stream?page=`、`POST /takeover/input` `{ page, inputs }`：接管 Bot 的浏览器，见
+ * - `GET /takeover/pages?ask=`、`GET /takeover/stream?page=`、`POST /takeover/input` `{ page, inputs }`：接管 Bot 的浏览器，见
  *   `takeover-routes.ts`；画面和输入的写法见 `view/takeover.ts`。
  * - `GET /avatar`：{@link AppAgent.avatar} 是自己放的图片时在这里。
  * - `GET /portrait/<版本>/<文件>`：皮肤里的素材，地址由 {@link AppAgent} 给；换了皮肤版本就变，内容不会变。
@@ -265,6 +265,11 @@ export interface AppPortrait {
     readonly figure: string;
     /** 站在桌面上的她的动作文件，电脑上的 App 才用；没有时为 null。 */
     readonly desktop: string | null;
+    /**
+     * 戴着配饰的静态图放在哪里，以 `/` 结尾；没有时为 null。每种搭配一张，和抠好的头像一样大，文件叫戴着的几件的名字，
+     * 排好序用 `+` 连起来，例如 `墨镜+贝雷帽.png`。
+     */
+    readonly dressed: string | null;
     /** 什么时候做什么、说什么，内容是 {@link AppScript}。 */
     readonly script: string;
     /** 她站在桌面上时平时说的话，内容是 {@link AppLife}；没有时为 null。 */
@@ -613,9 +618,11 @@ export interface AppStamp {
  * - `say`：谁说的一句话，画成气泡，也照原样画；
  * - `code`：命令、代码这类照原样写的，`copy` 是给对方复制走的，例如兑换码；
  * - `files`：文件和图片；
+ * - `choose`：先选一个，再出现它里面的内容，例如添加连接时选哪家服务。只在 App 里选，不告诉 Bot；
  * - `picture`：一张画好的图，例如二维码，`url` 可以是 `data:`；
  * - `link`：用浏览器打开的网页；
- * - `takeover`：打开接管窗口，看 Bot 浏览器的画面、替它操作，见 `takeover-routes.ts`；`act` 是操作完了。
+ * - `takeover`：打开接管窗口，看 Bot 浏览器的画面、替它操作，见 `takeover-routes.ts`；`ask` 是哪个请求，
+ *   `act` 是操作完了。
  *
  * `text`、`say`、`code` 的 `fold`：超过五行先只露开头，点了再展开。
  */
@@ -672,14 +679,34 @@ export type AppBlock =
       }
     | { readonly kind: 'files'; readonly files: readonly AppFile[] }
     | {
+          readonly kind: 'choose';
+          readonly label: string;
+          readonly choices: readonly AppVariant[];
+      }
+    | {
           readonly kind: 'picture';
           readonly url: string;
           readonly width: number;
           readonly height: number;
       }
     | { readonly kind: 'link'; readonly label: string; readonly url: string }
-    | { readonly kind: 'takeover'; readonly label: string; readonly act: string }
+    | {
+          readonly kind: 'takeover';
+          readonly label: string;
+          readonly ask: string;
+          readonly act: string;
+      }
     | AppStep;
+
+/** 选了才出现内容的一项。 */
+export interface AppVariant {
+    /** 在这几项里不重复。 */
+    readonly label: string;
+    /** 同 {@link AppRow.mark} 和 {@link AppRow.icon}。 */
+    readonly mark?: AppMark;
+    readonly icon?: string;
+    readonly blocks: readonly AppBlock[];
+}
 
 /** 一件事做到哪里了：等对方回应、正在做、停下了、没做成、做完了。 */
 export type AppProgress = 'waiting' | 'running' | 'stopped' | 'failed' | 'done';
@@ -734,6 +761,8 @@ export interface AppRow {
     readonly page?: string;
     /** `page` 就在这一行下面展开，不另开一页，那一页的 `head` 只留小字；`open` 是一开始就展开着。 */
     readonly fold?: 'shut' | 'open';
+    /** 展开的是用来添加一项的，例如 `添加连接`：前面画一个加号，里面做成了或者取消就合上。和 `fold` 一起用。 */
+    readonly adds?: true;
     /** 这一行也在哪张列表里：点了打开那张列表，在里面展开同一个 `id` 的那一行，不开 `page`。 */
     readonly within?: string;
     /** 没有 `page` 时，点了做这件事，例如 `添加设备`；前面画一个加号。 */
@@ -758,6 +787,11 @@ export interface AppButton {
      * 浅色界面黑底，深色界面白底。
      */
     readonly tone?: 'main' | 'danger' | 'quiet' | 'brand';
+    /**
+     * 只用在 {@link AppScreen.steps} 里：紧跟标题画这个图标，`label` 是提示和读屏念的。`edit` 是改这一页：`open` 里的
+     * 一张表单就地换掉内容，交上去和不改了都在标题旁边。
+     */
+    readonly icon?: 'edit' | 'pause' | 'play';
     /** 画在字的前面，只用在 `brand` 上。 */
     readonly mark?: AppMark;
     /** 点了会怎样，鼠标停着时才看得到。 */

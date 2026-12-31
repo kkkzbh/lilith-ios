@@ -28,7 +28,10 @@ pub struct Look {
 #[derive(Deserialize)]
 pub struct Manners {
     /// 圆框的圆心和半径。
-    pub disc: [f32; 3],
+    disc: [f32; 3],
+    /// 戴着这几件高出、宽出太多的帽子时，换成怎样的圆框；没有这样的帽子时不写。
+    #[serde(default)]
+    discs: HashMap<String, [f32; 3]>,
     /// 圆框里的底色，从中间到边上，写成 `#rrggbb`。
     pub backdrop: Vec<String>,
     /// 能伸到圆框外面的槽。
@@ -53,6 +56,7 @@ struct Borrowed {
 pub struct Portrait {
     pub body: Body,
     pub manners: Manners,
+    disc: [f32; 3],
     mood: Mood,
     /// 下一次做 `mood` 的动作是什么时候。
     repeat_at: f64,
@@ -72,8 +76,10 @@ impl Portrait {
     /// `seed` 是随机数从哪里开始，决定什么时候眨眼。
     pub fn new(figure: Figure, seed: u64) -> Result<Self, String> {
         let mut chance = Chance::new(seed);
+        let manners: Manners = figure.manners()?;
         Ok(Self {
-            manners: figure.manners()?,
+            disc: manners.disc,
+            manners,
             body: Body::new(figure, POSTURE)?,
             mood: Mood::default(),
             repeat_at: f64::INFINITY,
@@ -85,6 +91,21 @@ impl Portrait {
             front_by: None,
             chance,
         })
+    }
+
+    /// 圆框现在在哪里。
+    pub fn disc(&self) -> [f32; 3] {
+        self.disc
+    }
+
+    /// 戴上这几件配饰，别的都摘下；停着的时候也马上换。
+    pub fn wear(&mut self, trinkets: &[String]) {
+        let mut own = trinkets
+            .iter()
+            .filter_map(|name| self.manners.discs.get(name));
+        self.disc = own.next().copied().unwrap_or(self.manners.disc);
+        self.body.wear(trinkets);
+        self.body.pose();
     }
 
     /// 换成一种一直保持的样子。
@@ -195,17 +216,25 @@ impl Portrait {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::{super::sample::figure, *};
 
     const FRAME: f64 = 1.0 / 30.0;
 
     fn her() -> Portrait {
-        let more = json!({
-            "disc": [0, 0, 1], "backdrop": ["#ffffff"], "outside": [],
+        with(json!({}))
+    }
+
+    /// `trinkets` 是文件开头里配饰的那几项。
+    fn with(trinkets: Value) -> Portrait {
+        let mut more = json!({
+            "disc": [0, 0, 1], "discs": { "hat": [1, 0, 2] }, "backdrop": ["#ffffff"], "outside": [],
             "moods": { "idle": {}, "busy": { "act": "wave", "every": [5, 5] } },
         });
+        more.as_object_mut()
+            .unwrap()
+            .extend(trinkets.as_object().unwrap().clone());
         Portrait::new(figure(more, &[(POSTURE, &[("wave", 100)])]), 7).unwrap()
     }
 
@@ -272,5 +301,26 @@ mod tests {
         assert!(her.body.points[0][0].abs() < 0.01);
         assert!(walk(&mut her, 3.0).iter().any(|&at| at > 99.0));
         assert!(her.feel("没有的样子").is_err());
+    }
+
+    #[test]
+    fn a_wide_hat_brings_its_own_frame() {
+        // 她唯一的部件当作帽子占的位置
+        let hat = json!({ "bare": [[1, 0]], "trinkets": { "hat": [[1, 1]] } });
+        let mut her = with(hat);
+        assert_eq!(
+            (her.body.held.as_slice(), her.disc()),
+            ([0].as_slice(), [0.0, 0.0, 1.0])
+        );
+        her.wear(&["hat".into()]);
+        assert_eq!(
+            (her.body.held.as_slice(), her.disc()),
+            ([1].as_slice(), [1.0, 0.0, 2.0])
+        );
+        her.wear(&[]);
+        assert_eq!(
+            (her.body.held.as_slice(), her.disc()),
+            ([0].as_slice(), [0.0, 0.0, 1.0])
+        );
     }
 }

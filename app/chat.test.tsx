@@ -82,6 +82,46 @@ for (const [platform, widths] of [
     });
 }
 
+test('电脑上气泡旁边的图标复制整条，右键不弹菜单', async () => {
+    const said = '**先**买票\n\n```sh\nnpm test\n```';
+    const items = [{ text: said }, { side: 'mine' as const, text: '我说的' }];
+    const app = await paired(stream(items), { platform: 'linux', width: 1280, height: 900 });
+    await app.waitFor('text:我说的');
+    // 在呢、早、上面两条
+    expect(app.count('label:复制整条')).toBe(4);
+    await app.rightClick('text:我说的');
+    await app.rightClick('text:在呢');
+    expect(app.shows('role:menuitem')).toBe(false);
+    await app.press('label:复制整条 >> nth=2');
+    expect(app.clipboard()).toBe(said);
+    expect(app.count('label:已复制')).toBe(1);
+    await app.waitFor('label:已复制', { state: 'gone' });
+});
+
+test('复制图标在气泡右边，自己的外面放不下时在左边', async () => {
+    const app = await paired(stream([{ side: 'mine', text: '我说的' }]), {
+        platform: 'linux',
+        width: 1280,
+        height: 900,
+    });
+    await app.waitFor('text:我说的');
+    const [HERS, MINE] = ['label:复制整条 >> nth=0', 'label:复制整条 >> nth=2'];
+    const right = (what: string) => app.layout(what)!.x;
+    const box = app.layout('text:我说的')!;
+    expect(right(HERS)).toBeGreaterThan(right('text:在呢'));
+    expect(right(MINE)).toBeGreaterThan(box.x + box.width);
+    // 只有指着的那一条显示，从气泡挪到图标上还在
+    const seen = (what: string) => app.viewStyle(what)!.opacity;
+    expect([seen(HERS), seen(MINE)]).toEqual([0, 0]);
+    for (const at of ['text:在呢', HERS]) {
+        await app.hover(at);
+        expect([seen(HERS), seen(MINE)]).toEqual([1, 0]);
+    }
+    await app.setViewport(700, 900);
+    expect(right(HERS)).toBeGreaterThan(right('text:在呢'));
+    expect(right(MINE) + app.layout(MINE)!.width).toBeLessThan(right('text:我说的'));
+});
+
 test('代码块写着是什么语言，点一下整段复制', async () => {
     const app = await paired(stream([{ text: '这样写：\n```ts\nconst a = 1;\nlet b;\n```' }]), {
         platform: 'linux',

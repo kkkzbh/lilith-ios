@@ -32,7 +32,7 @@ export function Tap(props: TapProps) {
                     props.expanded === undefined ? undefined : { expanded: props.expanded }
                 }
                 tooltip={props.tooltip}
-                disabled={props.row.act !== undefined && props.at.desk.busy()}
+                disabled={(props.row.act !== undefined || props.row.adds) && props.at.desk.busy()}
                 onPress={props.onPress}
                 class={`active:bg-muted ${HOVER} ${props.class}`}
             >

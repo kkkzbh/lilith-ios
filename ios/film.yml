@@ -1,0 +1,73 @@
+name: Film
+
+# 由 app/scripts/film-ios.sh 触发：在模拟器里点开又关掉几页，录下来。数据都是假的。
+on:
+    push:
+        branches: [film]
+
+permissions:
+    contents: read
+
+env:
+    NSH_COMMIT: 9253387c79d17794fc286892e10a3f89dab2c6ec
+    DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    CARGO_INCREMENTAL: '0'
+    CARGO_PROFILE_DEV_DEBUG: '0'
+    WORK: /Users/runner/lilith
+
+jobs:
+    film:
+        runs-on: xcode-27
+        timeout-minutes: 90
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Restore the last build
+              uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+              with:
+                  path: |
+                      ~/lilith
+                      ~/.cargo/registry/index
+                      ~/.cargo/registry/cache
+                  key: film-${{ github.run_id }}
+                  restore-keys: film-
+
+            - name: Install nsh
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  rustup target add aarch64-apple-ios-sim
+                  mkdir -p "$WORK" "$RUNNER_TEMP/nsh-cli" && cd "$RUNNER_TEMP/nsh-cli"
+                  gh release download "nsh-${NSH_COMMIT::7}" --repo "$GITHUB_REPOSITORY" --pattern 'nsh-macos-arm64.tar.gz*'
+                  shasum -a 256 -c nsh-macos-arm64.tar.gz.sha256
+                  tar -xzf nsh-macos-arm64.tar.gz
+                  echo "$PWD/nsh/bin" >> "$GITHUB_PATH"
+
+            - name: Lay out the sources
+              run: node ios/lay-out.mjs "$WORK"
+
+            # 到时间就停在这里，编好的照样留给下一次接着编
+            - name: Film
+              timeout-minutes: 75
+              run: ios/film/film.sh "$WORK" "$RUNNER_TEMP/out"
+
+            - name: Keep this build
+              if: always()
+              uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+              with:
+                  path: |
+                      ~/lilith
+                      ~/.cargo/registry/index
+                      ~/.cargo/registry/cache
+                  key: film-${{ github.run_id }}
+
+            - name: Upload
+              if: always()
+              uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+              with:
+                  name: film
+                  path: ${{ runner.temp }}/out
+                  retention-days: 3
+                  compression-level: 0

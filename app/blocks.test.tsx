@@ -498,7 +498,7 @@ test('每一种块都画得出来，不认识的不画、提醒更新', async ()
             ],
         },
         { kind: 'link', label: '公告原文', url: 'https://example.com/news' },
-        { kind: 'takeover', label: '打开接管窗口', act: 'done' },
+        { kind: 'takeover', label: '打开接管窗口', ask: '3', act: 'done' },
         {
             kind: 'pick',
             label: '挑过的',
@@ -991,6 +991,77 @@ test('一行在原处展开，做着的那一轮一开始就展开，变了跟�
     expect(app.shows('text:用了 3 秒')).toBe(true);
     await app.press('text:结果');
     expect(app.shows('text:都好了')).toBe(false);
+});
+
+/** 一行“添加连接”，下面先选服务再填。 */
+const CONNECTIONS = page('连接', [
+    {
+        kind: 'rows',
+        rows: [{ id: 'add', title: '添加连接', page: 'add', fold: 'shut', adds: true }],
+    },
+]);
+const ADD = page('添加连接', [
+    {
+        kind: 'choose',
+        label: '服务',
+        choices: ['甲家', '乙家'].map((label) => ({
+            label,
+            blocks: [
+                {
+                    kind: 'form',
+                    label: '添加',
+                    act: `connect/${label}`,
+                    fields: [{ label: 'API 密钥', kind: 'password' }],
+                },
+            ],
+        })),
+    },
+]);
+
+test('添加一项：在这一行下面先选再填，没做成留着，做成了合上', async () => {
+    let tries = 0;
+    const app = await paired(
+        {
+            ...home(CONNECTIONS.body, { [`GET ${API}/screens/add`]: ADD }),
+            [`POST ${API}/act`]: () => {
+                tries += 1;
+                if (tries === 1) return refused('密钥不对');
+                return { body: { screen: CONNECTIONS.body } satisfies AppActed };
+            },
+        },
+        { platform: 'linux' },
+    );
+    await openHome(app);
+    await app.press('text:添加连接');
+    await app.waitFor('label:甲家');
+    expect(app.shows('label:API 密钥')).toBe(false);
+
+    await app.press('label:甲家');
+    await app.waitFor('label:API 密钥');
+    await app.type('label:API 密钥', 'sk-a');
+    // 换一家，上一家填的不跟过来
+    await app.press('label:乙家');
+    expect(app.value('label:API 密钥')).toBe('');
+    await app.type('label:API 密钥', 'sk-b');
+    await app.press('text:添加');
+    await app.waitFor('text:密钥不对');
+    expect(app.value('label:API 密钥')).toBe('sk-b');
+
+    await app.press('text:添加');
+    await app.waitFor('label:甲家', { state: 'gone' });
+    expect(acted(app)).toEqual([
+        { act: 'connect/乙家', values: ['sk-b'] },
+        { act: 'connect/乙家', values: ['sk-b'] },
+    ]);
+
+    // 再打开是新的一次；不添加了也合上
+    await app.wait(600);
+    await app.press('text:添加连接');
+    await app.waitFor('label:甲家');
+    expect(app.shows('label:API 密钥')).toBe(false);
+    await app.press('label:甲家');
+    await app.press('text:取消');
+    await app.waitFor('label:甲家', { state: 'gone' });
 });
 
 test('编号点了复制整串，长的话先只露开头', async () => {

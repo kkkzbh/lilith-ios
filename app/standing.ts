@@ -10,6 +10,7 @@ const skin = '/api/app/v1/portrait/v1/app/';
 const portrait = {
     figure: `${skin}figure.bin`,
     desktop: `${skin}desktop.bin`,
+    dressed: '/api/app/v1/portrait/v1/dressed/',
     script: `${skin}script.json`,
     life: `${skin}life.json`,
 };
@@ -21,7 +22,7 @@ const LIFE = {
         due: [{ text: '叮咚', voice: 'voice/due.mp3' }],
     },
     topics: [],
-    trinkets: { hat: ['贝雷帽'] },
+    trinkets: { hat: ['贝雷帽'], glasses: ['墨镜'] },
 };
 export const first = { ...FIRST, agent: { ...FIRST.agent!, portrait } };
 export const speech = `${BASE}/api/app/v1/sounds/t1`;
@@ -52,6 +53,7 @@ export async function standing(
             },
             [`GET ${BASE}${skin}figure.bin`]: { body: 'FIG2' },
             [`GET ${BASE}${skin}desktop.bin`]: { body: 'FIG2' },
+            [`GET ${BASE}${portrait.dressed}*`]: { body: 'PNG' },
             [`GET ${BASE}${skin}script.json`]: { body: { looks: {}, lines: {} } },
             [`GET ${BASE}${skin}life.json`]: { body: LIFE },
             [`GET ${BASE}${skin}voice/head.mp3`]: { body: 'sound' },

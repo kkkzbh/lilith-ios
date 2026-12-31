@@ -177,7 +177,13 @@ test('做一件事带上正开着的那一页，照返回的样子换', async ()
     const sent: unknown[] = [];
     const answer = (paused: boolean): AppScreen => ({
         ...list('定时', [row('喝水')]),
-        steps: [{ label: paused ? '恢复全部' : '暂停全部', act: `schedules/pause/${!paused}` }],
+        steps: [
+            {
+                label: paused ? '恢复全部' : '暂停全部',
+                icon: paused ? 'play' : 'pause',
+                act: `schedules/pause/${!paused}`,
+            },
+        ],
     });
     const app = await paired({
         [`GET ${API}/screens/home`]: { body: HOME },
@@ -189,10 +195,42 @@ test('做一件事带上正开着的那一页，照返回的样子换', async ()
     });
     await enter(app);
     await app.press('role:button[/^定时/]');
-    await app.press('text:暂停全部');
-    await app.waitFor('text:恢复全部');
+    await app.press('label:暂停全部');
+    await app.waitFor('label:恢复全部');
+    expect(app.shows('text:恢复全部')).toBe(false);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ act: 'schedules/pause/true', values: [], page: 'schedules' });
+});
+
+test('标题写在卡里的一页，图标跟在卡里的标题后面', async () => {
+    const app = await paired(
+        {
+            [`GET ${API}/screens/home`]: { body: HOME },
+            [`GET ${API}/screens/schedules`]: {
+                body: {
+                    title: '惦记着',
+                    blocks: [
+                        {
+                            kind: 'cell',
+                            title: '惦记着',
+                            icon: 'minding',
+                            page: 'schedules',
+                            blocks: [{ kind: 'rows', rows: [row('喝水')] }],
+                        },
+                    ],
+                    steps: [{ label: '暂停全部', icon: 'pause', act: 'schedules/pause' }],
+                } satisfies AppScreen,
+            },
+        },
+        { platform: 'linux', width: 1200, height: 900 },
+    );
+    await enter(app);
+    await app.press('role:button[/^定时/]');
+    await app.waitFor('label:暂停全部');
+    const [title, pause] = [app.layout('role:header[惦记着]')!, app.layout('label:暂停全部')!];
+    const gap = pause.x - title.x - title.width;
+    expect([gap >= 0, gap < 12]).toEqual([true, true]);
+    expect(Math.abs(pause.y + pause.height / 2 - title.y - title.height / 2)).toBeLessThan(1);
 });
 
 test('没做成时说明原因，页面不变', async () => {
@@ -514,6 +552,67 @@ test('改的时候别处也改过：写着的还在，照原来那一版交；�
     await app.waitUntil(() => app.value('label:内容') === '爱喝水');
 });
 
+test('标题旁边的铅笔就地改这一页：勾是保存，叉是不改了，写着的留着', async () => {
+    let text = '爱喝茶';
+    const memory = (): AppScreen => ({
+        title: '记忆',
+        blocks: [{ kind: 'text', text }],
+        steps: [
+            {
+                label: '编辑',
+                icon: 'edit',
+                open: [
+                    {
+                        kind: 'form',
+                        label: '保存',
+                        act: 'memory/1',
+                        fields: [{ label: '内容', kind: 'long', value: text }],
+                        keep: 'memory',
+                    },
+                ],
+            },
+        ],
+    });
+    const app = await paired(
+        {
+            [`GET ${API}/screens/home`]: {
+                body: {
+                    title: '小助手',
+                    blocks: [{ kind: 'rows', rows: [{ id: 'a', title: '记忆', page: 'memory' }] }],
+                } satisfies AppScreen,
+            },
+            [`GET ${API}/screens/memory`]: () => ({ body: memory() }),
+            [`POST ${API}/act`]: ({ body }) => {
+                [text] = (JSON.parse(body!) as { values: [string] }).values;
+                return { body: { screen: memory() } satisfies AppActed };
+            },
+        },
+        { platform: 'linux', width: 1200, height: 900 },
+    );
+    await enter(app);
+    await app.press('text:记忆');
+    await app.waitFor('text:爱喝茶');
+    expect(app.shows('text:编辑')).toBe(false);
+    const [title, pencil] = [app.layout('role:header[记忆]')!, app.layout('label:编辑')!];
+    expect(pencil.x - title.x - title.width).toBeLessThan(12);
+    await app.press('label:编辑');
+    expect(app.shows('text:保存')).toBe(false);
+    expect(app.layout('role:header[记忆]')).toEqual(title);
+    await app.type('label:内容', '，不加糖');
+    await app.press('label:取消');
+    await app.waitFor('text:爱喝茶');
+    await app.press('label:编辑');
+    expect(app.value('label:内容')).toBe('爱喝茶，不加糖');
+    // 返回先退出编辑，不离开这一页
+    await app.press('label:返回');
+    await app.waitFor('label:编辑');
+    await app.press('label:编辑');
+    await app.press('label:保存');
+    await app.waitFor('text:爱喝茶，不加糖');
+    expect(app.shows('label:编辑')).toBe(true);
+    expect(deeds(app)[0]!.act).toBe('memory/1');
+});
+
 test('就地打开的内容做成了就关掉，还要决定的接着打开', async () => {
     const sent: unknown[] = [];
     const memory = (text: string): AppScreen => ({
@@ -571,12 +670,12 @@ test('做的工夫里打开了接管窗口，做成后窗口留着，填过的�
                     label: '添加连接',
                     open: [
                         { kind: 'buttons', buttons: [{ label: '添加', act: 'add' }] },
-                        { kind: 'takeover', label: '打开接管窗口', act: 'done' },
+                        { kind: 'takeover', label: '打开接管窗口', ask: '3', act: 'done' },
                     ],
                 }),
             },
             [`POST ${API}/act`]: { body: { screen: DONE } satisfies AppActed, delay: 5_000 },
-            [`GET ${API}/takeover/pages`]: { body: { pages: [] } },
+            [`GET ${API}/takeover/pages?ask=3`]: { body: { pages: [] } },
         },
         { clock: {} },
     );
@@ -816,6 +915,7 @@ function lively(lines: Record<string, unknown> = {}, version = 'p1'): Network {
     const portrait = {
         figure: `${skin}figure.bin`,
         desktop: null,
+        dressed: null,
         life: null,
         script: `${skin}script.json`,
     };
@@ -857,7 +957,7 @@ test('开着接管窗口时办完的事，回来她再说', async () => {
     const { body } = network[`GET ${API}/stream*`] as { body: string };
     const page: AppScreen = {
         ...HOME,
-        blocks: [{ kind: 'takeover', label: '打开接管窗口', act: 'done' }],
+        blocks: [{ kind: 'takeover', label: '打开接管窗口', ask: '3', act: 'done' }],
     };
     const app = await paired({
         ...network,
@@ -867,7 +967,7 @@ test('开着接管窗口时办完的事，回来她再说', async () => {
             open: true,
         },
         [`GET ${API}/screens/home`]: { body: page },
-        [`GET ${API}/takeover/pages`]: { body: { pages: [] } },
+        [`GET ${API}/takeover/pages?ask=3`]: { body: { pages: [] } },
     });
     await enter(app);
     await app.press('text:打开接管窗口');

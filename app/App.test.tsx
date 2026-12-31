@@ -167,6 +167,7 @@ for (const { wait, aloud, name } of [
                         portrait: {
                             figure: `${skin}figure.bin`,
                             desktop: null,
+                            dressed: null,
                             life: null,
                             script: `${skin}script.json`,
                         },
@@ -212,6 +213,7 @@ test('放着语音时她只写出来不出声；她正说着时放语音，马�
                     portrait: {
                         figure: `${skin}figure.bin`,
                         desktop: null,
+                        dressed: null,
                         life: null,
                         script: `${skin}script.json`,
                     },
