@@ -80,7 +80,7 @@ const opened = signal<readonly Route[]>([CHAT]);
 /** 右边一栏已经收起，还在滑出去的那几页。 */
 const leaving = signal<readonly SideRoute[]>([]);
 /** 设置已经关掉，还在收回去的那几页。 */
-const veiling = signal<readonly Route[]>([]);
+const veiling = signal<readonly SideRoute[]>([]);
 const twoColumns = signal(false);
 
 export const openPages = (): readonly Route[] => opened();
@@ -93,22 +93,16 @@ export const isSettings = (route: Route): boolean =>
     route.page === 'screen' && route.address === SETTINGS;
 
 /**
- * 设置和从它里面打开的几页另占满整个窗口，盖在别的上面：它圆着展开、收回去的路上，四周露着底下那一页，而手机的系统
- * 把推进来的一页底下的收走了，露不出来。两栏时图片这些仍盖在设置上面，不算在里面；一栏时排在设置后面的都在里面。
+ * 两栏时，设置和从它里面打开的几页另占满整个窗口，其余的排在右边一栏里；一栏时不分，一页盖着一页。
  *
  * @returns `side` 是右边一栏的，`layer` 是设置的，头一页总是设置自己。
  */
-function sorted(routes: readonly Route[]): {
-    readonly side: readonly SideRoute[];
-    readonly layer: readonly Route[];
-} {
-    const at = routes.findIndex(isSettings);
-    if (at < 0) return { side: routes.filter(isSide), layer: [] };
-    const above = routes.slice(at);
-    return {
-        side: routes.slice(0, at).filter(isSide),
-        layer: split() ? above.filter(isSide) : above,
-    };
+function sorted(routes: readonly Route[]) {
+    const sides = routes.filter(isSide);
+    const at = split() ? sides.findIndex(isSettings) : -1;
+    return at < 0
+        ? { side: sides, layer: [] }
+        : { side: sides.slice(0, at), layer: sides.slice(at) };
 }
 /** 右边那一栏是展开的。 */
 export const unfolded = computed(() => split() && sorted(opened()).side.length > 0);
@@ -120,7 +114,7 @@ export const sidePages = computed<readonly SideRoute[]>(() => {
 /** 设置占满了窗口；收回去的路上已经不算。 */
 export const settingsOpen = computed(() => sorted(opened()).layer.length > 0);
 /** 占满窗口的设置里要画的几页，收回去的路上还在。 */
-export const settingsPages = computed<readonly Route[]>(() => {
+export const settingsPages = computed<readonly SideRoute[]>(() => {
     const { layer } = sorted(opened());
     return layer.length > 0 ? layer : veiling();
 });
@@ -176,10 +170,10 @@ export function closeSettings(): void {
     if (at >= 0) closePages(...stack.slice(at));
 }
 
-/** 设置里退一步，已经在头一页上就关掉设置。 */
+/** 占满窗口的设置里退一步：从一类里面打开的退回那一类，已经在一类上就关掉设置。 */
 export function backInSettings(): void {
-    // 头一页是设置自己；两栏时它上面是挑中的那一类，两页算一页
-    if (settingsPages().length > (split() ? 2 : 1)) goBack();
+    // 头一页是设置自己，它上面是挑中的那一类
+    if (settingsPages().length > 2) goBack();
     else closeSettings();
 }
 

@@ -7,7 +7,6 @@ import type { AppBlock } from '../../../src/host/app/contract';
 import { Bubble } from '../ui/bubble';
 import { Stripes } from '../ui/stripes';
 import { type BlockHost, deskOf } from './desk';
-import { Choose } from './choose';
 import { Failure } from './failure';
 import { Headed, isHeaded } from './headed';
 import { isWhole, longLists, Pick } from './pick';
@@ -33,9 +32,6 @@ const PARTS: {
     say: Said,
     code: Code,
     files: Files,
-    choose: (props) => (
-        <Choose block={props.block} at={props.at} below={props.below} draw={Stack} />
-    ),
     picture: Drawing,
     link: Outward,
     takeover: Takeover,
@@ -77,10 +73,7 @@ export function Outdated(props: { blocks: () => readonly AppBlock[]; inside?: bo
 
 function isOutdated(blocks: readonly AppBlock[]): boolean {
     return blocks.some(
-        (block) =>
-            !isKnown(block) ||
-            (block.kind === 'cell' && isOutdated(block.blocks)) ||
-            (block.kind === 'choose' && block.choices.some((one) => isOutdated(one.blocks))),
+        (block) => !isKnown(block) || (block.kind === 'cell' && isOutdated(block.blocks)),
     );
 }
 

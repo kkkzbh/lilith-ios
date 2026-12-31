@@ -68,11 +68,6 @@ export class Mouth {
         return this.current !== null;
     }
 
-    /** 说完这一句，还有话接着说。 */
-    get following(): boolean {
-        return this.waiting.length > 0 || this.current?.next !== undefined;
-    }
-
     /** 正在说的话。 */
     get saying(): Spoken | null {
         return this.busy ? this.current : null;

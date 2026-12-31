@@ -20,7 +20,6 @@ import { isHere } from '../bot/downloads';
 import { iconOf, kindOf, sizeLabel } from '../chat/files';
 import { goBack } from '../routes';
 import { InkIcon } from '../ui/ink-icon';
-import { PUSH } from '../ui/motion';
 import { OpenOutside, Save, TakeOut } from '../ui/take-out';
 import { Bar, EITHER_WAY, SYSTEM_HEADER } from './frame';
 import { Unready } from './unready';
@@ -71,7 +70,6 @@ export function FilePage(props: { file: AppFile }) {
     return (
         <NavPage
             ios={EITHER_WAY}
-            animation={PUSH}
             title={props.file.name}
             headerRight={SYSTEM_HEADER ? <TakeOut file={props.file} /> : undefined}
             header={

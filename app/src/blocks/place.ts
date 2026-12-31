@@ -18,8 +18,6 @@ export interface Place {
     readonly unfolded?: true;
     /** 四边不用再留空，外面已经留了。 */
     readonly flat?: true;
-    /** 在用来添加一项的那一行下面：做成了、或者不添加了，把它合上。 */
-    readonly close?: () => void;
 }
 
 /** 画一块时拿到的。 */

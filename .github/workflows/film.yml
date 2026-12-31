@@ -48,7 +48,9 @@ jobs:
             - name: Lay out the sources
               run: node ios/lay-out.mjs "$WORK"
 
+            # 到时间就停在这里，编好的照样留给下一次接着编
             - name: Film
+              timeout-minutes: 75
               run: ios/film/film.sh "$WORK" "$RUNNER_TEMP/out"
 
             - name: Keep this build

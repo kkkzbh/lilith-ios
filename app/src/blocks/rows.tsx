@@ -175,10 +175,6 @@ function Row(props: {
         const to = { from, open: !open() };
         desk.turned.update((all) => ({ ...all, [spot()]: to }));
     };
-    const close = () => {
-        const { fold: from } = untracked(() => props.row);
-        desk.turned.update((all) => ({ ...all, [spot()]: { from, open: false } }));
-    };
     /** 点不开的没有别处能看全，就都写出来；0 是不限。 */
     const lines = () => (props.row.page && !open() ? 1 : 0);
     const look = (): Look => {
@@ -193,7 +189,6 @@ function Row(props: {
             row={props.row}
             inset={INSETS[look()]}
             draw={props.draw}
-            onClose={close}
         >
             <Tap
                 row={props.row}
@@ -296,7 +291,7 @@ function Working(props: { row: AppRow; open: boolean }) {
 
 /** 平常的一行：时刻、图标或者图片，标题和下面的小字，行尾的几个字。 */
 function Plain(props: { row: AppRow; at: Place; open: boolean; lines: number }) {
-    const adds = () => addsOne(props.row);
+    const adds = () => props.row.act !== undefined;
     return (
         <>
             <If when={props.row.time}>
@@ -386,14 +381,10 @@ function Plain(props: { row: AppRow; at: Place; open: boolean; lines: number }) 
     );
 }
 
-/** 用来添加一项的，前面画加号。 */
-const addsOne = ({ act, adds }: AppRow) => act !== undefined || adds === true;
-
 /** 点了去别处的写得重一些，和只是列着的分开。 */
-const titleOf = (row: AppRow) => {
-    const { code, page, fold, time } = row;
+const titleOf = ({ code, page, act, fold, time }: AppRow) => {
     if (code) return 'font-mono text-[13px] leading-[20px]';
-    const leads = addsOne(row) || (page !== undefined && fold === undefined && !time);
+    const leads = act !== undefined || (page !== undefined && fold === undefined && !time);
     return `text-[14px] leading-[20px] ${leads ? 'font-semibold' : ''}`;
 };
 
@@ -451,7 +442,6 @@ function Unfolding(props: {
     at: Place;
     inset: number;
     draw: Draw;
-    onClose: () => void;
     children: JSX.Element;
 }) {
     /** 里面画着哪一页，合上的路上还在。 */
@@ -475,11 +465,9 @@ function Unfolding(props: {
                         <Unfolded
                             page={untracked(page)}
                             row={props.row.id}
-                            adds={props.row.adds === true}
                             at={props.at}
                             inset={props.inset}
                             draw={props.draw}
-                            onClose={props.onClose}
                             onReady={(now) => ready.set(now)}
                         />
                     )}
@@ -495,25 +483,12 @@ function Unfolding(props: {
 function Unfolded(props: {
     page: string;
     row: string;
-    /** 用来添加一项的：里面做成了就合上，填到一半的不留。 */
-    adds: boolean;
     at: Place;
     inset: number;
     draw: Draw;
-    onClose: () => void;
     onReady: (ready: boolean) => void;
 }) {
-    const {
-        page: address,
-        row,
-        adds,
-        at,
-        inset,
-        draw: Draw,
-        onClose,
-    } = untracked(() => ({
-        ...props,
-    }));
+    const { page: address, row, at, inset, draw: Draw } = untracked(() => ({ ...props }));
     const page = pageAt(address);
     const seen = Seen();
     page.open();
@@ -523,7 +498,6 @@ function Unfolded(props: {
     cleanup(() => {
         page.close();
         props.onReady(false);
-        if (adds) at.desk.abandon(inner.path);
     });
     const blocks = computed(() => page.blocks());
     effect(() => {
@@ -535,17 +509,10 @@ function Unfolded(props: {
         path: `${at.path}/${row}`,
         unfolded: true,
         flat: inset > 0 ? true : undefined,
-        close: adds ? onClose : undefined,
     };
     return (
         <View
-            class={
-                inset > 0
-                    ? 'bg-muted pt-[10px] pr-4 pb-[14px]'
-                    : adds
-                      ? ''
-                      : 'border-t border-border'
-            }
+            class={inset > 0 ? 'bg-muted pt-[10px] pr-4 pb-[14px]' : 'border-t border-border'}
             style={{ paddingLeft: inset }}
         >
             <If when={page.problem()}>

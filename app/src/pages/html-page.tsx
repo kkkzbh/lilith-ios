@@ -3,7 +3,6 @@ import { keymap, platform, View, WebView, type WebViewRef } from 'nsh';
 import { NavPage } from 'nsh/base';
 import { usePage } from '../chat/html-card';
 import { goBack } from '../routes';
-import { PUSH } from '../ui/motion';
 import { Bar, EITHER_WAY, SYSTEM_HEADER } from './frame';
 import { ENDED } from './file-page';
 import { Unready } from './unready';
@@ -15,7 +14,6 @@ export function HtmlPage(props: { title: string; html: string }) {
     return (
         <NavPage
             ios={EITHER_WAY}
-            animation={PUSH}
             title={props.title}
             header={SYSTEM_HEADER ? undefined : <Bar title={props.title} />}
         >

@@ -11,8 +11,9 @@ mkdir -p "$beside"
 cp "$(command -v nsh)" "$beside/nsh"
 touch "$beside/.cargo-lock"
 export PATH=$beside:$PATH
+# 最新的一款里有两块屏的，录屏要另说是哪一块；挑一块屏的 Pro
 device=$(xcrun simctl list devices available -j |
-    python3 -c 'import json,sys; print(next(d["udid"] for r,ds in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS" in r for d in ds if d["name"].startswith("iPhone")))')
+    python3 -c 'import json,re,sys; print(next(d["udid"] for r,ds in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS" in r for d in ds if re.fullmatch(r"iPhone \d+ Pro", d["name"])))')
 xcrun simctl boot "$device" || true
 xcrun simctl bootstatus "$device" -b >/dev/null
 cd "$work/app"
@@ -39,4 +40,7 @@ done
 wait $running && passed=0 || passed=$?
 grep '@@' "$out/test.log" || true
 tail -40 "$out/test.log"
+for scheme in light dark; do
+    [[ -s $out/$scheme.mp4 ]] || { echo "没录到 $scheme："; cat "$out/$scheme.rec" || true; passed=1; }
+done
 exit "$passed"

@@ -24,7 +24,6 @@ export interface Telling {
 const tellingNow = signal<Telling | null>(null);
 const movingNow = signal<Spoken | null>(null);
 const soundingNow = signal(false);
-const pausingNow = signal(false);
 const voicedNow = signal(false);
 /** 气泡里的一句；没有时为 null。 */
 export const telling = () => tellingNow();
@@ -32,8 +31,6 @@ export const telling = () => tellingNow();
 export const moving = () => movingNow();
 /** 声音还在响；只出字的，字还在往外出。 */
 export const sounding = () => soundingNow();
-/** 说完了一句，下一句还没开口。 */
-export const pausing = () => pausingNow();
 /** 正在出声，不算只出字的。 */
 export const voiced = () => voicedNow();
 /** 鼠标停在气泡上，正在看，先不收。 */
@@ -57,8 +54,6 @@ export interface Delivery {
     readonly polite: boolean;
     /** 话说出口了，字已经在往外出。 */
     readonly onBegin: () => void;
-    /** 后面还有没有话接着说。 */
-    readonly more: () => boolean;
     /** 说完了，可以接着说下一句。 */
     readonly onDone: () => void;
 }
@@ -87,7 +82,6 @@ export class Speaker {
         batch(() => {
             movingNow.set(speech);
             soundingNow.set(true);
-            pausingNow.set(false);
             tellingNow.set(text ? { speech, letters: 0 } : null);
         });
         delivery.onBegin();
@@ -100,7 +94,6 @@ export class Speaker {
         batch(() => {
             movingNow.set(null);
             soundingNow.set(false);
-            pausingNow.set(delivery.more());
         });
         const reading = 1_000 + text.length * 70;
         await linger(speech.choices?.length ? CHOICE_MS : heard ? 700 : reading, over);
@@ -118,7 +111,6 @@ export class Speaker {
     hush(): void {
         this.round += 1;
         this.stop();
-        pausingNow.set(false);
         void this.turns.give();
     }
 

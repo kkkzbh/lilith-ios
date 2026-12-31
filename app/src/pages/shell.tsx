@@ -21,7 +21,6 @@ import {
     type SideRoute,
     sidePages,
     GENERAL,
-    isSettings,
     SETTINGS,
     split,
     topPage,
@@ -88,8 +87,8 @@ export function Shell() {
     const sheets = new Map<SideRoute, Sheet>();
     const whole = createNavStack<Route>([CHAT]);
     const side = createNavStack<SideRoute>([]);
-    /** 设置里开着的几页，宽时排在右边。 */
-    const inner = createNavStack<Route>([]);
+    /** 占满窗口的设置里，右边开着的几页。 */
+    const inner = createNavStack<SideRoute>([]);
     /** 正在换摆法。 */
     const still = signal(false);
     effect(() => {
@@ -107,41 +106,36 @@ export function Shell() {
     // 内容都建好了才轮到这里
     effect(() => {
         const [two, sides, all] = [split(), sidePages(), openPages()];
-        const settings = settingsPages();
+        const [first, ...rest] = settingsPages();
         untracked(() => {
-            whole.setRoutes(
-                all.filter((route) => (two ? !isSide(route) : !settings.includes(route))),
-            );
+            whole.setRoutes(two ? all.filter((route) => !isSide(route)) : [...all]);
             side.setRoutes(two ? [...sides] : []);
-            inner.setRoutes([...inSettings()]);
+            // 设置自己那一页就是“通用”，换到别的几类时不压在它上面
+            inner.setRoutes(rest.length > 0 ? rest : first ? [first] : []);
         });
     });
-    /** 设置那一层里摆着的几页。宽时设置自己那一页就是“通用”，换到别的几类时不压在它上面。 */
-    const inSettings = () => {
-        const all = settingsPages();
-        return split() && all.length > 1 ? all.slice(1) : all;
-    };
     /** 对方用系统的返回退掉的，这里也关掉。 */
     const follow = (mine: (route: Route) => boolean) => (event: { routes: readonly Route[] }) =>
         closePages(...openPages().filter((route) => mine(route) && !event.routes.includes(route)));
     const page = (route: SideRoute, first: () => boolean) => {
-        const { title, back, steps, tools, retreat, bare, host, body } = sheets.get(route)!;
-        if (isSettings(route)) {
-            return <SettingsPage top={topPage() === route}>{body}</SettingsPage>;
+        const { title, back, steps, bare, host, body } = sheets.get(route)!;
+        if (route.page === 'screen' && route.address === SETTINGS && !split()) {
+            return (
+                <SettingsPage route={route} still={still()}>
+                    {body}
+                </SettingsPage>
+            );
         }
         return (
             <Frame
                 title={title()}
                 back={back?.()}
                 steps={steps()}
-                tools={tools?.()}
-                retreat={retreat?.()}
                 bare={bare}
                 host={host}
                 first={first()}
                 top={topPage() === route}
                 still={still()}
-                covered={settingsOpen() && !settingsPages().includes(route)}
                 grown={route.page === 'screen' && route.from?.card === true}
             >
                 {body}
@@ -163,36 +157,9 @@ export function Shell() {
             </SettingsFrame>
         );
     };
-    /** 盖在对话上面的一页，窄时每一页都是。 */
-    const over = (route: Exclude<Route, { page: 'chat' }>) => {
-        if (route.page === 'file') return <FilePage file={route.file} />;
-        if (route.page === 'html') return <HtmlPage title={route.title} html={route.html} />;
-        if (route.page === 'takeover') {
-            return <TakeoverPage done={route.done} host={route.host} />;
-        }
-        if (route.page === 'photo') return <PhotoPage files={route.files} index={route.index} />;
-        if (route.page === 'scan') return <ScanPage route={route} />;
-        return page(route, () => false);
-    };
-    const layer = () => (
-        <SettingsLayer still={still()}>
-            <NavStack
-                state={inner}
-                style={{ flex: 1 }}
-                onChange={follow((one) => inSettings().includes(one))}
-            >
-                {(one, index) => {
-                    if (one.page === 'chat') return null;
-                    return split() && isSide(one)
-                        ? settingsPage(one, () => index() === 0)
-                        : over(one);
-                }}
-            </NavStack>
-        </SettingsLayer>
-    );
     return (
         <View class="flex-1">
-            <Each of={[...sidePages(), ...settingsPages().filter(isSide)]}>
+            <Each of={[...sidePages(), ...settingsPages()]}>
                 {(item) => {
                     const route = untracked(item);
                     sheets.set(route, sheetOf(route));
@@ -200,33 +167,55 @@ export function Shell() {
                     return null;
                 }}
             </Each>
-            <View class="flex-1" accessibilityElementsHidden={!split() && settingsOpen()}>
-                <NavStack
-                    state={whole}
-                    style={{ flex: 1 }}
-                    onChange={follow((route) =>
-                        split() ? !isSide(route) : !settingsPages().includes(route),
-                    )}
-                >
-                    {(route) => {
-                        if (route.page !== 'chat') return over(route);
-                        return (
-                            <Front settings={layer()}>
-                                <NavStack
-                                    state={side}
-                                    style={{ flex: 1 }}
-                                    onChange={follow((one) =>
-                                        sidePages().includes(one as SideRoute),
-                                    )}
-                                >
-                                    {(one, index) => page(one, () => index() === 0)}
-                                </NavStack>
-                            </Front>
-                        );
-                    }}
-                </NavStack>
-            </View>
-            <If when={!split() && settingsPages().length > 0}>{layer()}</If>
+            <NavStack
+                state={whole}
+                style={{ flex: 1 }}
+                onChange={follow((route) => !isSide(route) || !split())}
+            >
+                {(route) => {
+                    if (route.page === 'file') return <FilePage file={route.file} />;
+                    if (route.page === 'html') {
+                        return <HtmlPage title={route.title} html={route.html} />;
+                    }
+                    if (route.page === 'takeover') {
+                        return <TakeoverPage done={route.done} host={route.host} />;
+                    }
+                    if (route.page === 'photo') {
+                        return <PhotoPage files={route.files} index={route.index} />;
+                    }
+                    if (route.page === 'scan') return <ScanPage route={route} />;
+                    if (route.page !== 'chat') return page(route, () => false);
+                    return (
+                        <Front
+                            settings={
+                                <SettingsLayer still={still()}>
+                                    <NavStack
+                                        state={inner}
+                                        style={{ flex: 1 }}
+                                        onChange={follow((one) => {
+                                            // 换到别的几类以后，设置自己那一页不在这一叠里，不算退掉了
+                                            const [first, ...rest] = settingsPages();
+                                            return (rest.length > 0 ? rest : [first]).includes(
+                                                one as SideRoute,
+                                            );
+                                        })}
+                                    >
+                                        {(one, index) => settingsPage(one, () => index() === 0)}
+                                    </NavStack>
+                                </SettingsLayer>
+                            }
+                        >
+                            <NavStack
+                                state={side}
+                                style={{ flex: 1 }}
+                                onChange={follow((one) => sidePages().includes(one as SideRoute))}
+                            >
+                                {(one, index) => page(one, () => index() === 0)}
+                            </NavStack>
+                        </Front>
+                    );
+                }}
+            </NavStack>
         </View>
     );
 }

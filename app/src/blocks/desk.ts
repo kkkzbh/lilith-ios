@@ -61,7 +61,7 @@ export class Desk {
     readonly words: Signal<Kept<string>> = signal({});
     /** 选好、还没交上去的图。 */
     readonly pictures: Signal<Kept<Attachment>> = signal({});
-    /** 改过、还没确定的多选，和先选一个再填的选了哪个，按这一块。 */
+    /** 改过、还没确定的多选，按这一块。 */
     readonly ticks: Signal<Kept<readonly string[]>> = signal({});
 
     /** 点过的行展开着没有，和点的时候它一开始是什么样；那一样变了就不再算。 */
@@ -143,18 +143,6 @@ export class Desk {
             this.words.update(others);
             this.pictures.update(others);
             this.ticks.update(others);
-        });
-    }
-
-    /** 不要了：放在 `path` 下面的几块里填的、选的和没做成的原因都不留。 */
-    abandon(path: string): void {
-        const others = <T>(all: Kept<T>) =>
-            Object.fromEntries(Object.entries(all).filter(([key]) => !key.startsWith(`${path}/`)));
-        batch(() => {
-            this.words.update(others);
-            this.pictures.update(others);
-            this.ticks.update(others);
-            if (this.failed()?.block.startsWith(`${path}/`)) this.failed.set(null);
         });
     }
 }
