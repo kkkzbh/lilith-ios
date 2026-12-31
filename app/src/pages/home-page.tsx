@@ -16,11 +16,10 @@ import {
 } from '../routes';
 import { look } from '../place';
 import { TopRow } from '../ui/top-row';
-import { hint } from '../ui/hint';
-import { Icon, type IconName } from '../ui/icon';
+import { Icon } from '../ui/icon';
 import { InkIcon } from '../ui/ink-icon';
 import { inkNamed } from '../ui/ink-icons';
-import { Press } from '../ui/press';
+import { RowButton } from '../ui/row-button';
 import { followFocus } from './frame';
 import { glance, Head } from './head';
 import { ModelMenu } from './model-menu';
@@ -80,50 +79,29 @@ function Bar(props: { tiles: readonly AppTile[]; host: BlockHost; top: boolean }
     const lead = followFocus(() => props.top);
     return (
         <TopRow>
-            <Plain
+            <RowButton
                 ref={lead}
-                icon="fold"
                 label={split() ? '收起' : '返回'}
                 onPress={() => (split() ? fold() : goBack())}
-            />
+            >
+                <Icon name="fold" size={18} />
+            </RowButton>
             <Each of={props.tiles} key={({ page }) => page}>
                 {(tile) => <Entry tile={tile()} go={props.host.go} />}
             </Each>
             <If when={!platform.desktop}>
                 <View class="flex-1" />
-                <Plain
-                    icon="search"
+                <RowButton
                     label="在对话里找"
                     onPress={() => {
                         backToChat();
                         openFind();
                     }}
-                />
+                >
+                    <Icon name="search" size={18} />
+                </RowButton>
             </If>
         </TopRow>
-    );
-}
-
-const BUTTON =
-    'h-9 w-9 items-center justify-center rounded-[12px] transition-transform duration-150 hover:bg-card active:scale-[0.96] active:bg-card';
-
-function Plain(props: {
-    ref?: (view: ViewRef) => void;
-    icon: IconName;
-    label: string;
-    onPress: () => void;
-}) {
-    return (
-        <Press
-            ref={props.ref}
-            accessibilityLabel={props.label}
-            tooltip={hint(() => props.label)}
-            onPress={props.onPress}
-            hitSlop={2}
-            class={BUTTON}
-        >
-            <Icon name={props.icon} size={18} />
-        </Press>
     );
 }
 
@@ -141,17 +119,14 @@ function Entry(props: { tile: AppTile; go: BlockHost['go'] }) {
         });
     };
     return (
-        <Press
+        <RowButton
             ref={(view: ViewRef) => (button = view)}
-            accessibilityLabel={props.tile.title}
-            tooltip={hint(() => props.tile.title)}
+            label={props.tile.title}
             onPress={() => void press()}
-            hitSlop={2}
-            class={BUTTON}
         >
             <If when={inkNamed(props.tile.icon)}>
                 {(name) => <InkIcon name={name()} size={24} />}
             </If>
-        </Press>
+        </RowButton>
     );
 }

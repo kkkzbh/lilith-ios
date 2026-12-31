@@ -22,10 +22,12 @@ describe('开口的唯一关口', () => {
         mouth.tell({ from: 'bot', text: '一' });
         mouth.tell({ from: 'bot', text: '二' });
         expect(texts()).toEqual(['一']);
+        expect(mouth.following).toBe(true);
 
         done();
 
         expect(texts()).toEqual(['一', '二']);
+        expect(mouth.following).toBe(false);
     });
 
     test('随口话给真话让路，反过来不行', () => {
@@ -40,8 +42,10 @@ describe('开口的唯一关口', () => {
     test('随口话有下一句就接着说', () => {
         const { mouth, texts, done } = speaking();
         mouth.quip({ text: '莉莉丝要生气咯', next: { text: '骗你的啦' } });
+        expect(mouth.following).toBe(true);
 
         done();
+        expect(mouth.following).toBe(false);
         done();
 
         expect(texts()).toEqual(['莉莉丝要生气咯', '骗你的啦']);

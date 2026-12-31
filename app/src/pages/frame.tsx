@@ -17,12 +17,14 @@ import {
 import { createNavStack, NavPage, NavStack } from 'nsh/base';
 import type { AppButton } from '../../../src/host/app/contract';
 import type { BlockHost } from '../blocks/blocks';
-import { backInSettings, fold, goBack, settingsOpen, split } from '../routes';
+import { backInSettings, fold, goBack, split } from '../routes';
 import { sure, tell } from '../ui/ask';
 import { IconButton } from '../ui/button';
 import { TopRow } from '../ui/top-row';
 import { Icon } from '../ui/icon';
+import { PUSH } from '../ui/motion';
 import { Press } from '../ui/press';
+import { type Tool, Tools } from '../ui/row-button';
 
 /** 有没有系统的标题栏。 */
 export const SYSTEM_HEADER = platform.os === 'ios' || platform.os === 'android';
@@ -57,6 +59,9 @@ export function Frame(props: {
     /** 从这一页再打开一页时，返回按钮上写的；省略时是标题。 */
     back?: string;
     steps: readonly AppButton[];
+    tools?: readonly Tool[];
+    /** 这会儿返回做这件事，不离开这一页。 */
+    retreat?: () => void;
     host: BlockHost;
     /** 标题栏由内容自己画。 */
     bare?: boolean;
@@ -66,13 +71,17 @@ export function Frame(props: {
     top?: boolean;
     /** 不要系统推入一页的动作：窗口变宽变窄，正开着的几页换到另一栏。 */
     still?: boolean;
+    /** 在设置底下。系统的返回仍可能交给这一页，转给设置。 */
+    covered?: boolean;
     /** 从一张卡打开的：那张卡滑过来，别的淡入。 */
     grown?: boolean;
     children?: JSX.Element;
 }) {
     const last = () => split() && props.first === true;
     /** 标题旁边有没有东西；没有时不能给一个空的，iPhone 会照样垫一块玻璃。 */
-    const furnished = computed(() => props.steps.length > 0 || last());
+    const furnished = computed(
+        () => props.steps.length > 0 || (props.tools ?? []).length > 0 || last(),
+    );
     const lead = followFocus(() => props.top === true);
     return (
         <NavPage
@@ -81,12 +90,12 @@ export function Frame(props: {
             headerBackTitle={props.back}
             headerClass={`${SURFACE} text-foreground tint-primary-strong`}
             headerShadowVisible={false}
-            animation={props.still ? 'none' : props.grown ? 'shared' : undefined}
+            animation={props.still || last() ? 'none' : props.grown ? 'shared' : PUSH}
             ios={UPRIGHT}
-            // 设置盖在这一栏上面时，系统的返回仍可能交给这一栏，转给设置
-            popOnBack={!last() && !settingsOpen()}
+            popOnBack={!last() && !props.covered && !props.retreat}
             onBackPress={() => {
-                if (settingsOpen()) backInSettings();
+                if (props.covered) backInSettings();
+                else if (props.retreat) props.retreat();
                 else if (last()) fold();
             }}
             // 展开成一个对象的话，每读一个属性都会把里面的部件重新建一遍
@@ -94,6 +103,7 @@ export function Frame(props: {
                 SYSTEM_HEADER && !props.bare && furnished() ? (
                     <View class="flex-row items-center gap-1">
                         <Steps steps={props.steps} host={props.host} />
+                        <Tools tools={props.tools ?? []} />
                         <If when={last()}>
                             <IconButton icon="fold" label="收起" onPress={fold} />
                         </If>
@@ -103,7 +113,14 @@ export function Frame(props: {
             header={
                 SYSTEM_HEADER ? undefined : (
                     <If when={!props.bare}>
-                        <Bar title={props.title} first={last()} class={SURFACE} back={lead}>
+                        <Bar
+                            title={props.title}
+                            tools={props.tools}
+                            onBack={props.retreat}
+                            first={last()}
+                            class={SURFACE}
+                            back={lead}
+                        >
                             <Steps steps={props.steps} host={props.host} />
                         </Bar>
                     </If>
@@ -135,6 +152,8 @@ export function followFocus(top: () => boolean): (view: ViewRef) => void {
 /** 自己画的标题栏；`children` 是标题旁边能做的事。没有标题时返回按钮上写着字。 */
 export function Bar(props: {
     title: string;
+    /** 紧跟在标题右边的图标。 */
+    tools?: readonly Tool[];
     /** 再退就没有了，左边是收起。 */
     first?: boolean;
     /** 怎么退一页，省略时直接退。 */
@@ -171,10 +190,12 @@ export function Bar(props: {
             </If>
             <Text
                 role="header"
-                class="line-clamp-1 min-w-0 flex-1 text-[16px] font-bold text-foreground"
+                class="line-clamp-1 min-w-0 shrink text-[16px] font-bold text-foreground"
             >
                 {props.title}
             </Text>
+            <Tools tools={props.tools ?? []} />
+            <View class="flex-1" />
             {props.children}
         </TopRow>
     );

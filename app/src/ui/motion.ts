@@ -18,9 +18,10 @@
  * - 任务：等对方回应的红点在跳，正在做的一圈在转，做完时画上勾；
  * - 设置：从图标那里圆着展开，占满窗口，换一类时底色滑过去，见 `pages/settings-layer.tsx`；
  * - 换主题和亮暗：一道影子扫过去，颜色慢慢变，见 `ui/appearance.ts`；
- * - 打开图片：从对话里的位置放大；打开网页：系统推入一页的动作。
+ * - 别的页面往里走一层：从右边推进来，返回时推出去，见 {@link PUSH}；
+ * - 打开图片：从对话里的位置放大。
  */
-import type { MotionSpec, TimingConfig, ViewRef } from 'nsh';
+import { type MotionSpec, platform, type TimingConfig, type ViewRef } from 'nsh';
 
 /** 她新说的一句，从左下角长出来，结尾略微回弹。 */
 export const GROW: MotionSpec = {
@@ -114,6 +115,11 @@ export const makeRoom = (by: number): MotionSpec => ({
 /** 右边一栏展开和收起：和网页同一条曲线，比对话里的移动慢一档，走完要 {@link UNFOLD_MS}。 */
 export const UNFOLD = { type: 'spring', stiffness: 196, damping: 28, mass: 1 } as const;
 export const UNFOLD_MS = 650;
+/**
+ * 往里走一页：新的一页从右边滑进来，返回时滑出去。手机系统自己会这样推，手机上的浏览器从边上划着返回时也有自己的动作，
+ * 都不用再说；电脑上不说就是直接换。
+ */
+export const PUSH = platform.desktop ? 'slide' : undefined;
 /** 点开的一张卡滑到页面最上面、展成整张列表，返回时缩回去。 */
 export const ENLARGE: Parameters<ViewRef['animateLayout']>[0] = {
     type: 'bezier',

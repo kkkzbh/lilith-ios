@@ -4,13 +4,8 @@ import theme from '../../theme.json';
 export type PaletteName = 'ice' | 'crimson';
 type Colors = typeof theme.cssVars.light;
 
-/** 名字和里面说的颜色，给选主题的那一页用。 */
-export const PALETTES: Readonly<
-    Record<PaletteName, { readonly name: string; readonly note: string }>
-> = {
-    ice: { name: '冰蓝', note: '白发、影子蓝和墨线' },
-    crimson: { name: '绯红', note: '浅粉、炭灰和红点' },
-};
+/** 两套的名字。 */
+export const PALETTES: Readonly<Record<PaletteName, string>> = { ice: '冰蓝', crimson: '绯红' };
 
 const CRIMSON: Readonly<Record<'light' | 'dark', Colors>> = {
     light: {

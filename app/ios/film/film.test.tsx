@@ -49,18 +49,22 @@ for (const colorScheme of ['light', 'dark'] as const) {
         // 说一声，录屏跟着开始
         console.log(`@@ ready ${colorScheme}`);
         await app.wait(5_000);
-        const step = async (name: string, selector: string) => {
+        const step = async (name: string, selector?: string) => {
             console.log(`@@ ${name} ${Date.now()}`);
-            await app.press(selector);
+            await (selector ? app.press(selector) : app.back());
             await app.wait(1_800);
         };
         await step('side-open', 'label:小助手，打开任务和设置');
         for (const time of [1, 2]) {
             await step(`settings-open-${time}`, 'label:设置');
-            await step(`settings-close-${time}`, 'label:返回');
+            // 修好以前的版本里没有单独的这一层，也要录得了
+            await step(
+                `settings-close-${time}`,
+                app.shows('id:settings') ? 'id:settings >> label:返回' : 'label:返回',
+            );
         }
         await step('page-open', 'label:记忆');
-        await step('page-close', 'label:返回');
+        await step('page-close');
         console.log(`@@ done ${colorScheme}`);
         await app.wait(2_500);
     }, 240_000);

@@ -13,6 +13,7 @@ import {
     type JSX,
     platform,
     reduceMotion,
+    safeArea,
     signal,
     Text,
     untracked,
@@ -42,7 +43,7 @@ import { onceDrawn } from '../ui/drawn';
 import { TOP_ROW, TopRow } from '../ui/top-row';
 import { InkIcon } from '../ui/ink-icon';
 import { inkNamed } from '../ui/ink-icons';
-import { RISE, UNVEIL, UNVEIL_MS, VEIL, VEIL_MS } from '../ui/motion';
+import { PUSH, RISE, UNVEIL, UNVEIL_MS, VEIL, VEIL_MS } from '../ui/motion';
 import { Press } from '../ui/press';
 import { Bar, followFocus, Steps, UPRIGHT } from './frame';
 import { General } from './general-page';
@@ -51,8 +52,12 @@ import { Column, NONE, opened } from './screen-page';
 import type { Sheet } from './sheet';
 
 const TITLE = '设置';
-/** 标题上面再留多少，标题那一行有多高；电脑上和窗口按钮排在一行。 */
+/** 标题上面再留多少，左边“设置”那一行有多高；电脑上它和窗口按钮排在一行。 */
 const [TOP, HEAD] = platform.desktop ? [0, TOP_ROW] : [34, 52];
+/** 右边一页的标题那一行有多高。 */
+const TITLE_ROW = 52;
+/** 电脑上右边的几页都在窗口按钮那一条下面，滚动和滑进滑出也不越过它。网页没有窗口按钮，不用让。 */
+const BELOW = platform.desktop && platform.os !== 'web' ? 34 : 0;
 const OWN: AppTile = {
     title: '通用',
     page: GENERAL,
@@ -186,7 +191,7 @@ const originOf = () => {
     return first?.page === 'screen' ? first.origin : undefined;
 };
 
-/** 宽窗口里占满整个窗口的那一层，`children` 是右边。 */
+/** 盖住整个窗口的那一层，`children` 是里面的几页；窗口宽时几类在左边，几页在右边。 */
 export function SettingsLayer(props: { still: boolean; children: JSX.Element }) {
     const { origin, still } = untracked(() => ({ origin: originOf(), still: props.still }));
     const page = pageAt(SETTINGS);
@@ -206,58 +211,71 @@ export function SettingsLayer(props: { still: boolean; children: JSX.Element }) 
     });
     return (
         <View
+            testID="settings"
             class="absolute inset-0 z-40"
             // 收回去的路上就点得到底下的，再点一次图标能折返
             style={{ pointerEvents: 'box-none' }}
         >
             <Unveil origin={origin} open={settingsOpen()} still={still} onVeiled={veiled}>
                 <View accessibilityLabel={TITLE} class="flex-1 flex-row bg-background">
-                    <View
-                        testID="categories"
-                        class="w-[220px] bg-panel px-[14px]"
-                        style={{ paddingTop: TOP }}
-                    >
-                        <TopRow height={HEAD} inside="-ml-1">
-                            <IconButton
-                                ref={lead}
-                                icon="back"
-                                label="返回"
-                                onPress={closeSettings}
-                            />
-                            <Text
-                                role="header"
-                                class="text-[18px] leading-[26px] font-bold text-foreground"
-                            >
-                                {TITLE}
-                            </Text>
-                        </TopRow>
-                        <View role="tablist" accessibilityLabel="分类" class="mt-2">
-                            <View
-                                class="absolute top-0 right-0 left-0 h-[46px] rounded-[14px] bg-card transition-transform duration-[340ms] ease-[cubic-bezier(0.22,0.85,0.2,1)]"
-                                style={{ transform: [{ translateY: at() * 46 }] }}
-                            />
-                            <Each of={categories()} key={({ page: address }) => address}>
-                                {(tile, index) => (
-                                    <Press
-                                        inset
-                                        role="tab"
-                                        accessibilityLabel={tile().title}
-                                        accessibilityState={{ selected: index() === at() }}
-                                        onPress={() => turnTo(tile().page)}
-                                        class="h-[46px] flex-row items-center gap-3 rounded-[14px] px-3 transition-transform duration-150 active:scale-[0.96]"
-                                    >
-                                        <If when={inkNamed(tile().icon)}>
-                                            {(name) => <InkIcon name={name()} size={24} />}
-                                        </If>
-                                        <Text class="text-[14px] leading-[21px] font-semibold text-foreground">
-                                            {tile().title}
-                                        </Text>
-                                    </Press>
-                                )}
-                            </Each>
+                    <If when={split()}>
+                        <View
+                            testID="categories"
+                            class="w-[220px] bg-panel px-[14px]"
+                            style={{ paddingTop: TOP }}
+                        >
+                            <TopRow height={HEAD} inside="-ml-1">
+                                <IconButton
+                                    ref={lead}
+                                    icon="back"
+                                    label="返回"
+                                    onPress={closeSettings}
+                                />
+                                <Text
+                                    role="header"
+                                    class="text-[18px] leading-[26px] font-bold text-foreground"
+                                >
+                                    {TITLE}
+                                </Text>
+                            </TopRow>
+                            <View role="tablist" accessibilityLabel="分类" class="mt-2">
+                                <View
+                                    class="absolute top-0 right-0 left-0 h-[46px] rounded-[14px] bg-card transition-transform duration-[340ms] ease-[cubic-bezier(0.22,0.85,0.2,1)]"
+                                    style={{ transform: [{ translateY: at() * 46 }] }}
+                                />
+                                <Each of={categories()} key={({ page: address }) => address}>
+                                    {(tile, index) => (
+                                        <Press
+                                            inset
+                                            role="tab"
+                                            accessibilityLabel={tile().title}
+                                            accessibilityState={{ selected: index() === at() }}
+                                            onPress={() => turnTo(tile().page)}
+                                            class="h-[46px] flex-row items-center gap-3 rounded-[14px] px-3 transition-transform duration-150 active:scale-[0.96]"
+                                        >
+                                            <If when={inkNamed(tile().icon)}>
+                                                {(name) => <InkIcon name={name()} size={24} />}
+                                            </If>
+                                            <Text class="text-[14px] leading-[21px] font-semibold text-foreground">
+                                                {tile().title}
+                                            </Text>
+                                        </Press>
+                                    )}
+                                </Each>
+                            </View>
                         </View>
+                    </If>
+                    <View class="flex-1" style={{ paddingTop: split() ? BELOW : 0 }}>
+                        <View class="flex-1 overflow-hidden">{props.children}</View>
+                        <If when={split() && BELOW > 0}>
+                            <View
+                                testID="settings-top"
+                                class="absolute top-0 right-0 left-0"
+                                style={{ height: BELOW }}
+                                desktop={{ windowDrag: true }}
+                            />
+                        </If>
                     </View>
-                    <View class="flex-1">{props.children}</View>
                 </View>
             </Unveil>
         </View>
@@ -281,14 +299,18 @@ export function SettingsFrame(props: {
     return (
         <NavPage
             headerVisible={false}
-            animation={props.first || props.still ? 'none' : undefined}
+            animation={props.first || props.still ? 'none' : PUSH}
             ios={UPRIGHT}
             popOnBack={!props.first}
             onBackPress={() => props.first && closeSettings()}
         >
             <View class="flex-1 bg-background" style={{ paddingTop: TOP }}>
                 <View desktop={{ windowDrag: true }}>
-                    <TopRow height={HEAD} class="w-full max-w-[712px] self-center" inside="px-4">
+                    <TopRow
+                        height={TITLE_ROW}
+                        class="w-full max-w-[712px] self-center"
+                        inside="px-4"
+                    >
                         <If when={!props.first}>
                             <IconButton ref={lead} icon="back" label="返回" onPress={goBack} />
                         </If>
@@ -309,29 +331,52 @@ export function SettingsFrame(props: {
     );
 }
 
-/** 窄窗口里设置的第一页。iPhone 上照系统的手势退回去，别处自己收回去。 */
-export function SettingsPage(props: { route: ScreenRoute; still: boolean; children: JSX.Element }) {
-    const { origin } = untracked(() => props.route);
-    const closing = signal(false);
-    const swiped = platform.os === 'ios';
-    const close = () => closing.set(true);
+/** 从左边缘往右划出多宽就关掉，能划的一条有多宽。 */
+const [SWIPED, EDGE] = [56, 18];
+
+/** 窄窗口里设置的第一页，返回就是关掉设置。 */
+export function SettingsPage(props: { top: boolean; children: JSX.Element }) {
     return (
         <NavPage
             headerVisible={false}
             headerBackTitle={TITLE}
-            // 展开的路上，四周露着下面那一页
-            contentBackground={false}
             animation="none"
             ios={UPRIGHT}
-            popOnBack={swiped}
-            onBackPress={() => !swiped && close()}
+            popOnBack={false}
+            onBackPress={closeSettings}
         >
-            <Unveil origin={origin} open={!closing()} still={props.still} onVeiled={goBack}>
-                <View class="flex-1 bg-panel">
-                    <Bar title={TITLE} onBack={close} class="bg-panel" />
-                    {props.children}
-                </View>
-            </Unveil>
+            <View class="flex-1 bg-panel">
+                <Bar
+                    title={TITLE}
+                    onBack={closeSettings}
+                    class="bg-panel"
+                    back={followFocus(() => props.top)}
+                />
+                {props.children}
+                <If when={platform.os === 'ios'}>
+                    <Edge />
+                </If>
+            </View>
         </NavPage>
+    );
+}
+
+/** 系统的返回手势只在有上一页时才有，设置的头一页自己接。 */
+function Edge() {
+    let from = 0;
+    return (
+        <View
+            accessibilityElementsHidden
+            class="absolute bottom-0 left-0"
+            style={{ top: safeArea().top + TOP_ROW, width: EDGE }}
+            onStartShouldSetResponder={() => true}
+            onResponderGrant={({ pageX }) => {
+                from = pageX;
+                return true;
+            }}
+            onResponderMove={({ pageX }) => {
+                if (pageX - from > SWIPED && untracked(settingsOpen)) closeSettings();
+            }}
+        />
     );
 }

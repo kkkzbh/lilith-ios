@@ -18,6 +18,8 @@ import { Room } from '../blocks/room';
 import { Seen } from '../blocks/seen';
 import { type Page, pageAt } from '../bot/screens';
 import { type InlineRoute, type ScreenRoute, topPage } from '../routes';
+import { Outer, type Submit } from '../blocks/outer';
+import type { Tool } from '../ui/row-button';
 import { hostOf } from './host';
 import { Missed } from './missed';
 import type { Sheet } from './sheet';
@@ -29,11 +31,38 @@ export const NONE: readonly AppButton[] = [];
 
 export function screenSheet(route: ScreenRoute): Sheet {
     const { page, host, seen } = opened(route);
+    /** 正在改这一页，内容换成这一串。 */
+    const editing = signal<readonly AppBlock[] | null>(null);
+    const submit = signal<Submit | null>(null);
+    const stop = () => editing.set(null);
+    const steps = () => page.screen()?.steps ?? NONE;
+    const tools = (): readonly Tool[] => {
+        if (editing() === null) {
+            return steps()
+                .filter(({ icon }) => icon !== undefined)
+                .map(({ label, open = [] }) => ({
+                    mark: { ink: 'edit' },
+                    label,
+                    onPress: () => editing.set(open),
+                }));
+        }
+        return [
+            {
+                mark: { icon: 'check' },
+                label: submit()?.label ?? '',
+                disabled: () => !submit()?.ready(),
+                onPress: () => submit()?.submit(),
+            },
+            { mark: { icon: 'close' }, label: '取消', onPress: stop },
+        ];
+    };
     return {
         // 第一张卡的标题栏上写着同一个名字，不重复
         title: () => (headed(page.screen()) ? '' : (page.screen()?.title ?? '')),
         back: () => page.screen()?.title,
-        steps: () => page.screen()?.steps ?? NONE,
+        steps: () => (editing() ? NONE : steps().filter(({ icon }) => icon === undefined)),
+        tools,
+        retreat: () => (editing() ? stop : undefined),
         host,
         body: (
             <View class="flex-1">
@@ -41,7 +70,17 @@ export function screenSheet(route: ScreenRoute): Sheet {
                     when={page.screen() !== null}
                     else={<Unready problem={page.problem()} onRetry={() => page.retry()} />}
                 >
-                    <Reader page={page} host={host} seen={seen} />
+                    <If when={editing()} else={<Reader page={page} host={host} seen={seen} />}>
+                        {(blocks) => (
+                            <Column>
+                                <Outer.Provider
+                                    value={{ hold: (one) => submit.set(one), done: stop }}
+                                >
+                                    <Blocks blocks={blocks} host={host} />
+                                </Outer.Provider>
+                            </Column>
+                        )}
+                    </If>
                 </If>
             </View>
         ),

@@ -13540,7 +13540,7 @@ index e0311029f..cd88fc37f 100644
                  }
              });
 diff --git a/crates/nsh-platform-linux/src/decor.rs b/crates/nsh-platform-linux/src/decor.rs
-index a77ef1889..fde58313f 100644
+index a77ef1889..267fb63ae 100644
 --- a/crates/nsh-platform-linux/src/decor.rs
 +++ b/crates/nsh-platform-linux/src/decor.rs
 @@ -297,11 +297,34 @@ pub(crate) fn append_clipped(
@@ -13589,7 +13589,7 @@ index a77ef1889..fde58313f 100644
      let Some(mask) = state
          .style
          .effects
-@@ -354,9 +377,21 @@ pub(crate) fn push_mask(snapshot: &gtk::Snapshot, state: &ViewState) -> bool {
+@@ -354,9 +377,22 @@ pub(crate) fn push_mask(snapshot: &gtk::Snapshot, state: &ViewState) -> bool {
          return false;
      };
      let (w, h) = (state.frame.size.width.0, state.frame.size.height.0);
@@ -13601,7 +13601,8 @@ index a77ef1889..fde58313f 100644
 +            .effects
 +            .as_deref()
 +            .is_none_or(|e| e.box_shadows.is_empty())
-+        && !state.style.outline.is_visible();
++        && !state.style.outline.is_visible()
++        && !state.has_spatial_filter();
 +    let room = alone.then(|| crate::text::clip_room(state)).flatten();
 +    let (above, below) = room.unwrap_or_default();
      snapshot.push_mask(gsk::MaskMode::Alpha);
@@ -13612,7 +13613,7 @@ index a77ef1889..fde58313f 100644
      }
      snapshot.pop();
      true
-@@ -765,7 +800,7 @@ pub(crate) fn draw_background(
+@@ -765,7 +801,7 @@ pub(crate) fn draw_background(
              snapshot.append_color(&rgba(bg), &rect);
          }
          for g in gradients.iter().rev() {
@@ -13621,7 +13622,7 @@ index a77ef1889..fde58313f 100644
          }
          if round || shape.is_some() {
              snapshot.pop();
-@@ -825,12 +860,15 @@ pub(crate) fn draw_text_background(snapshot: &gtk::Snapshot, state: &ViewState)
+@@ -825,12 +861,15 @@ pub(crate) fn draw_text_background(snapshot: &gtk::Snapshot, state: &ViewState)
      if w <= 0.0 || h <= 0.0 || (bg.is_transparent() && gradients.is_empty()) {
          return;
      }
@@ -13639,7 +13640,7 @@ index a77ef1889..fde58313f 100644
          }
      });
  }
-@@ -1140,8 +1178,8 @@ thread_local! {
+@@ -1140,8 +1179,8 @@ thread_local! {
      };
  }
  
@@ -13650,7 +13651,7 @@ index a77ef1889..fde58313f 100644
      if g.stops.len() < 2 {
          return;
      }
-@@ -1164,7 +1202,6 @@ fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32) {
+@@ -1164,7 +1203,6 @@ fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32) {
          let first = resolved[0].1;
          let last = resolved[resolved.len() - 1].1;
          let repeating = g.repeating && last - first > 1e-4;
@@ -13658,7 +13659,7 @@ index a77ef1889..fde58313f 100644
          match g.kind {
              GradientKind::Radial {
                  circle,
-@@ -1194,10 +1231,10 @@ fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32) {
+@@ -1194,10 +1232,10 @@ fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32) {
                  let start = lo / hi;
                  if repeating {
                      snapshot.append_node(gsk::RepeatingRadialGradientNode::new(
@@ -13671,7 +13672,7 @@ index a77ef1889..fde58313f 100644
                  }
              }
              GradientKind::Conic { from, x, y } => {
-@@ -1212,7 +1249,7 @@ fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32) {
+@@ -1212,7 +1250,7 @@ fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32) {
                  gsk_stops(fitted, out);
                  let center = graphene::Point::new(x.0 * w, y.0 * h);
                  // GSK takes the start angle in degrees.
@@ -13680,7 +13681,7 @@ index a77ef1889..fde58313f 100644
              }
              kind => {
                  let angle = kind.linear_angle(size).unwrap_or(deg(180.0));
-@@ -1231,9 +1268,9 @@ fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32) {
+@@ -1231,9 +1269,9 @@ fn draw_gradient(snapshot: &gtk::Snapshot, g: &Gradient, w: f32, h: f32) {
                      |t: f32| graphene::Point::new(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
                  let (start, end) = (at(lo), at(hi));
                  if repeating {
@@ -23756,7 +23757,7 @@ index 2238267ba..fd5408de0 100644
      fn unchanged_environment_is_deduplicated() {
          let base = Environment::default();
 diff --git a/crates/nsh-platform-linux/src/text.rs b/crates/nsh-platform-linux/src/text.rs
-index 75530daaa..a6d6f15fd 100644
+index 75530daaa..99e6ccb2a 100644
 --- a/crates/nsh-platform-linux/src/text.rs
 +++ b/crates/nsh-platform-linux/src/text.rs
 @@ -6,8 +6,10 @@
@@ -24365,11 +24366,11 @@ index 75530daaa..a6d6f15fd 100644
 +struct Nodes {
 +    /// Its lines before, in and after the view's frame ([`split_lines`]).
 +    split: [Range<usize>; 3],
-+    /// Whether the view clips, which decides on the shadow of `text`.
++    /// Whether the view clips or masks, which decides on the shadow of `text`.
 +    clips: bool,
-+    /// The text on its shadow, or without it in a view that clips.
++    /// The text on its shadow, or without it in a view that clips or masks.
 +    text: Drawing,
-+    /// The shadow of all lines, for a view that clips ([`build_cast`]).
++    /// The shadow of all lines, for such a view ([`build_cast`]).
 +    cast: Option<Option<gsk::RenderNode>>,
 +    /// The glyphs in opaque colors, the mask of `backgroundClip: "text"`.
 +    mask: Drawing,
@@ -24466,7 +24467,7 @@ index 75530daaa..a6d6f15fd 100644
          selection_rects: RefCell::new(Vec::new()),
          selection,
      });
-@@ -2866,52 +3080,160 @@ pub(crate) fn selectable(state: &ViewState) -> bool {
+@@ -2866,52 +3080,165 @@ pub(crate) fn selectable(state: &ViewState) -> bool {
      state.text.as_ref().is_some_and(|t| t.text.is_selectable())
  }
  
@@ -24557,7 +24558,7 @@ index 75530daaa..a6d6f15fd 100644
 +/// [`clip_room`] widens for the others would show some of them.
 +fn nodes<'a>(state: &ViewState, drawn: &'a DrawnText, layout: &LinuxLayout) -> RefMut<'a, Nodes> {
 +    let split = split_lines(layout, drawn.content.origin.y.0, state.frame.size.height.0);
-+    let clips = state.clips();
++    let clips = state.clips() || masks(state);
 +    RefMut::map(drawn.nodes.borrow_mut(), |nodes| {
 +        if (nodes.as_ref()).is_some_and(|nodes| nodes.split != split || nodes.clips != clips) {
 +            *nodes = None;
@@ -24570,6 +24571,11 @@ index 75530daaa..a6d6f15fd 100644
 +            })
 +        })
 +    })
++}
++
++/// Whether the view has a `maskImage`, which hides what is past its frame.
++fn masks(state: &ViewState) -> bool {
++    (state.style.effects.as_deref()).is_some_and(|e| !e.mask_images.is_empty())
 +}
 +
 +/// How far above and below its frame a view that clips, or masks, lets its
@@ -24660,7 +24666,7 @@ index 75530daaa..a6d6f15fd 100644
      let underlined = || text.spans.iter().filter(|s| s.style.decoration.underline);
      if underlined().next().is_some() {
          // The font's line: its bottom below the baseline, a point more for
-@@ -2931,7 +3253,38 @@ fn layout_vertical_overflow(
+@@ -2931,7 +3258,38 @@ fn layout_vertical_overflow(
          });
          below = below.max(underline);
      }
@@ -24700,7 +24706,7 @@ index 75530daaa..a6d6f15fd 100644
  }
  
  /// Paints the view's background (`paint`) inside its text's glyphs only,
-@@ -2942,70 +3295,254 @@ pub(crate) fn draw_clipped_background(
+@@ -2942,70 +3300,257 @@ pub(crate) fn draw_clipped_background(
      paint: impl FnOnce(&gtk::Snapshot),
  ) {
      let Some(drawn) = &state.text else { return };
@@ -24769,7 +24775,7 @@ index 75530daaa..a6d6f15fd 100644
 +    let split = &nodes(state, drawn, layout).split.clone();
 +    let lines_cut = cut_lines(state, drawn, layout);
 +    // A mask gives its room to the glyphs alone.
-+    let masked = (state.style.effects.as_deref()).is_some_and(|e| !e.mask_images.is_empty());
++    let masked = masks(state);
 +    if masked {
 +        let (width, height) = (state.frame.size.width.0, state.frame.size.height.0);
 +        snapshot.push_clip(&rect([0.0, 0.0, width, height]));
@@ -24848,8 +24854,11 @@ index 75530daaa..a6d6f15fd 100644
 +        if let Some(cast) = cast {
 +            // Only the glyphs have the room of a wider clip.
 +            let wider = clip_room(state).is_some();
-+            if wider {
++            if wider && state.clips() {
 +                crate::decor::push_clip(&both, state);
++            } else if wider {
++                let (width, height) = (state.frame.size.width.0, state.frame.size.height.0);
++                both.push_clip(&rect([0.0, 0.0, width, height]));
 +            }
 +            both.append_node(&*cast);
 +            if wider {
@@ -24871,7 +24880,7 @@ index 75530daaa..a6d6f15fd 100644
 +    }
 +}
 +
-+/// The shadow of the text of a view that clips, without the text: that of the
++/// The shadow of the text of a view that clips or masks, without the text: that of the
 +/// lines the view hides too, where it reaches into the frame.
 +fn build_cast(
 +    drawn: &DrawnText,
@@ -24992,7 +25001,7 @@ index 75530daaa..a6d6f15fd 100644
      // An animated color (`AnimationProp::Color`) or a transition of the
      // text's color recolors the cached glyphs, keeping their coverage,
      // rather than building them again on every frame.
-@@ -3037,49 +3574,87 @@ pub(crate) fn draw(snapshot: &gtk::Snapshot, state: &ViewState) {
+@@ -3037,49 +3582,87 @@ pub(crate) fn draw(snapshot: &gtk::Snapshot, state: &ViewState) {
                  ]),
                  &graphene::Vec4::new(c.red(), c.green(), c.blue(), 0.0),
              );
@@ -25098,7 +25107,7 @@ index 75530daaa..a6d6f15fd 100644
          let Some(font) = main_font(&run.font.desc) else {
              continue;
          };
-@@ -3178,6 +3753,8 @@ fn build(
+@@ -3178,6 +3761,8 @@ fn build(
              i = j;
          }
      }
@@ -25107,7 +25116,7 @@ index 75530daaa..a6d6f15fd 100644
      // The pieces of one span side by side (its text in several fonts) make
      // one line, whose dashes run on across them.
      nsh_core::decoration_strokes(
-@@ -3189,10 +3766,7 @@ fn build(
+@@ -3189,10 +3774,7 @@ fn build(
              }
          },
      );
@@ -25119,7 +25128,7 @@ index 75530daaa..a6d6f15fd 100644
  }
  
  /// One device pixel in points on the monitor with the fewest pixels per
-@@ -3595,7 +4169,7 @@ impl Selection {
+@@ -3595,7 +4177,7 @@ impl Selection {
              {
                  // X11 / Wayland: what is selected is the primary selection.
                  if let Some(text) = selected_text(&view) {
@@ -25128,7 +25137,7 @@ index 75530daaa..a6d6f15fd 100644
                  }
              }
          });
-@@ -3906,7 +4480,7 @@ pub(crate) fn has_selection(view: &NshView) -> bool {
+@@ -3906,7 +4488,7 @@ pub(crate) fn has_selection(view: &NshView) -> bool {
  /// Copies the selection to the clipboard.
  fn copy(view: &NshView) {
      if let Some(text) = selected_text(view) {
@@ -25137,7 +25146,7 @@ index 75530daaa..a6d6f15fd 100644
      }
  }
  
-@@ -4160,13 +4734,14 @@ impl LinuxLayout {
+@@ -4160,13 +4742,14 @@ impl LinuxLayout {
      }
  
      /// Calls `f(x, y, width, height, radius, color)` with the boxes
@@ -25154,7 +25163,7 @@ index 75530daaa..a6d6f15fd 100644
              let runs = &self.runs[line.runs.clone()];
              if runs.is_empty() {
                  continue;
-@@ -4231,11 +4806,20 @@ impl LinuxLayout {
+@@ -4231,11 +4814,20 @@ impl LinuxLayout {
      /// selected glyphs and attachments, line high, through the line's end
      /// where the range goes on past it.
      pub(crate) fn range_rects(&self, range: std::ops::Range<u32>, out: &mut Vec<Bounds<Points>>) {
@@ -25177,7 +25186,7 @@ index 75530daaa..a6d6f15fd 100644
              .iter()
              .filter(|l| l.info.start < range.end && range.start < l.info.end)
          {
-@@ -4357,6 +4941,34 @@ fn family_names<'a>(font: &skrifa::FontRef<'a>) -> impl Iterator<Item = String>
+@@ -4357,6 +4949,34 @@ fn family_names<'a>(font: &skrifa::FontRef<'a>) -> impl Iterator<Item = String>
  mod tests {
      use super::*;
  
@@ -25212,7 +25221,7 @@ index 75530daaa..a6d6f15fd 100644
      #[test]
      fn a_translucent_selection_color_is_drawn_as_written() {
          let tint = |color| {
-@@ -5238,6 +5850,584 @@ mod tests {
+@@ -5238,6 +5858,631 @@ mod tests {
          });
      }
  
@@ -25736,6 +25745,53 @@ index 75530daaa..a6d6f15fd 100644
 +                );
 +                assert!(past(black, false, 0.0, 15.0, at), "glyphs, {at:?}");
 +            }
++            // Nor what a filter or a text's shadow adds below a masked view.
++            let view = |edit: &dyn Fn(&mut ViewState), shadow| {
++                let style = ResolvedTextStyle {
++                    font_family: Some(nsh_core::FontFamily::new("Noto Sans CJK SC")),
++                    font_size: Points(15.0),
++                    line_height: Points(15.0),
++                    color: if shadow { black } else { clear },
++                    ..ResolvedTextStyle::default()
++                };
++                let mut t = text(&[("签", style)]);
++                t.shadow = blue_shadow(0.0, 3.0, 0.0).filter(|_| shadow);
++                let prepared = engine.prepare(&t);
++                let size = engine.measure(&prepared, None);
++                let layout = engine.layout(&prepared, size);
++                let view = NshView::new(1, nsh_core::ViewKind::Text);
++                set(
++                    &view,
++                    &Arc::new(t),
++                    &layout,
++                    Bounds::new(Default::default(), size),
++                );
++                {
++                    let mut state = view.state_mut();
++                    state.frame = crate::gtk_test::frame(0.0, 0.0, 60.0, 15.0);
++                    *state.style = masked();
++                    edit(&mut state);
++                }
++                outside(&painted(|s| view.draw(s)), (60.0, 15.0))
++            };
++            let filtered = view(
++                &|state| {
++                    let mut style = nsh_core::Style::default();
++                    for (name, value) in [
++                        ("maskImage", "linear-gradient(#000, #000)"),
++                        ("backgroundColor", "#f00"),
++                        ("filter", "drop-shadow(0 1px 0 blue)"),
++                    ] {
++                        style.set(name, nsh_core::StyleValue::Str(value)).unwrap();
++                    }
++                    *state.style = style.view;
++                },
++                false,
++            );
++            assert!(filtered.iter().all(|p| p[3] == 0), "a filter's shadow");
++            let shadowed = view(&|_| {}, true);
++            assert!(shadowed.iter().all(|p| p[2] == 0), "a text's shadow");
++            assert!(shadowed.iter().any(|p| p[3] > 0), "its glyphs");
 +        });
 +    }
 +
@@ -25797,7 +25853,7 @@ index 75530daaa..a6d6f15fd 100644
      /// Nothing of a hidden run is drawn: not its color emoji, its
      /// decorations or its shadow.
      #[test]
-@@ -6030,7 +7220,9 @@ mod tests {
+@@ -6030,7 +7275,9 @@ mod tests {
              let layout = engine.layout(&prepared, size);
              let l = layout.downcast::<LinuxLayout>().unwrap();
              let mut rects = Vec::new();
@@ -25808,7 +25864,7 @@ index 75530daaa..a6d6f15fd 100644
              (size, rects)
          };
          let (size, rects) = boxes(None);
-@@ -6189,6 +7381,36 @@ mod tests {
+@@ -6189,6 +7436,36 @@ mod tests {
          assert_eq!(l.hit_test(-5.0, 2.0).offset, 9);
      }
  
@@ -25845,7 +25901,7 @@ index 75530daaa..a6d6f15fd 100644
      /// `verticalAlign` on a span (`baseline_shift`): its glyphs, background
      /// and decorations are that far up, and its line grows where it
      /// reaches past the line's other text (with a fixed `lineHeight`, past
-@@ -6235,7 +7457,7 @@ mod tests {
+@@ -6235,7 +7512,7 @@ mod tests {
              let runs = &l.runs[line.runs.clone()];
              let ups: Vec<f32> = runs.iter().map(|r| line.baseline - r.baseline).collect();
              let mut rects = Vec::new();
@@ -25854,7 +25910,7 @@ index 75530daaa..a6d6f15fd 100644
              let extents = runs[1].font.extents;
              assert!(
                  (rects[0].0 - (runs[1].baseline - extents.0)).abs() < 0.01
-@@ -6361,6 +7583,44 @@ mod tests {
+@@ -6361,6 +7638,44 @@ mod tests {
          l.range_rects(4..4, &mut rects);
          assert_eq!(rects.len(), 3);
      }
@@ -25899,7 +25955,7 @@ index 75530daaa..a6d6f15fd 100644
  }
  
  #[cfg(test)]
-@@ -6391,7 +7651,9 @@ mod fallback_tests {
+@@ -6391,7 +7706,9 @@ mod fallback_tests {
              let size = engine.measure(&prepared, None);
              let layout = engine.layout(&prepared, size);
              let layout = layout.downcast::<LinuxLayout>().unwrap();
@@ -25910,7 +25966,7 @@ index 75530daaa..a6d6f15fd 100644
          };
          let (above, below) = overflow("ÅÉ gjpqy", 10.0, None);
          assert!(above > 0.0 && below > 0.0, "tight: {above} {below}");
-@@ -6401,7 +7663,7 @@ mod fallback_tests {
+@@ -6401,7 +7718,7 @@ mod fallback_tests {
              engine.measure(&engine.prepare(&t), None).height.0
          };
          let rounded = overflow("gjpqy", 0.0, Some(natural - 0.5));
@@ -25919,7 +25975,7 @@ index 75530daaa..a6d6f15fd 100644
          // A line height so tight that the baseline is at the box's bottom, in
          // the frame it measures and in one rounded down.
          for (font_size, line_height) in [(24.0, 16.0), (28.0, 20.0), (36.0, 24.0), (48.0, 32.0)] {
-@@ -6414,7 +7676,7 @@ mod fallback_tests {
+@@ -6414,7 +7731,7 @@ mod fallback_tests {
              let l = layout.downcast::<LinuxLayout>().unwrap();
              let bottom = l.lines[0].baseline + l.runs[0].font.extents.1;
              for frame in [size.height.0, size.height.0.floor(), size.height.0 - 0.9] {
@@ -25928,7 +25984,7 @@ index 75530daaa..a6d6f15fd 100644
                  assert!(
                      frame + below >= bottom,
                      "{font_size}/{line_height} in {frame}: {below} below, glyphs to {bottom}"
-@@ -6423,6 +7685,34 @@ mod fallback_tests {
+@@ -6423,6 +7740,34 @@ mod fallback_tests {
          }
          let cut = overflow("one\ntwo\nthree", 40.0, Some(40.0));
          assert_eq!(cut, (0.0, 0.0), "lines past the frame");
@@ -25963,7 +26019,7 @@ index 75530daaa..a6d6f15fd 100644
      }
  
      #[test]
-@@ -6626,7 +7916,6 @@ mod font_rendering_tests {
+@@ -6626,7 +7971,6 @@ mod font_rendering_tests {
          let manual = FontRendering {
              hint_style: HintStyle::Full,
              hint_metrics: true,
@@ -25971,7 +26027,7 @@ index 75530daaa..a6d6f15fd 100644
              ..default
          };
          let layout = font_options(manual, false).unwrap();
-@@ -6637,88 +7926,121 @@ mod font_rendering_tests {
+@@ -6637,88 +7981,121 @@ mod font_rendering_tests {
          assert!(!context(&font_map, default, false).is_round_glyph_positions());
      }
  
@@ -27317,7 +27373,7 @@ index 691b9da13..6b4acbf87 100644
                  next
              }
 diff --git a/crates/nsh-platform-linux/src/view.rs b/crates/nsh-platform-linux/src/view.rs
-index 36009a032..8e246c9b5 100644
+index 36009a032..a0b506014 100644
 --- a/crates/nsh-platform-linux/src/view.rs
 +++ b/crates/nsh-platform-linux/src/view.rs
 @@ -136,6 +136,9 @@ pub(crate) struct Native {
@@ -27370,6 +27426,15 @@ index 36009a032..8e246c9b5 100644
          );
      }
  
+@@ -372,7 +381,7 @@ impl ViewState {
+     /// True if a filter on this view samples outside a child's own box
+     /// (blur or drop-shadow), so GTK's overflow clip or viewport culling
+     /// must not cut pixels before the filter runs.
+-    fn has_spatial_filter(&self) -> bool {
++    pub(crate) fn has_spatial_filter(&self) -> bool {
+         self.style.effects.as_deref().is_some_and(|e| {
+             e.filters.iter().any(|f| {
+                 matches!(f, Filter::Blur(r) if r.0 > 0.0)
 @@ -384,11 +393,10 @@ impl ViewState {
          })
      }

@@ -514,6 +514,67 @@ test('改的时候别处也改过：写着的还在，照原来那一版交；�
     await app.waitUntil(() => app.value('label:内容') === '爱喝水');
 });
 
+test('标题旁边的铅笔就地改这一页：勾是保存，叉是不改了，写着的留着', async () => {
+    let text = '爱喝茶';
+    const memory = (): AppScreen => ({
+        title: '记忆',
+        blocks: [{ kind: 'text', text }],
+        steps: [
+            {
+                label: '编辑',
+                icon: 'edit',
+                open: [
+                    {
+                        kind: 'form',
+                        label: '保存',
+                        act: 'memory/1',
+                        fields: [{ label: '内容', kind: 'long', value: text }],
+                        keep: 'memory',
+                    },
+                ],
+            },
+        ],
+    });
+    const app = await paired(
+        {
+            [`GET ${API}/screens/home`]: {
+                body: {
+                    title: '小助手',
+                    blocks: [{ kind: 'rows', rows: [{ id: 'a', title: '记忆', page: 'memory' }] }],
+                } satisfies AppScreen,
+            },
+            [`GET ${API}/screens/memory`]: () => ({ body: memory() }),
+            [`POST ${API}/act`]: ({ body }) => {
+                [text] = (JSON.parse(body!) as { values: [string] }).values;
+                return { body: { screen: memory() } satisfies AppActed };
+            },
+        },
+        { platform: 'linux', width: 1200, height: 900 },
+    );
+    await enter(app);
+    await app.press('text:记忆');
+    await app.waitFor('text:爱喝茶');
+    expect(app.shows('text:编辑')).toBe(false);
+    const [title, pencil] = [app.layout('role:header[记忆]')!, app.layout('label:编辑')!];
+    expect(pencil.x - title.x - title.width).toBeLessThan(12);
+    await app.press('label:编辑');
+    expect(app.shows('text:保存')).toBe(false);
+    expect(app.layout('role:header[记忆]')).toEqual(title);
+    await app.type('label:内容', '，不加糖');
+    await app.press('label:取消');
+    await app.waitFor('text:爱喝茶');
+    await app.press('label:编辑');
+    expect(app.value('label:内容')).toBe('爱喝茶，不加糖');
+    // 返回先退出编辑，不离开这一页
+    await app.press('label:返回');
+    await app.waitFor('label:编辑');
+    await app.press('label:编辑');
+    await app.press('label:保存');
+    await app.waitFor('text:爱喝茶，不加糖');
+    expect(app.shows('label:编辑')).toBe(true);
+    expect(deeds(app)[0]!.act).toBe('memory/1');
+});
+
 test('就地打开的内容做成了就关掉，还要决定的接着打开', async () => {
     const sent: unknown[] = [];
     const memory = (text: string): AppScreen => ({

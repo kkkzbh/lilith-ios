@@ -28,7 +28,8 @@ while kill -0 $running 2>/dev/null; do
             now=$scheme
         fi
     done
-    if [[ -n $film ]] && grep -q "@@ done $now" "$out/test.log"; then
+    # 没跑完就断了的，换下一段时也停
+    if [[ -n $film ]] && grep -qE "@@ done $now|› 录 $now" "$out/test.log"; then
         kill -INT "$film" && wait "$film" || true
         film=
     fi
