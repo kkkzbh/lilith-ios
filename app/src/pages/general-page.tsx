@@ -18,7 +18,7 @@ export function General() {
     return (
         <Column>
             <Section title="主题">
-                <Bubble tone="plain" class="px-4 pt-4 pb-0">
+                <Bubble tone="plain" class="p-4">
                     <View
                         role="radiogroup"
                         accessibilityLabel="主题"
@@ -66,6 +66,9 @@ export function General() {
                     )}
                 </Slots>
             </Section>
+            <Text class="px-[6px] text-[13px] leading-[20px] text-secondary-foreground">
+                这三项只影响这台设备
+            </Text>
         </Column>
     );
 }
@@ -131,7 +134,7 @@ function Palette(props: { name: PaletteName }) {
     return (
         <Press
             role="radio"
-            accessibilityLabel={PALETTES[props.name]}
+            accessibilityLabel={`${PALETTES[props.name].name}，${PALETTES[props.name].note}`}
             accessibilityState={{ checked: on() }}
             onPress={() => wear({ palette: props.name })}
             class="min-w-0 flex-1 rounded-[14px] transition-transform duration-150 active:scale-[0.98]"
@@ -141,11 +144,15 @@ function Palette(props: { name: PaletteName }) {
                 <Miniature name={props.name} scheme="dark" />
                 <View class="absolute inset-0 rounded-[14px] border-[1.5px] border-line" />
             </View>
-            {/* 上到小窗口、下到卡片的边一样远，和卡片左右留的差不多 */}
-            <View class="min-h-[52px] flex-row items-center gap-2 px-[2px]">
-                <Text class="min-w-0 flex-1 text-[14px] leading-[21px] font-bold text-foreground">
-                    {PALETTES[props.name]}
-                </Text>
+            <View class="min-h-[49px] flex-row items-center gap-2 px-[2px] pt-[9px]">
+                <View class="min-w-0 flex-1">
+                    <Text class="text-[14px] leading-[21px] font-bold text-foreground">
+                        {PALETTES[props.name].name}
+                    </Text>
+                    <Text class="text-[13px] leading-[19px] text-secondary-foreground">
+                        {PALETTES[props.name].note}
+                    </Text>
+                </View>
                 <If when={on()}>
                     <Tick />
                 </If>

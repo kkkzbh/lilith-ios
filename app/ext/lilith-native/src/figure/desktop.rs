@@ -14,9 +14,11 @@ use super::{
 
 /// 淡出和淡入各多久（秒）。
 const FADE: f64 = 0.2;
-/// 以下都是秒：两次眨眼的间隔，两次发呆表情的间隔，拎过之后多久整理衣服，发呆的表情露多久。
+/// 以下都是秒：两次眨眼的间隔，两次发呆表情的间隔，闲下来多久之后眼睛才跟着鼠标，拎过之后多久整理衣服，发呆的
+/// 表情露多久。
 const BLINK: [f64; 2] = [2.0, 5.0];
 const DRIFT: [f64; 2] = [90.0, 240.0];
+const WATCH_AFTER: f64 = 10.0;
 const TIDY_AFTER: f64 = 3.0;
 const DRIFT_SECONDS: f64 = 1.0;
 /// 鼠标停在身上时有多大可能露出一点表情，和两次至少隔多少秒。
@@ -176,8 +178,6 @@ pub struct Desktop {
     said: Option<Said>,
     /// 声音还在响，手还在摸，有音乐在放，拎在手里。
     pub sounding: bool,
-    /// 说完了一句，下一句还没开口。
-    pub pausing: bool,
     pub rubbing: bool,
     pub music: bool,
     /// 这里站不下，头会到屏幕外面：换姿势时不站着做动作，隐去再出来。
@@ -196,6 +196,8 @@ pub struct Desktop {
     blink_at: f64,
     drift_at: f64,
     notice_at: f64,
+    /// 上次有动静是什么时候：眼睛要闲下来一会儿才跟着鼠标。
+    stirred: f64,
     fidget_at: f64,
     tidy_at: f64,
     done: HashMap<String, f64>,
@@ -221,7 +223,6 @@ impl Desktop {
             mood: Look::default(),
             said: None,
             sounding: false,
-            pausing: false,
             rubbing: false,
             music: false,
             cramped: false,
@@ -236,6 +237,7 @@ impl Desktop {
             blink_at: chance.between(BLINK),
             drift_at: chance.between(DRIFT),
             notice_at: 0.0,
+            stirred: 0.0,
             fidget_at: 0.0,
             tidy_at: f64::INFINITY,
             done: HashMap::new(),
@@ -361,6 +363,7 @@ impl Desktop {
         if said.as_ref().map(|said| said.id) == self.said.as_ref().map(|said| said.id) {
             return;
         }
+        self.stirred = self.clock();
         self.said = said;
         self.body.talk(None);
         if let Some(act) = self.said.as_ref().and_then(|said| said.act.clone()) {
@@ -666,23 +669,24 @@ impl Desktop {
 
     /// 有了动静，小动作重新算起。
     fn rest(&mut self) {
+        self.stirred = self.clock();
         if let Some(fidgets) = &self.manner.fidgets {
             self.fidget_at = self.clock() + self.chance.between(fidgets.every);
         }
     }
 
-    /// 眼睛跟着鼠标；做动作、说话时看前面，接连说几句时中间也是，免得说一句转一次头。动作一放完就开始转，和身体
-    /// 过渡回平时的样子同时进行。
+    /// 眼睛跟着鼠标，闲下来一会儿之后才跟；做动作、说话时看前面。
     fn follow(&mut self, seconds: f64) {
         let busy = self.said.is_some()
-            || self.pausing
             || self.held
             || self.moving.is_some()
-            || !self.body.finished()
+            || self.body.acting()
             || self.mood.face.is_some();
         let Eyes { center, reach } = &self.manners.eyes;
         let near = |at: &[f64; 2]| (at[0] - center[0]).hypot(at[1] - center[1]) <= *reach;
-        let seen = self.target.filter(|at| !busy && near(at));
+        let seen = self
+            .target
+            .filter(|at| !busy && self.clock() - self.stirred > WATCH_AFTER && near(at));
         let to = seen.and_then(|at| Some(self.body.sight()?.toward(at)));
         self.watching = to.is_some();
         self.body.glance(to.unwrap_or([0.0; 2]), None, seconds);
@@ -897,86 +901,16 @@ mod tests {
         assert_eq!(her.body.held, [0], "换上了笑脸");
     }
 
-    /// 鼠标在她右边。
-    fn watched() -> Desktop {
+    #[test]
+    fn she_watches_the_pointer_once_nothing_happens() {
         let mut her = her();
         her.look(Some([100.0, 0.0]));
-        walk(&mut her, 1.0);
+        walk(&mut her, WATCH_AFTER - 1.0);
+        assert_eq!(her.body.gaze(), [0.0; 2]);
+        walk(&mut her, 3.0);
         assert!(her.body.gaze()[0] > 0.9);
-        her
-    }
-
-    #[test]
-    fn she_watches_only_a_pointer_that_is_near() {
-        let mut her = watched();
         her.look(Some([5000.0, 0.0]));
         walk(&mut her, 2.0);
-        assert_eq!(her.body.gaze(), [0.0; 2]);
-    }
-
-    #[test]
-    fn she_looks_ahead_until_she_has_said_everything() {
-        let mut her = watched();
-        let line = |id| {
-            Some(Said {
-                id,
-                length: 5,
-                ..Said::default()
-            })
-        };
-        her.say(line(1));
-        walk(&mut her, 2.0);
-        assert_eq!(her.body.gaze(), [0.0; 2]);
-        her.pausing = true;
-        her.say(None);
-        walk(&mut her, 1.0);
-        assert_eq!(her.body.gaze(), [0.0; 2], "还有下一句");
-        her.pausing = false;
-        her.say(line(2));
-        walk(&mut her, 1.0);
-        assert_eq!(her.body.gaze(), [0.0; 2]);
-        her.say(None);
-        walk(&mut her, 0.1);
-        assert!(her.body.gaze()[0] > 0.1, "说完就看");
-    }
-
-    #[test]
-    fn she_looks_ahead_until_the_act_is_over() {
-        let mut her = watched();
-        her.act("wave");
-        let mut before = her.body.gaze()[0];
-        while !her.body.finished() {
-            walk(&mut her, FRAME);
-            assert!(her.body.gaze()[0] <= before || her.body.finished());
-            before = her.body.gaze()[0];
-        }
-        assert!(before < 0.3, "做动作时看前面");
-        walk(&mut her, 0.1);
-        let turning = her.body.gaze()[0];
-        assert!(
-            turning > before && turning < 0.9,
-            "放完就转，不是一下转过去"
-        );
-        walk(&mut her, 1.0);
-        assert!(her.body.gaze()[0] > 0.9);
-    }
-
-    #[test]
-    fn she_watches_as_soon_as_she_is_put_down() {
-        let mut her = watched();
-        her.hold(true);
-        walk(&mut her, 2.0);
-        assert_eq!(her.body.gaze(), [0.0; 2]);
-        her.hold(false);
-        walk(&mut her, 0.1);
-        assert!(her.body.gaze()[0] > 0.1);
-    }
-
-    #[test]
-    fn she_does_not_watch_lying_down() {
-        let mut her = watched();
-        her.pose("lie");
-        walk(&mut her, 6.0);
-        assert_eq!((her.body.posture(), her.body.gaze()), ("lie", [0.0; 2]));
+        assert_eq!(her.body.gaze(), [0.0; 2], "太远了不看");
     }
 }

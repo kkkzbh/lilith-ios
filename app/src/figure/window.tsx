@@ -30,7 +30,7 @@ import { act, dropped, lifted, mood, music, near, reading, refuse, touched, trin
 import { talk } from './beside';
 import { openMenu } from './menu';
 import { stay, typing, wander } from './hover';
-import { moving, pausing, sounding } from './speaker';
+import { moving, sounding } from './speaker';
 import { Whisper } from './whisper';
 
 /** 属性和事件的意思见 `figure/mod.rs`。 */
@@ -56,7 +56,6 @@ const Desktop = gpuView<
             readonly act?: string;
         } | null;
         sounding: boolean;
-        pausing: boolean;
         act: { readonly name: string } | null;
     },
     {
@@ -82,7 +81,6 @@ const Desktop = gpuView<
         'music',
         'said',
         'sounding',
-        'pausing',
         'act',
     ],
     events: ['ready', 'posed', 'hidden', 'failed'],
@@ -170,7 +168,6 @@ function Her(props: { src: string; onWindow: () => void }) {
                 music={music()}
                 said={said()}
                 sounding={sounding()}
-                pausing={pausing()}
                 act={act()}
                 onReady={(shape) => {
                     known(props.src, shape);
