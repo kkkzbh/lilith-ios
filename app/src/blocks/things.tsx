@@ -11,6 +11,7 @@ import { Clamped } from '../ui/clamped';
 import { copy, justCopied } from '../ui/copied';
 import { Option } from '../ui/option';
 import { Press } from '../ui/press';
+import { FiguresButton } from './figures';
 import type { PartProps, Place } from './place';
 import { EDGES, WORDS } from './tones';
 
@@ -42,10 +43,13 @@ export function Head(props: PartProps<'head'>) {
                 </If>
             </View>
             <View class="flex-row flex-wrap gap-x-3 px-[18px]">
-                <Each of={props.block().facts} key="index">
+                <Each of={props.block().figures?.beside ?? props.block().facts} key="index">
                     {(fact) => <Fact>{fact()}</Fact>}
                 </Each>
                 <If when={props.block().id}>{(id) => <CopyId id={id()} />}</If>
+                <If when={props.block().figures}>
+                    {(figures) => <FiguresButton items={figures().items} size="small" />}
+                </If>
             </View>
         </Bubble>
     );
@@ -121,14 +125,37 @@ export function Words(props: PartProps<'text'>) {
                     </View>
                 )}
             </If>
-            <View selectable={at.where === 'page'} class="min-w-0 flex-1">
-                <Lines
-                    text={props.block().text}
-                    fold={props.block().fold}
-                    class={`${size()[0]} ${color()}`}
-                    line={size()[1]}
-                />
-            </View>
+            <If
+                when={props.block().figures}
+                else={
+                    <View selectable={at.where === 'page'} class="min-w-0 flex-1 gap-[7px]">
+                        <Each of={props.block().texts ?? [props.block().text]} key="index">
+                            {(text) => (
+                                <Lines
+                                    text={text()}
+                                    fold={props.block().fold}
+                                    class={`${size()[0]} ${color()}`}
+                                    line={size()[1]}
+                                />
+                            )}
+                        </Each>
+                    </View>
+                }
+            >
+                {(figures) => (
+                    <View class="min-w-0 flex-1 flex-row flex-wrap gap-x-3">
+                        <View selectable={at.where === 'page'} class="shrink">
+                            <Text
+                                class={`${size()[0]} ${color()}`}
+                                style={{ lineHeight: size()[1], fontVariant: ['tabular-nums'] }}
+                            >
+                                {figures().beside.join(' · ')}
+                            </Text>
+                        </View>
+                        <FiguresButton items={figures().items} size="small" />
+                    </View>
+                )}
+            </If>
         </View>
     );
 }

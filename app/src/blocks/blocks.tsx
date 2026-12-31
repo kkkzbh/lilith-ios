@@ -9,6 +9,7 @@ import { Stripes } from '../ui/stripes';
 import { type BlockHost, deskOf } from './desk';
 import { Choose } from './choose';
 import { Failure } from './failure';
+import { FiguresButton } from './figures';
 import { Headed, isHeaded } from './headed';
 import { isWhole, longLists, Pick } from './pick';
 import type { PartProps, Place } from './place';
@@ -44,6 +45,8 @@ const PARTS: {
     form: Form,
 };
 const isKnown = ({ kind }: AppBlock) => Object.hasOwn(PARTS, kind);
+/** 要画的：认识的，也不是只给旧的 App 看的。 */
+const isShown = (block: AppBlock) => isKnown(block) && !(block.kind === 'text' && block.old);
 /** 铺到格子边上的，自己带着线。 */
 const isFlush = ({ kind }: AppBlock) => kind === 'rows';
 
@@ -91,7 +94,7 @@ export function Stack(props: {
     capped?: () => boolean;
 }) {
     const { at } = props;
-    const shown = computed(() => named(props.blocks().filter(isKnown), at.path));
+    const shown = computed(() => named(props.blocks().filter(isShown), at.path));
     /** 在格子里，四边要留空。 */
     const inside = at.depth > 0 && !at.flat;
     const gap = at.where === 'ask' ? ASK_GAP : GAP;
@@ -190,6 +193,9 @@ function Cell(props: PartProps<'cell'>) {
                 >
                     {title() ?? ''}
                 </Text>
+                <If when={props.block().figures}>
+                    {(figures) => <FiguresButton items={figures()} size="large" />}
+                </If>
                 <If when={props.block().stamp}>{(stamp) => <Stamp stamp={stamp()} class="" />}</If>
             </View>
         </If>

@@ -5,7 +5,17 @@
  * 开着哪些页只有 `routes.ts` 那一份，两种摆法都照它画。每一页的内容在这里建好，换摆法时挪过去，不重来。
  */
 import { pageAt } from '../bot/screens';
-import { cleanup, effect, type JSX, signal, untracked, View, type ViewRef, windowSize } from 'nsh';
+import {
+    cleanup,
+    computed,
+    effect,
+    type JSX,
+    signal,
+    untracked,
+    View,
+    type ViewRef,
+    windowSize,
+} from 'nsh';
 import { createNavStack, NavPage, NavStack } from 'nsh/base';
 import { agent } from '../bot/chat';
 import { DOCK_FACE, DOCK_MIDDLE, glanceAt } from '../chat/dock';
@@ -27,6 +37,7 @@ import {
     topPage,
     unfolded,
 } from '../routes';
+import { out as onDesktop } from '../figure/desktop';
 import { room } from '../place';
 import { mood } from '../portrait/live';
 import { headroom } from '../ui/top-row';
@@ -264,7 +275,8 @@ function Front(props: { settings: JSX.Element; children: JSX.Element }) {
                 <If when={split() && sidePages().length > 0}>
                     <Side>{props.children}</Side>
                 </If>
-                <If when={flying()}>
+                {/* 一直摆着，不飞时看不见：起飞才建的话，图要等一下才解出来，会先空一帧 */}
+                <If when={split() && !onDesktop()}>
                     <Flight />
                 </If>
                 <If when={split() && settingsPages().length > 0}>{props.settings}</If>
@@ -339,7 +351,7 @@ function Grip() {
 
 /** 正在飞的头像：从对话顶上的大小和位置，到首页上的。 */
 function Flight() {
-    const from = untracked(() => ({
+    const from = computed(() => ({
         x: windowSize().width / 2,
         y: DOCK_MIDDLE + headroom(),
     }));
@@ -353,7 +365,8 @@ function Flight() {
                 left: -SIZE / 2,
                 width: SIZE,
                 height: SIZE,
-                translate: [along(from.x, seat.x), along(from.y, seat.y)],
+                opacity: flying() ? 1 : 0,
+                translate: [along(from().x, seat.x), along(from().y, seat.y)],
                 scale: out.interpolate({ inputRange: [0, 1], outputRange: [DOCK_FACE / SIZE, 1] }),
                 pointerEvents: 'none',
             }}

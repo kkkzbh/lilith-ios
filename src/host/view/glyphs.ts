@@ -34,5 +34,6 @@ export type GlyphName =
     | 'scroll'
     | 'sign-in-bold'
     | 'speaker-slash'
+    | 'stack-bold'
     | 'terminal-window'
     | 'wrench';

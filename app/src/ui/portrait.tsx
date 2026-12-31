@@ -5,6 +5,7 @@ import { packedPortrait, picture } from '../bot/downloads';
 import { dressed, trinkets } from '../figure/her';
 import { Figure } from '../portrait/figure';
 import { look, mood, present, reaction, talking } from '../portrait/live';
+import { onceDrawn } from './drawn';
 import { Icon } from './icon';
 
 /** 抠好的图按 1.5 倍摆，头顶露在圆外，见约定。 */
@@ -100,7 +101,11 @@ export function Portrait(props: { size: number; moves: string | null; onDrawn?: 
             <If when={moving()}>
                 {(src) => {
                     // 去别处画了再回来，是重新读的一个，又要等它的第一帧
-                    cleanup(() => alive.set(false));
+                    let cancel = () => {};
+                    cleanup(() => {
+                        cancel();
+                        alive.set(false);
+                    });
                     return (
                         <Figure
                             testID="figure"
@@ -112,7 +117,8 @@ export function Portrait(props: { size: number; moves: string | null; onDrawn?: 
                             trinkets={trinkets()}
                             playing={present()}
                             faded={faded()}
-                            onReady={() => alive.set(true)}
+                            // 报的时候第一帧还没上屏，马上藏掉静态图会空一帧
+                            onReady={() => (cancel = onceDrawn(() => alive.set(true)))}
                             onFailed={({ message }) => console.warn(`会动的她画不出来：${message}`)}
                             style={{ ...cutout(props.size), pointerEvents: 'none' }}
                         />

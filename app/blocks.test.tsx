@@ -1263,3 +1263,123 @@ test('正在做的事换得很快时，一句至少停一秒；做完她缩回�
     await app.wait(3_000);
     expect(app.shows('text:整理结果中…')).toBe(false);
 });
+
+const FIGURES = [
+    { icon: 'arrow-up-bold', text: '27.4k', label: '读', about: '发给模型的' },
+    { icon: 'arrow-down-bold', text: '273', label: '写', about: '模型写出的' },
+    { icon: 'stack-bold', text: '0%', label: '缓存', about: '读的里面命中了多少' },
+];
+
+test('用量写在今天旁边，点了说每个数是什么；给旧的 App 看的那句不画', async () => {
+    const app = await paired(
+        home({
+            title: '活动记录',
+            blocks: [
+                { kind: 'text', text: '今日 读 27.4k', tone: 'muted', old: true },
+                {
+                    kind: 'cell',
+                    title: '今天',
+                    figures: FIGURES,
+                    blocks: [{ kind: 'rows', rows: [{ id: 'a', title: '在吗' }] }],
+                },
+            ],
+        }),
+    );
+    await openHome(app);
+    await app.waitFor('text:27.4k');
+    expect(app.shows('text:今日 读 27.4k')).toBe(false);
+    const [day, usage] = [app.layout('text:今天')!, app.layout('text:27.4k')!];
+    expect(Math.abs(day.y + day.height / 2 - usage.y - usage.height / 2)).toBeLessThan(2);
+    expect(app.shows('text:读的里面命中了多少')).toBe(false);
+    await app.press('label:读 27.4k，写 273，缓存 0%');
+    await app.waitFor('text:读的里面命中了多少');
+    expect(app.shows('text:发给模型的')).toBe(true);
+});
+
+for (const [width, wraps] of [
+    [900, false],
+    [320, true],
+] as const) {
+    test(`页头 ${width} 宽时，用量${wraps ? '整组换到下一行' : '和时间在同一行'}`, async () => {
+        const beside = ['23:59:59', '4.6s'];
+        const app = await paired(
+            home({
+                title: '活动记录',
+                blocks: [
+                    {
+                        kind: 'head',
+                        title: '在吗',
+                        id: '12345678-9',
+                        facts: [...beside, '读 27.4k', '写 273', '缓存 0%'],
+                        figures: { beside, items: FIGURES },
+                    },
+                ],
+            }),
+            { width, height: 800 },
+        );
+        await openHome(app);
+        await app.waitFor('text:27.4k');
+        expect(app.shows('text:读 27.4k')).toBe(false);
+        const top = (query: string) => app.layout(query)!.y;
+        expect(top('text:0%')).toBe(top('text:27.4k'));
+        expect(top('text:27.4k') > top('text:4.6s') + 10).toBe(wraps);
+    });
+}
+
+test('她说的几条各占一行，用时对着第一行；合成一行的展开后还是一行', async () => {
+    const app = await paired(
+        home(
+            {
+                title: '活动记录',
+                blocks: [
+                    {
+                        kind: 'rows',
+                        rows: [
+                            {
+                                id: 'few',
+                                icon: 'chat-circle-text',
+                                title: '甲　乙',
+                                texts: ['甲', '乙'],
+                                note: '4.6s',
+                                page: 'few',
+                                fold: 'shut',
+                            },
+                            {
+                                id: 'many',
+                                icon: 'chat-circle-text',
+                                title: '很长的一句。'.repeat(30),
+                                count: '5 条',
+                                note: '6.2s',
+                                page: 'many',
+                                fold: 'shut',
+                            },
+                        ],
+                    },
+                ],
+            },
+            {
+                [`GET ${API}/screens/many`]: page('说话', [
+                    { kind: 'text', text: '第四句\n\n第五句', texts: ['第四句', '第五句'] },
+                ]),
+            },
+        ),
+    );
+    await openHome(app);
+    await app.waitFor('text:甲');
+    expect(app.shows('text:甲　乙')).toBe(false);
+    const middle = (query: string) => {
+        const { y, height } = app.layout(query)!;
+        return y + height / 2;
+    };
+    expect(app.layout('text:乙')!.y - app.layout('text:甲')!.y).toBe(27);
+    expect(Math.abs(middle('text:4.6s') - middle('text:甲'))).toBeLessThan(1);
+
+    expect(app.shows('text:5 条')).toBe(true);
+    const joined = `text:${'很长的一句。'.repeat(30)}`;
+    const height = app.layout(joined)!.height;
+    await app.press('text:5 条');
+    await app.waitFor('text:第五句');
+    expect(app.layout(joined)!.height).toBe(height);
+    // 点开的几条也挨着排：一行高 22，中间空 7
+    expect(app.layout('text:第五句')!.y - app.layout('text:第四句')!.y).toBe(29);
+});

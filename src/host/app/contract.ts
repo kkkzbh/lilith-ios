@@ -603,17 +603,41 @@ export interface AppStamp {
     readonly tone?: AppTone;
 }
 
+/** 一个数，图标说明它是什么，例如用量里的读、写和缓存。 */
+export interface AppFigure {
+    /** 图标的名字，见 Bot 的 `view/glyphs.ts`；不认识的写 `label`。 */
+    readonly icon: string;
+    /** 数，例如 `27.4k`、`99%`。 */
+    readonly text: string;
+    /** 叫什么，例如 `缓存`。 */
+    readonly label: string;
+    /** 一句说明，例如 `读的里面命中了多少`。 */
+    readonly about: string;
+}
+
+/**
+ * 几个数排成一组，放不下时整组换行。带着它的地方，原来的字里也写着同样的数，给不认识它的 App 看；认识的画 `beside` 和
+ * `items`，不画原来的字。
+ */
+export interface AppFigures {
+    /** 排在前面的小字。 */
+    readonly beside: readonly string[];
+    readonly items: readonly AppFigure[];
+}
+
 /**
  * 页面或卡片上的一块。App 不认识的种类不画，并提醒该更新了。
  *
- * - `head`：这一页说的是什么，`facts` 是时间、用量这些小字；`id` 是编号，写前八位，点了复制整串；
+ * - `head`：这一页说的是什么，`facts` 是时间、用量这些小字，`figures` 替下它；`id` 是编号，写前八位，点了复制整串；
  * - `cell`：一格，`title` 写在它上面。有 `icon` 的，标题写在格子里的一条标题栏上，前面画图标，名字见
- *   {@link AppTile.icon}；`page` 是整张列表在哪一页，点标题栏就去。`busy` 是有事正在做，最下面一条往前走的斜纹；
+ *   {@link AppTile.icon}；`page` 是整张列表在哪一页，点标题栏就去。`busy` 是有事正在做，最下面一条往前走的斜纹。标题写在
+ *   格子上面的，`figures` 画在同一行的右边；
  * - `tiles`：并排的几格。`style`：`bar` 是首页最上面的一排图标，点了去那一页；`list` 是设置的分类，一行一个，图标后面
  *   写着名字和 `note`；省略时是平常的几格；
  * - `rows`：一行一件，像时刻表。`search` 是能按 `title` 和 `line` 检索，写着检索框里的提示；`grid` 是排成一格格的小图，
  *   只画 `picture`，名字停着才看得到；
  * - `text`：一段字，照原样画，里面的符号和网址都不当格式。`big` 是这一格最要紧的一句，用大字；`mark` 画在字的前面；
+ *   `texts` 是挨着的几条，一条一段，`figures` 是一组数，都替下 `text`；`old` 是只给不认识 {@link AppFigures} 的 App 看的，认识的整块不画；
  * - `markdown`：带格式的字，只用在 Bot 自己写的内容和对方的记忆上，外来的字一律用 `text`；
  * - `say`：谁说的一句话，画成气泡，也照原样画；
  * - `code`：命令、代码这类照原样写的，`copy` 是给对方复制走的，例如兑换码；
@@ -624,6 +648,8 @@ export interface AppStamp {
  * - `takeover`：打开接管窗口，看 Bot 浏览器的画面、替它操作，见 `takeover-routes.ts`；`ask` 是哪个请求，
  *   `act` 是操作完了。
  *
+ * `head`、`text` 和格子标题旁边的 `figures`，点了说每个数是什么。
+ *
  * `text`、`say`、`code` 的 `fold`：超过五行先只露开头，点了再展开。
  */
 export type AppBlock =
@@ -632,6 +658,7 @@ export type AppBlock =
           readonly title: string;
           readonly stamp?: AppStamp;
           readonly facts: readonly string[];
+          readonly figures?: AppFigures;
           readonly id?: string;
       }
     | {
@@ -642,6 +669,7 @@ export type AppBlock =
           readonly icon?: string;
           readonly page?: string;
           readonly busy?: true;
+          readonly figures?: readonly AppFigure[];
       }
     | {
           readonly kind: 'tiles';
@@ -657,10 +685,13 @@ export type AppBlock =
     | {
           readonly kind: 'text';
           readonly text: string;
+          readonly texts?: readonly string[];
           readonly tone?: AppTone;
           readonly big?: true;
           readonly fold?: true;
           readonly mark?: AppMark;
+          readonly figures?: AppFigures;
+          readonly old?: true;
       }
     | { readonly kind: 'markdown'; readonly text: string }
     | {
@@ -750,12 +781,17 @@ export interface AppRow {
     readonly picture?: string;
     readonly round?: true;
     readonly title: string;
+    /** 有它时不画 `title`，每一条各占一行全部写出来，行尾的和第一行对齐；例如她一次说的几句话。 */
+    readonly texts?: readonly string[];
     /** `title` 是命令或代码。 */
     readonly code?: true;
-    /** 下面的一行小字。 */
+    /** 下面的一行小字，`figures` 替下它。 */
     readonly line?: string;
+    readonly figures?: AppFigures;
     /** 行尾的几个字。 */
     readonly note?: string;
+    /** `title` 是几条合起来的，写着有几条，例如 `5 条`：画成小标签排在 `note` 前面；展开以后 `title` 还是一行。 */
+    readonly count?: string;
     readonly tone?: AppTone;
     /** 点开看的页。 */
     readonly page?: string;
