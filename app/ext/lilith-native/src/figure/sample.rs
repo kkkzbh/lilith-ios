@@ -90,27 +90,28 @@ fn file(mut header: Value, poses: &[Pose<'_>]) -> Vec<u8> {
         drawn.push((*name, idle, acts));
     }
     for (name, idle, acts) in drawn {
-        // 看左是 -10、看右是 10；刚转过去时头发一点没动，过两帧才跟上
-        let gaze = [numbers(&[0]), planes(&[-10, 10, -10, 10])].concat();
-        let sway = [
-            numbers(&[0]),
-            planes(&[10, 5, 0, -10, -5, 0, 0, 0, 0, 0, 0, 0]),
-        ]
-        .concat();
-        postures.insert(
-            name.to_owned(),
-            json!({
-                "idle": idle, "acts": acts,
-                "faces": { "smile": [[0, 0]], "sadness": [[0, 0]] },
-                "talks": { "short": { "slot": 0, "parts": [0, 1] }, "long": { "slot": 0, "parts": [0, 0, 1] } },
-                "blink": { "side": 2, "frames": 2, "ways": 0, "data": add(&[]) },
-                "gaze": {
-                    "side": 2, "frames": 1, "ways": 1, "data": add(&gaze),
-                    "from": [0, 0], "around": [-100, 100, -100, 100],
-                },
-                "sway": { "frames": 3, "ways": 1, "data": add(&sway) },
-            }),
-        );
+        let mut posture = json!({
+            "idle": idle, "acts": acts,
+            "faces": { "smile": [[0, 0]], "sadness": [[0, 0]] },
+            "talks": { "short": { "slot": 0, "parts": [0, 1] }, "long": { "slot": 0, "parts": [0, 0, 1] } },
+            "blink": { "side": 2, "frames": 2, "ways": 0, "data": add(&[]) },
+        });
+        // 和真的皮肤一样，躺着时不跟着看
+        if name != "lie" {
+            // 看左是 -10、看右是 10；刚转过去时头发一点没动，过两帧才跟上
+            let gaze = [numbers(&[0]), planes(&[-10, 10, -10, 10])].concat();
+            let sway = [
+                numbers(&[0]),
+                planes(&[10, 5, 0, -10, -5, 0, 0, 0, 0, 0, 0, 0]),
+            ]
+            .concat();
+            posture["gaze"] = json!({
+                "side": 2, "frames": 1, "ways": 1, "data": add(&gaze),
+                "from": [0, 0], "around": [-100, 100, -100, 100],
+            });
+            posture["sway"] = json!({ "frames": 3, "ways": 1, "data": add(&sway) });
+        }
+        postures.insert(name.to_owned(), posture);
     }
     let own = json!({
         "rate": 30, "blinkRate": 60, "ways": 1, "slots": 1, "orders": 1,

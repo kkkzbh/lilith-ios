@@ -29,6 +29,7 @@ import { pagesOf, pictureIn, watch, type Watching } from '../bot/takeover';
 import { goBack, type TakeoverRoute } from '../routes';
 import { IconButton } from '../ui/button';
 import { OptionFace, pressable } from '../ui/option';
+import { PUSH } from '../ui/motion';
 import { MenuButton } from '../ui/press';
 import { roomy } from '../ui/roomy';
 import { NOTCH } from '../ui/wheel';
@@ -93,6 +94,7 @@ export function TakeoverPage(props: Omit<TakeoverRoute, 'page'>) {
     return (
         <NavPage
             ios={EITHER_WAY}
+            animation={PUSH}
             title={TITLE}
             headerRight={SYSTEM_HEADER ? done() : undefined}
             header={SYSTEM_HEADER ? undefined : <Bar title={TITLE}>{done()}</Bar>}

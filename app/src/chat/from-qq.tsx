@@ -19,6 +19,8 @@ export function FromQQ(props: { item: () => AppItem }) {
                 }
                 class={`absolute items-center justify-center rounded-full bg-card ${failed() ? 'border-destructive' : 'border-line'}`}
                 style={{
+                    // 鼠标从气泡挪到旁边的复制图标，经过它也还算指着这条
+                    pointerEvents: 'none',
                     bottom: -5 - LINE,
                     ...(props.item().side === 'mine' ? { left: -5 - LINE } : { right: -5 - LINE }),
                     width: 16 + LINE * 2,

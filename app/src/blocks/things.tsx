@@ -1,5 +1,5 @@
 /** 只给人看的几种块：页头、字、代码、图片。除了说的话都是东西，方的，只有线。 */
-import { Clipboard, Image, List, signal, Text, View } from 'nsh';
+import { Image, List, signal, Text, View } from 'nsh';
 import type { AppStamp } from '../../../src/host/app/contract';
 import { connected } from '../bot/chat';
 import { picture } from '../bot/downloads';
@@ -8,6 +8,7 @@ import { Markdown } from '../chat/markdown';
 import { Brand } from '../ui/brand';
 import { Bubble } from '../ui/bubble';
 import { Clamped } from '../ui/clamped';
+import { copy, justCopied } from '../ui/copied';
 import { Option } from '../ui/option';
 import { Press } from '../ui/press';
 import type { PartProps, Place } from './place';
@@ -61,17 +62,6 @@ function Fact(props: { children: string }) {
     );
 }
 
-/** 刚复制的一段；过一会儿就忘掉，按钮换回原来的字。 */
-const copied = signal('');
-let forgetting: ReturnType<typeof setTimeout> | undefined;
-
-async function copy(text: string): Promise<void> {
-    await Clipboard.writeText(text);
-    copied.set(text);
-    clearTimeout(forgetting);
-    forgetting = setTimeout(() => copied.set(''), 1_500);
-}
-
 /** 编号只写前八位，点了复制整串：贴给开发者就能找到这条记录。 */
 function CopyId(props: { id: string }) {
     return (
@@ -81,7 +71,7 @@ function CopyId(props: { id: string }) {
             hitSlop={8}
         >
             <Text class="font-mono text-[12px] leading-[20px] text-muted-foreground hover:text-foreground">
-                {copied() === props.id ? '已复制' : props.id.slice(0, 8)}
+                {justCopied(props.id) ? '已复制' : props.id.slice(0, 8)}
             </Text>
         </Press>
     );
@@ -256,7 +246,7 @@ export function Code(props: PartProps<'code'>) {
                 <If when={props.block().copy}>
                     <Option
                         flat={props.at.where === 'page'}
-                        label={copied() === props.block().text ? '已复制' : '复制'}
+                        label={justCopied(props.block().text) ? '已复制' : '复制'}
                         onPress={() => void copy(props.block().text)}
                     />
                 </If>

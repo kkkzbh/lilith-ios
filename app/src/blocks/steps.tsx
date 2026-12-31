@@ -1,5 +1,5 @@
 /** 能做的几种块：按钮和开关、填好再交，挑一个的在 `pick.tsx`。同一串内容里一次只做一件，做着的时候别的都淡下去、点不了。 */
-import { Image, keyboardFrame, platform, signal, Text, untracked, View } from 'nsh';
+import { cleanup, Image, keyboardFrame, platform, signal, Text, untracked, View } from 'nsh';
 import { Input } from 'nsh/base';
 import { write } from '../figure/beside';
 import { room as roomSize } from '../place';
@@ -16,6 +16,7 @@ import { BrandOption, Option, OptionFace, pressable, QuietOption } from '../ui/o
 import { MenuButton, Press } from '../ui/press';
 import { roomy } from '../ui/roomy';
 import { slot } from './desk';
+import { Outer } from './outer';
 import { FIELD } from './field';
 import { faded, type PartProps, type Place, shining } from './place';
 import { Room } from './room';
@@ -27,7 +28,7 @@ export function Buttons(props: PartProps<'buttons'>) {
         if (button.chat) return at.desk.host.talk?.();
         const { act, label } = button;
         if (act !== undefined && (await sure(button))) {
-            await at.desk.run(at.path, label, act, () => []);
+            if (await at.desk.run(at.path, label, act, () => [])) at.close?.();
         }
     };
     return (
@@ -144,20 +145,34 @@ function Filled(props: PartProps<'form'>) {
         if (await desk.run(path, SUBMIT, act, () => Promise.all(form.fields.map(valueOf)))) {
             desk.forget(path);
             finish(act);
+            at.close?.();
+            outer?.done();
         }
     };
+    const outer = Outer();
+    if (outer) {
+        const { hold } = outer;
+        hold({
+            label: untracked(() => props.block().label),
+            ready: () => filled() && !desk.busy(),
+            working: () => shining(at, SUBMIT),
+            submit: () => void submit(),
+        });
+        cleanup(() => hold(null));
+    }
     const inline = () =>
         at.where === 'panel' &&
         props.block().fields.every(({ kind, value }) => SHORT.includes(kind) && !value);
     return (
         <View class={inline() ? 'flex-row flex-wrap items-center gap-2' : 'gap-[10px]'}>
             <Each of={props.block().fields} key={({ kind, label }) => `${kind} ${label}`}>
-                {(field) => {
+                {(field, index) => {
                     // 名字里带着种类，一行从头到尾都是同一种
                     const { kind } = untracked(field);
                     return (
                         <View class={inline() ? '' : 'gap-1'}>
-                            <If when={!inline()}>
+                            {/* 只改一样时，标题已经说了改的是什么 */}
+                            <If when={!inline() && !(outer && props.block().fields.length === 1)}>
                                 <View class="flex-row items-baseline gap-2">
                                     <Text class="text-[13px] leading-[20px] text-secondary-foreground">
                                         {field().label}
@@ -180,6 +195,8 @@ function Filled(props: PartProps<'form'>) {
                                             field={field()}
                                             at={at}
                                             inline={inline()}
+                                            // 选好了添加哪一种，接着就是填
+                                            eager={at.close !== undefined && index() === 0}
                                             value={wordsOf(field())}
                                             onFill={(words) => fill(field(), words)}
                                             onSubmit={() => void submit()}
@@ -205,17 +222,30 @@ function Filled(props: PartProps<'form'>) {
                     );
                 }}
             </Each>
-            <View class="flex-row">
-                <Option
-                    flat={at.where === 'page'}
-                    label={props.block().label}
-                    tone="primary"
-                    working={shining(at, SUBMIT)}
-                    dim={!filled() || faded(at, SUBMIT)}
-                    disabled={!filled() || desk.busy()}
-                    onPress={() => void submit()}
-                />
-            </View>
+            <If when={!outer}>
+                <View class="flex-row gap-2">
+                    <Option
+                        flat={at.where === 'page'}
+                        label={props.block().label}
+                        tone="primary"
+                        working={shining(at, SUBMIT)}
+                        dim={!filled() || faded(at, SUBMIT)}
+                        disabled={!filled() || desk.busy()}
+                        onPress={() => void submit()}
+                    />
+                    <If when={at.close}>
+                        {(close) => (
+                            <Option
+                                flat={at.where === 'page'}
+                                label="取消"
+                                dim={desk.busy()}
+                                disabled={desk.busy()}
+                                onPress={() => close()()}
+                            />
+                        )}
+                    </If>
+                </View>
+            </If>
         </View>
     );
 }
@@ -240,6 +270,8 @@ function Field(props: {
     field: AppInput;
     at: Place;
     inline: boolean;
+    /** 一出现就能打字；有屏幕键盘的不这样，免得一下盖住半页。 */
+    eager: boolean;
     value: string;
     onFill: (words: string) => void;
     onSubmit: () => void;
@@ -270,6 +302,7 @@ function Field(props: {
         <Input
             accessibilityLabel={props.field.label}
             onTouchStart={write}
+            autoFocus={platform.desktop && untracked(() => props.eager)}
             value={shown()}
             onChange={({ value }) =>
                 props.onFill(kind() === 'number' ? value.replaceAll(/\D/g, '') : value)

@@ -116,10 +116,11 @@ impl GpuRenderer for FigureView {
 /// - `posture`：什么姿势；`arrived`：她看不见了以后，窗口挪好了，每次给一个更大的数；
 /// - `trinkets`：戴着的配饰；`mood`：心情；`music`：有音乐在放；
 /// - `said`：正在说的话 `{ id, length?, face?, act? }`，没在说时没有；`sounding`：声音还在响；
+///   `pausing`：说完了一句，下一句还没开口；
 /// - `held`：拎在手里；`rubbing`：正在摸头；
 /// - `act`：做一个动作，`{ name }`，每次给一个新的；`poked`、`noticed`：被点了、鼠标停在身上，每次给一个更大的数。
 ///
-/// 拎着走时头发跟着窗口飘，闲下来时眼睛跟着鼠标：窗口在桌面的哪里由系统说，鼠标在哪见 [`crate::desk`]，都不经过界面。
+/// 拎着走时头发跟着窗口飘，平时眼睛跟着鼠标：窗口在桌面的哪里由系统说，鼠标在哪见 [`crate::desk`]，都不经过界面。
 ///
 /// 读好时发 `ready`，带上她每种姿势占哪些地方（[`desktop::Ready`]）；换好一种姿势发 `posed`，看不见了、等着挪窗口时
 /// 发 `hidden`，都带上姿势的名字 `posture`；画不了时发 `failed`，带上原因 `message`。
@@ -136,6 +137,7 @@ pub struct DesktopView {
     music: bool,
     said: Option<Said>,
     sounding: bool,
+    pausing: bool,
     held: bool,
     cramped: bool,
     rubbing: bool,
@@ -165,6 +167,7 @@ impl Default for DesktopView {
             music: false,
             said: None,
             sounding: false,
+            pausing: false,
             held: false,
             cramped: false,
             rubbing: false,
@@ -191,6 +194,7 @@ impl GpuRenderer for DesktopView {
             "music" => self.music = read(value).unwrap_or_default(),
             "said" => self.said = read(value),
             "sounding" => self.sounding = read(value).unwrap_or_default(),
+            "pausing" => self.pausing = read(value).unwrap_or_default(),
             "held" => self.held = read(value).unwrap_or_default(),
             "cramped" => self.cramped = read(value).unwrap_or_default(),
             "rubbing" => self.rubbing = read(value).unwrap_or_default(),
@@ -246,6 +250,7 @@ impl GpuRenderer for DesktopView {
         }
         her.music = self.music;
         her.sounding = self.sounding;
+        her.pausing = self.pausing;
         her.say(self.said.clone());
         her.rub(self.rubbing);
         let at = frame

@@ -68,6 +68,8 @@ const PLAN: AppFile = {
 test('按住一条，能复制，也能单独摊开来挑一段', async () => {
     // iPhone 上那个菜单不占地方，测试里找不到它；安卓上的占着整条，用的是同一份条目
     const app = await opened(stream([{ text: '地址是和平路 12 号' }]), { platform: 'android' });
+    // 电脑上气泡旁边的图标，手机上没有
+    expect(app.shows('label:复制整条')).toBe(false);
     await choose(app, '复制', 'text:地址是和平路 12 号');
     expect(app.clipboard()).toBe('地址是和平路 12 号');
     await choose(app, '选取文字', 'text:地址是和平路 12 号');
