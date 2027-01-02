@@ -8,10 +8,12 @@ import { Bubble } from '../ui/bubble';
 import { Stripes } from '../ui/stripes';
 import { type BlockHost, deskOf } from './desk';
 import { Choose } from './choose';
+import { Edits } from './edits';
 import { Failure } from './failure';
 import { FiguresButton } from './figures';
 import { Headed, isHeaded } from './headed';
 import { isWhole, longLists, Pick } from './pick';
+import { Meters } from './meters';
 import type { PartProps, Place } from './place';
 import { Rows } from './rows';
 import { Buttons, Form, Outward, Takeover } from './steps';
@@ -43,6 +45,8 @@ const PARTS: {
     buttons: Buttons,
     pick: Pick,
     form: Form,
+    edits: Edits,
+    meters: Meters,
 };
 const isKnown = ({ kind }: AppBlock) => Object.hasOwn(PARTS, kind);
 /** 要画的：认识的，也不是只给旧的 App 看的。 */

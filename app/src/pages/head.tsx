@@ -36,11 +36,13 @@ export function glance(x: number, y: number): void {
     if (eyes) watch(eyes, { x, y });
 }
 
-/** `model` 是选主模型的那个按钮。 */
-export function Head(props: { model: JSX.Element }) {
+/** `model` 是选主模型的那个按钮，`quota` 是它下面写的额度。 */
+export function Head(props: { model: JSX.Element; quota: JSX.Element }) {
     let her!: ViewRef;
     const stroke = new RubGesture();
     const aside = shifted.interpolate({ inputRange: [0, 1], outputRange: [0, -ASIDE] });
+    const leaves = () => canStepOut() && !out();
+    const acts = () => homeFigure() !== null || leaves();
     cleanup(() => void sit(null));
     return (
         <View
@@ -103,8 +105,14 @@ export function Head(props: { model: JSX.Element }) {
                             <Saying />
                         </If>
                     </View>
+                    {/* 用鼠标时，指到这里额度让给几个按钮 */}
+                    <View
+                        class={`transition-opacity duration-150 ${acts() ? 'pointer-fine:group-hover:opacity-0' : ''}`}
+                    >
+                        {props.quota}
+                    </View>
                     {/* 用鼠标时平时不显示，指到这里才出现 */}
-                    <View class="flex-row transition-opacity duration-150 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-within:opacity-100">
+                    <View class="flex-row pointer-fine:absolute pointer-fine:top-0 pointer-fine:right-0 transition-opacity duration-150 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 pointer-fine:focus-within:opacity-100">
                         <If when={homeFigure()}>
                             <IconButton
                                 icon={muted() ? 'muted' : 'sound'}
@@ -112,7 +120,7 @@ export function Head(props: { model: JSX.Element }) {
                                 onPress={toggleMuted}
                             />
                         </If>
-                        <If when={canStepOut() && !out()}>
+                        <If when={leaves()}>
                             <IconButton icon="outward" label="到桌面上" onPress={stepOut} />
                         </If>
                     </View>

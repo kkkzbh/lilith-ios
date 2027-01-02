@@ -889,6 +889,36 @@ test('模型菜单先列最近用过的几个，点一项就换；开着和收�
     expect(b!.y).toBeLessThan(a!.y);
 });
 
+test('思考挡位在模型下面一行并排，点一档就换，菜单不收', async () => {
+    const withEffort = (picked: string): AppModels => {
+        const menu = menuOf('a');
+        const effort = {
+            act: 'models/main/effort',
+            options: ['none', 'low', 'high', 'max'],
+            picked,
+        };
+        return { ...menu, uses: [{ ...menu.uses[0]!, effort }, menu.uses[1]!] };
+    };
+    const app = await paired(
+        home(first(withEffort('high')), {
+            [`POST ${API}/act`]: {
+                body: { screen: first(withEffort('max')) } satisfies AppActed,
+            },
+        }),
+        { platform: 'linux' },
+    );
+    await openHome(app);
+    await app.press('label:主模型，glm-5');
+    await app.waitFor('role:radio[思考 high]');
+    expect(app.accessibility('role:radio[思考 high]')?.checked).toBe('true');
+    await app.press('role:radio[思考 max]');
+    await app.wait(600);
+    expect(app.accessibility('role:radio[思考 max]')?.checked).toBe('true');
+    expect(app.accessibility('role:radio[思考 high]')?.checked).toBe('false');
+    expect(acted(app)).toEqual([{ act: 'models/main/effort', values: ['max'] }]);
+    expect(app.count('role:radio[/^glm/]')).toBe(2);
+});
+
 test('别的用途在菜单里往下展开，一次一处，选了就收回那一行', async () => {
     const app = await paired(
         home(first(menuOf('a')), {

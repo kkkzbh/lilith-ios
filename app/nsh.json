@@ -44,11 +44,15 @@
         },
         "linux": { "categories": ["Network", "InstantMessaging"] }
     },
+    "updater": {
+        "source": "runtime",
+        "allowHttp": true,
+        "publicKey": "/AJm6KPUESETvWM6y3XrCvGePVnSA5Wv45zlK8QZCQQ="
+    },
     "web": { "host": "./web-host.js" },
     "linux": {
         "assets": ["senses"],
         "desktopEntry": {
-            "Exec": "/usr/bin/Lilith %u",
             "X-KDE-Wayland-Interfaces": "zkde_screencast_unstable_v1"
         }
     },

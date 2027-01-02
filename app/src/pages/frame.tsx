@@ -16,7 +16,7 @@ import {
     type ViewRef,
 } from 'nsh';
 import { createNavStack, NavPage, NavStack } from 'nsh/base';
-import type { AppButton } from '../../../src/host/app/contract';
+import type { AppButton, AppRefresh } from '../../../src/host/app/contract';
 import type { BlockHost } from '../blocks/blocks';
 import { backInSettings, fold, goBack, split } from '../routes';
 import { sure, tell } from '../ui/ask';
@@ -26,6 +26,7 @@ import { Icon } from '../ui/icon';
 import { PUSH } from '../ui/motion';
 import { Press } from '../ui/press';
 import { type Tool, Tools } from '../ui/row-button';
+import { Refresh } from './refresh';
 
 /** 有没有系统的标题栏。 */
 export const SYSTEM_HEADER = platform.os === 'ios' || platform.os === 'android';
@@ -61,6 +62,7 @@ export function Frame(props: {
     back?: string;
     steps: readonly AppButton[];
     tools?: readonly Tool[];
+    refresh?: AppRefresh;
     /** 这会儿返回做这件事，不离开这一页。 */
     retreat?: () => void;
     host: BlockHost;
@@ -81,7 +83,11 @@ export function Frame(props: {
     const last = () => split() && props.first === true;
     /** 标题旁边有没有东西；没有时不能给一个空的，iPhone 会照样垫一块玻璃。 */
     const furnished = computed(
-        () => props.steps.length > 0 || (props.tools ?? []).length > 0 || last(),
+        () =>
+            props.steps.length > 0 ||
+            props.refresh !== undefined ||
+            (props.tools ?? []).length > 0 ||
+            last(),
     );
     const lead = followFocus(() => props.top === true);
     return (
@@ -104,6 +110,9 @@ export function Frame(props: {
                 SYSTEM_HEADER && !props.bare && furnished() ? (
                     <View class="flex-row items-center gap-1">
                         <Steps steps={props.steps} host={props.host} />
+                        <If when={props.refresh}>
+                            {(refresh) => <Refresh refresh={refresh()} host={props.host} framed />}
+                        </If>
                         <Tools tools={props.tools ?? []} />
                         <If when={last()}>
                             <IconButton icon="fold" label="收起" onPress={fold} />
@@ -123,6 +132,9 @@ export function Frame(props: {
                             back={lead}
                         >
                             <Steps steps={props.steps} host={props.host} />
+                            <If when={props.refresh}>
+                                {(refresh) => <Refresh refresh={refresh()} host={props.host} />}
+                            </If>
                         </Bar>
                     </If>
                 )

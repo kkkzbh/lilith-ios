@@ -33,11 +33,9 @@ import { previewOf } from '../bot/downloads';
 import { today } from '../bot/clock';
 import { clockOf, type Row, timeLabel } from '../bot/rows';
 import { toggleVoice, voiceOf } from '../bot/voice';
-import { roomForSide } from '../pages/side';
 import { openScreen } from '../routes';
 import { type Action, Actions } from '../ui/actions';
 import { Bubble } from '../ui/bubble';
-import { copy, justCopied } from '../ui/copied';
 import { HOVER } from '../ui/hover';
 import { Icon } from '../ui/icon';
 import { FADE, GROW, rise } from '../ui/motion';
@@ -46,10 +44,12 @@ import { Attachments } from './attachments';
 import { Card, Choice } from './card';
 import { FileActions } from './file-actions';
 import { foundIn } from './find';
-import { COLUMN, COLUMN_WIDTH, isFlying, landingReady } from './flight';
+import { COLUMN, isFlying, landingReady } from './flight';
 import { FromQQ } from './from-qq';
 import { isMarked, Markdown } from './markdown';
+import { Glow, Quote } from './reply';
 import { selectIn } from './select-text';
+import { lineOf, pointing, Reactions, Tools } from './tools';
 import { Written } from './written';
 
 type Of = { item: () => AppItem };
@@ -98,6 +98,11 @@ export function Message(props: { row: () => Row }) {
         });
     });
     let row: ViewRef | undefined;
+    let box: ViewRef | undefined;
+    /** 卡片和选项自己就是拿来点的，旁边不放东西。 */
+    const plain = () => shape() !== 'card' && shape() !== 'choice';
+    effect(() => lineOf(id(), () => row));
+    const touch = pointing(item, () => (plain() ? [box, row] : [undefined, undefined]));
     return (
         <View ref={row} class={COLUMN} style={{ paddingTop: props.row().first ? 24 : 12 }}>
             <If when={props.row().timed}>
@@ -122,7 +127,12 @@ export function Message(props: { row: () => Row }) {
                             ...motion.style,
                         }}
                     >
-                        <View class={item().card ? 'w-full' : 'max-w-full'}>
+                        <View
+                            ref={box}
+                            {...touch}
+                            focusable={platform.desktop && plain()}
+                            class={`rounded-[16px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${item().card ? 'w-full' : 'max-w-full'}`}
+                        >
                             {shape() === 'text' ? (
                                 <Words item={item} />
                             ) : shape() === 'voice' ? (
@@ -138,10 +148,15 @@ export function Message(props: { row: () => Row }) {
                             <If when={shape() !== 'text' && shape() !== 'choice'}>
                                 <FromQQ item={item} />
                             </If>
+                            <If when={plain()}>
+                                <Glow item={item} />
+                                <Tools item={item} />
+                            </If>
                         </View>
+                        <Reactions item={item} />
                         <Caption item={item} />
                     </View>
-                    {/* 复制图标伸到这一截里，它不接鼠标，图标才点得到 */}
+                    {/* 旁边的一小条伸到这一截里，它不接鼠标，按钮才点得到 */}
                     <If when={gapOf(item())}>
                         {(gap) => (
                             <View class={`shrink-0 ${gap()}`} style={{ pointerEvents: 'none' }} />
@@ -236,48 +251,6 @@ function Step(props: { label: string; onPress: () => void }) {
     );
 }
 
-/** 图标连着它四周能点的地方多宽，正好是一行字的气泡里除去上下的高。 */
-const MARK = 34;
-/** 自己的消息靠着这一栏的右边，外面还放得下图标、又不挨着滚动条。 */
-const roomOutside = computed(
-    () => room().width - (look() === 'window' ? roomForSide() : 0) >= COLUMN_WIDTH + 2 * (MARK + 8),
-);
-
-/**
- * 鼠标指着气泡时，它右边的复制图标，和最后一行字一样高；右边放不下时在左边。一直放着、只是看不见，指着时由系统那边
- * 显示，不经过这里的代码。手机上没有鼠标，不建，复制在按住弹出的菜单里。
- */
-function CopyMark(props: Of) {
-    if (!platform.desktop) return null;
-    const done = () => justCopied(props.item().id);
-    const onLeft = () => props.item().side === 'mine' && !roomOutside();
-    return (
-        <If when={props.item().text}>
-            {/* 和气泡一样高，鼠标从哪一行挪过来都不会中途离开 */}
-            <View
-                class={`absolute top-0 bottom-0 justify-end pb-[5px] ${onLeft() ? 'right-full' : 'left-full'}`}
-            >
-                <Press
-                    inset
-                    accessibilityLabel={done() ? '已复制' : '复制整条'}
-                    onPress={() => void copy(props.item().text, props.item().id)}
-                    class={`group items-center justify-center opacity-0 transition-opacity duration-150 group-hover/bubble:opacity-100 focus-visible:opacity-100 ${
-                        // 没有底、直接浮在桌面上时，和时间一样垫一块
-                        look() === 'bubbles' ? 'rounded-full bg-card' : 'rounded-[10px]'
-                    }`}
-                    style={{ width: MARK, height: MARK }}
-                >
-                    <Icon
-                        name={done() ? 'check' : 'copy'}
-                        size={16}
-                        class="tint-muted-foreground group-hover:tint-foreground"
-                    />
-                </Press>
-            </View>
-        </If>
-    );
-}
-
 /** 按住、点右键整条消息能做的事。 */
 function MessageActions(props: Of & { children: () => JSX.Element }) {
     const actions = (): Action[] => {
@@ -286,7 +259,7 @@ function MessageActions(props: Of & { children: () => JSX.Element }) {
             ...(failureOf(id) !== null
                 ? [{ label: '重发', icon: 'again' as const, run: () => resend(id) }]
                 : []),
-            // 电脑上直接用鼠标选，整条复制用气泡旁边的图标
+            // 电脑上直接用鼠标选，整条复制用消息旁边的按钮
             ...(text && !platform.desktop
                 ? [
                       {
@@ -337,8 +310,8 @@ function Words(props: Of) {
                     </If>
                 )}
             />
-            <If when={props.item().text}>
-                {(text) => (
+            <If when={props.item().text || props.item().quoted}>
+                {() => (
                     // 手机上菜单自己有一层，不给它定个宽，一长串不断的字符会把它撑出去
                     <View class="max-w-full">
                         <MessageActions item={props.item}>
@@ -347,24 +320,29 @@ function Words(props: Of) {
                                     tone={mine() ? 'mine' : 'theirs'}
                                     hidden={isFlying(props.item().id)}
                                     onSize={(size) => landingReady(props.item().id, size)}
-                                    beside={<CopyMark item={props.item} />}
                                     class={`pt-[8.5px] pr-[12.5px] pb-[7.5px] pl-[15.5px] ${
                                         props.item().state === 'unread' ? 'opacity-55' : ''
                                     }`}
                                 >
+                                    <If when={props.item().quoted}>
+                                        {(quoted) => <Quote of={quoted()} mine={mine()} />}
+                                    </If>
                                     <If
                                         when={marked()}
                                         else={
                                             <Written
                                                 id={props.item().id}
-                                                text={text()}
+                                                text={props.item().text}
                                                 class={look()}
                                                 // 她说的多，不每句都念名字
                                                 by={mine() ? '我' : undefined}
                                             />
                                         }
                                     >
-                                        <Markdown text={text()} marks={foundIn(props.item().id)} />
+                                        <Markdown
+                                            text={props.item().text}
+                                            marks={foundIn(props.item().id)}
+                                        />
                                     </If>
                                 </Bubble>
                             )}
@@ -383,7 +361,7 @@ function Voice(props: Of) {
     return (
         <MessageActions item={props.item}>
             {() => (
-                <Bubble tone="theirs" beside={<CopyMark item={props.item} />}>
+                <Bubble tone="theirs">
                     <Press
                         accessibilityLabel={`${on() ? '停下' : '播放'}语音：${props.item().text}`}
                         onPress={() => void toggleVoice(props.item())}

@@ -21,7 +21,7 @@ import {
     windowSize,
 } from 'nsh';
 import { NavPage } from 'nsh/base';
-import type { AppButton, AppTile } from '../../../src/host/app/contract';
+import type { AppButton, AppRefresh, AppTile } from '../../../src/host/app/contract';
 import { Entries } from '../blocks/tiles';
 import type { BlockHost } from '../blocks/blocks';
 import { pageAt } from '../bot/screens';
@@ -48,6 +48,7 @@ import { Press } from '../ui/press';
 import { Bar, followFocus, Steps, UPRIGHT } from './frame';
 import { General } from './general-page';
 import { Missed } from './missed';
+import { Refresh } from './refresh';
 import { Column, NONE, opened } from './screen-page';
 import type { Sheet } from './sheet';
 
@@ -286,6 +287,7 @@ export function SettingsLayer(props: { still: boolean; children: JSX.Element }) 
 export function SettingsFrame(props: {
     title: string;
     steps: readonly AppButton[];
+    refresh?: AppRefresh;
     host: BlockHost;
     first: boolean;
     top: boolean;
@@ -321,6 +323,9 @@ export function SettingsFrame(props: {
                             {props.title}
                         </Text>
                         <Steps steps={props.steps} host={props.host} />
+                        <If when={props.refresh}>
+                            {(refresh) => <Refresh refresh={refresh()} host={props.host} />}
+                        </If>
                     </TopRow>
                 </View>
                 <View class="flex-1" style={rise.style}>

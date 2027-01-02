@@ -33,6 +33,7 @@ import { Avatar, Grid } from './grid';
 import type { PartProps, Place } from './place';
 import { Near, Progress } from './progress';
 import { Seen } from './seen';
+import { QuotaLine } from '../ui/quota';
 import { noteOf, Nothing, spotOf, Tap } from './tap';
 import { GROUNDS, WORDS } from './tones';
 
@@ -64,6 +65,7 @@ export function Rows(props: PartProps<'rows'> & { draw: Draw }) {
     const gridTop = () => (props.block().search ? '' : framed ? 'pt-[14px]' : 'pt-[10px]');
     const line = (row: () => AppRow, index: () => number) => (
         <Row
+            block={props.block()}
             row={row()}
             index={index()}
             count={found().length}
@@ -150,6 +152,8 @@ function steady(rows: () => readonly AppRow[]): () => readonly AppRow[] {
 }
 
 function Row(props: {
+    /** 所在的那一串。 */
+    block: Extract<AppBlock, { readonly kind: 'rows' }>;
     row: AppRow;
     index: number;
     count: number;
@@ -168,17 +172,26 @@ function Row(props: {
         if (turned && turned.from === fold) return turned.open;
         return fold === 'open' || desk.host.row === id;
     };
+    /** 展开或者收起；同时只展开一行的，别的都收起来。 */
+    const turn = (open: boolean) => {
+        const { rows, single } = props.block;
+        const turned = open && single ? rows : [props.row];
+        desk.turned.update((all) => ({
+            ...all,
+            ...Object.fromEntries(
+                turned.map((row) => [
+                    spotOf(props.at, row),
+                    { from: row.fold, open: open && row.id === props.row.id },
+                ]),
+            ),
+        }));
+    };
     const press = () => {
-        const { fold: from, page, within, act, id } = props.row;
+        const { page, within, act, id } = props.row;
         if (within !== undefined) return desk.host.go(within, { card: true, row: id });
         if (page === undefined) return void desk.run(spot(), id, act!, () => []);
         if (!folds()) return desk.host.go(page);
-        const to = { from, open: !open() };
-        desk.turned.update((all) => ({ ...all, [spot()]: to }));
-    };
-    const close = () => {
-        const { fold: from } = untracked(() => props.row);
-        desk.turned.update((all) => ({ ...all, [spot()]: { from, open: false } }));
+        turn(!open());
     };
     /** 点不开的没有别处能看全，就都写出来；几条合成的，展开以后下面有每一条。0 是不限。 */
     const lines = () => (props.row.page && (!open() || props.row.count) ? 1 : 0);
@@ -187,14 +200,17 @@ function Row(props: {
         if (progress !== undefined) return 'progress';
         return when !== undefined ? 'near' : 'plain';
     };
+    /** 展开的内容和这一行连成一片，用来添加的那一行除外。 */
+    const plainly = () => props.block.single === true && !props.row.adds;
     return (
         <Unfolding
             page={open() ? props.row.page! : null}
             at={props.at}
             row={props.row}
-            inset={INSETS[look()]}
+            inset={plainly() ? SINGLE_INSET : INSETS[look()]}
+            plain={plainly()}
             draw={props.draw}
-            onClose={close}
+            onClose={() => turn(false)}
         >
             <Tap
                 row={props.row}
@@ -231,7 +247,13 @@ function Row(props: {
                             </Text>
                         </If>
                         <If when={look() === 'plain'}>
-                            <Plain row={props.row} at={props.at} open={open()} lines={lines()} />
+                            <Plain
+                                row={props.row}
+                                at={props.at}
+                                open={open()}
+                                lines={lines()}
+                                heavy={props.block.single === true}
+                            />
                         </If>
                     </>
                 )}
@@ -245,6 +267,8 @@ function Row(props: {
 type Look = 'progress' | 'near' | 'plain';
 /** 展开的内容左边让出多少，和这一行的字对齐；平常的行自己留空。 */
 const INSETS: Readonly<Record<Look, number>> = { progress: 38, near: 94, plain: 0 };
+/** 同时只展开一行的，和图标后面的字对齐。 */
+const SINGLE_INSET = 48;
 
 const wordsOf = ({ tone }: AppRow) =>
     tone === 'muted' ? 'text-secondary-foreground' : 'text-foreground';
@@ -299,7 +323,14 @@ function Working(props: { row: AppRow; open: boolean }) {
 const [TEXTS_PAD, TEXTS_LINE] = [14, 20];
 
 /** 平常的一行：时刻、图标或者图片，标题和下面的小字，行尾的几个字。 */
-function Plain(props: { row: AppRow; at: Place; open: boolean; lines: number }) {
+function Plain(props: {
+    row: AppRow;
+    at: Place;
+    open: boolean;
+    lines: number;
+    /** 名字写得重一些。 */
+    heavy: boolean;
+}) {
     const adds = () => addsOne(props.row);
     /** 对着第一行的那几样有多高；不是几条各占一行的，在整行里居中。 */
     const first = () =>
@@ -350,7 +381,7 @@ function Plain(props: { row: AppRow; at: Place; open: boolean; lines: number }) 
                     when={props.row.texts}
                     else={
                         <Text
-                            class={`${titleOf(props.row)} ${adds() ? 'text-primary-strong' : wordsOf(props.row)}`}
+                            class={`${titleOf(props.row)} ${props.heavy ? 'font-semibold' : ''} ${adds() ? 'text-primary-strong' : wordsOf(props.row)}`}
                             style={{ numberOfLines: props.lines }}
                         >
                             {props.row.title}
@@ -399,7 +430,13 @@ function Plain(props: { row: AppRow; at: Place; open: boolean; lines: number }) 
                     )}
                 </If>
             </View>
-            <View class="max-w-[45%] flex-row items-center gap-2 pr-[14px]" style={first()}>
+            <View
+                class={`flex-row items-center gap-2 pr-[14px] ${props.row.quota ? 'shrink-0' : 'max-w-[45%]'}`}
+                style={first()}
+            >
+                <If when={props.row.quota}>
+                    {(quota) => <QuotaLine quota={quota()} class="pr-1" />}
+                </If>
                 <If when={props.row.count}>
                     {(count) => (
                         // 暗色里和鼠标指着的那一行同色，所以用半透明的，叠在哪种底上都看得出
@@ -503,6 +540,8 @@ function Unfolding(props: {
     row: AppRow;
     at: Place;
     inset: number;
+    /** 不另垫一层底色。 */
+    plain: boolean;
     draw: Draw;
     onClose: () => void;
     children: JSX.Element;
@@ -531,6 +570,7 @@ function Unfolding(props: {
                             adds={props.row.adds === true}
                             at={props.at}
                             inset={props.inset}
+                            plain={props.plain}
                             draw={props.draw}
                             onClose={props.onClose}
                             onReady={(now) => ready.set(now)}
@@ -552,6 +592,7 @@ function Unfolded(props: {
     adds: boolean;
     at: Place;
     inset: number;
+    plain: boolean;
     draw: Draw;
     onClose: () => void;
     onReady: (ready: boolean) => void;
@@ -594,7 +635,9 @@ function Unfolded(props: {
         <View
             class={
                 inset > 0
-                    ? 'bg-muted pt-[10px] pr-4 pb-[14px]'
+                    ? untracked(() => props.plain)
+                        ? 'pr-[18px] pb-[10px]'
+                        : 'bg-muted pt-[10px] pr-4 pb-[14px]'
                     : adds
                       ? ''
                       : 'border-t border-border'

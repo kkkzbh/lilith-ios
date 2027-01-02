@@ -42,6 +42,7 @@ import { room } from '../place';
 import { mood } from '../portrait/live';
 import { headroom } from '../ui/top-row';
 import { Face } from '../ui/portrait';
+import { countTouch } from '../ui/touched';
 import { addressSheet } from './address-page';
 import { ChatPage } from './chat-page';
 import { FilePage } from './file-page';
@@ -136,7 +137,8 @@ export function Shell() {
     const follow = (mine: (route: Route) => boolean) => (event: { routes: readonly Route[] }) =>
         closePages(...openPages().filter((route) => mine(route) && !event.routes.includes(route)));
     const page = (route: SideRoute, first: () => boolean) => {
-        const { title, back, steps, tools, retreat, bare, host, body } = sheets.get(route)!;
+        const { title, back, steps, tools, refresh, retreat, bare, host, body } =
+            sheets.get(route)!;
         if (isSettings(route)) {
             return <SettingsPage top={topPage() === route}>{body}</SettingsPage>;
         }
@@ -146,6 +148,7 @@ export function Shell() {
                 back={back?.()}
                 steps={steps()}
                 tools={tools?.()}
+                refresh={refresh?.()}
                 retreat={retreat?.()}
                 bare={bare}
                 host={host}
@@ -160,11 +163,12 @@ export function Shell() {
         );
     };
     const settingsPage = (route: SideRoute, first: () => boolean) => {
-        const { title, steps, host, body } = sheets.get(route)!;
+        const { title, steps, refresh, host, body } = sheets.get(route)!;
         return (
             <SettingsFrame
                 title={title()}
                 steps={steps()}
+                refresh={refresh?.()}
                 host={host}
                 first={first()}
                 top={topPage() === route}
@@ -202,7 +206,7 @@ export function Shell() {
         </SettingsLayer>
     );
     return (
-        <View class="flex-1">
+        <View class="flex-1" onTouchStart={countTouch}>
             <Each of={[...sidePages(), ...settingsPages().filter(isSide)]}>
                 {(item) => {
                     const route = untracked(item);

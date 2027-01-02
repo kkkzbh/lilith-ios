@@ -70,6 +70,7 @@ export function screenSheet(route: ScreenRoute): Sheet {
         back: () => page.screen()?.title,
         steps: () => (editing() ? NONE : steps().filter(({ icon }) => icon === undefined)),
         tools: () => (headed(page.screen()) ? [] : tools()),
+        refresh: () => page.screen()?.refresh,
         retreat: () => (editing() ? stop : undefined),
         host,
         body: (

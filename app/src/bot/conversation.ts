@@ -1,5 +1,5 @@
 /** 手机上存着的对话，和收到推送之后怎么变。只有纯函数。 */
-import type { AppItem, AppPage, AppUpdate } from '../../../src/host/app/contract';
+import type { AppItem, AppPage, AppReaction, AppUpdate } from '../../../src/host/app/contract';
 
 /** 手机上存着的对话。 */
 export interface Conversation {
@@ -70,4 +70,21 @@ function merged(
     // 多半是接在最后，本来就有序，不用排
     const ordered = all.every((item, index) => index === 0 || all[index - 1]!.seq < item.seq);
     return ordered ? all : all.sort((left, right) => left.seq - right.seq);
+}
+
+/** 自己贴上或者撤掉一个以后的表情；别人贴的不动。 */
+export function reacted(
+    before: readonly AppReaction[],
+    emoji: string,
+    on: boolean,
+): readonly AppReaction[] {
+    const mine = { side: 'mine', name: '我' } as const;
+    const known = before.some((one) => one.emoji === emoji);
+    return (known ? before : [...before, { emoji, by: [] }])
+        .map((one) => {
+            if (one.emoji !== emoji) return one;
+            const others = one.by.filter(({ side }) => side !== 'mine');
+            return { emoji, by: on ? [...others, mine] : others };
+        })
+        .filter(({ by }) => by.length > 0);
 }

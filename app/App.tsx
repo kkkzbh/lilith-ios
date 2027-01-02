@@ -14,6 +14,7 @@ import { startPortrait } from './src/portrait/live';
 import { dockDrawn } from './src/chat/dock';
 import { Upright } from './src/pages/frame';
 import { startInvitations } from './src/pages/invited';
+import { startUpdates } from './src/update';
 import { followAddress } from './src/pages/where';
 import { LockedPage, WaitingPage } from './src/pages/locked-page';
 import { PairBrowserPage } from './src/pages/pair-browser';
@@ -84,6 +85,7 @@ mount(() => {
     startHer();
     startNotices();
     startInvitations(show);
+    startUpdates();
     followAddress();
     followZoom();
     Application.on('reopen', show);
