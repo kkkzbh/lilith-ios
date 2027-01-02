@@ -25,6 +25,7 @@ import type {
 } from '../../../src/host/app/contract';
 import { type BlockHost, deskOf } from '../blocks/desk';
 import { Failure } from '../blocks/failure';
+import { MeterRow } from '../blocks/meters';
 import { picking, Whole } from '../blocks/pick';
 import { Brand } from '../ui/brand';
 import { browse } from '../ui/browse';
@@ -33,6 +34,8 @@ import { HOVER } from '../ui/hover';
 import { Icon } from '../ui/icon';
 import { ENLARGE, REVEAL, TICK } from '../ui/motion';
 import { Press } from '../ui/press';
+import { Battery, Count, QuotaLine, QuotaState } from '../ui/quota';
+import { Refresh } from './refresh';
 
 /** 菜单多宽。 */
 const WIDTH = 290;
@@ -48,7 +51,12 @@ const SHORT = 5;
 /** 一处用途正在做的事按这个名字存。 */
 const blockOf = ({ act }: AppModelUse) => act;
 
-export function ModelMenu(props: { block: AppModels; host: BlockHost }) {
+/** `opener` 收到从别处打开这张菜单的办法。 */
+export function ModelMenu(props: {
+    block: AppModels;
+    host: BlockHost;
+    opener: (open: () => void) => void;
+}) {
     const desk = deskOf(props.host);
     const open = signal(false);
     /** 菜单的上边在窗口里的哪里，和系统说下面还有多高。 */
@@ -118,10 +126,12 @@ export function ModelMenu(props: { block: AppModels; host: BlockHost }) {
             open.set(true);
         });
     };
-    const add = () => {
+    const leave = (page: string) => {
         open.set(false);
-        props.host.go(props.block.add.page);
+        props.host.go(page);
     };
+    const press = () => (none() ? leave(props.block.add.page) : start());
+    untracked(() => props.opener)(press);
     /** 换成全部模型，或者退回来；菜单的大小跟着变过去。 */
     const find = (act: string | null) => {
         sheet?.animateLayout(ENLARGE);
@@ -168,6 +178,23 @@ export function ModelMenu(props: { block: AppModels; host: BlockHost }) {
                 inset={own.inset}
                 onPress={() => find(own.use.act)}
             />
+            <If when={own.use.effort}>
+                {(effort) => (
+                    <Efforts
+                        name={own.use.name}
+                        effort={effort()}
+                        now={
+                            effort().options.find((one) => desk.working(blockOf(own.use), one)) ??
+                            effort().picked
+                        }
+                        inset={own.inset}
+                        disabled={desk.busy()}
+                        onPick={(value) =>
+                            void desk.run(blockOf(own.use), value, effort().act, () => [value])
+                        }
+                    />
+                )}
+            </If>
         </View>
     );
     return (
@@ -175,8 +202,7 @@ export function ModelMenu(props: { block: AppModels; host: BlockHost }) {
             <Popover
                 open={open()}
                 onOpenChange={(event) => {
-                    if (none()) add();
-                    else if (event.open) start();
+                    if (event.open) press();
                     else open.set(false);
                 }}
                 closeOnEscape={finding() === null}
@@ -240,6 +266,19 @@ export function ModelMenu(props: { block: AppModels; host: BlockHost }) {
                                                 </Text>
                                             </Press>
                                         </View>
+                                    )}
+                                </If>
+                                <If when={props.block.plan ? undefined : props.block.quota}>
+                                    {(quota) => <Detail quota={quota()} host={props.host} />}
+                                </If>
+                                <If when={props.block.quotas}>
+                                    {(all) => (
+                                        <Line
+                                            label={all().label}
+                                            spoken={all().label}
+                                            inset={false}
+                                            onPress={() => leave(all().page)}
+                                        />
                                     )}
                                 </If>
                                 <Collapsible
@@ -313,6 +352,68 @@ export function ModelMenu(props: { block: AppModels; host: BlockHost }) {
                     <Text class="text-right text-[13px] leading-[19px] text-destructive">
                         {why()}
                     </Text>
+                )}
+            </If>
+        </View>
+    );
+}
+
+/** 主模型那个连接还剩多少：余额一行，套餐的几个窗口各一行，查不到的写这个月的用量。 */
+function Detail(props: { quota: NonNullable<AppModels['quota']>; host: BlockHost }) {
+    const now = () => props.quota.now;
+    const again = () => (
+        <If when={props.quota.refresh}>
+            {(refresh) => <Refresh refresh={refresh()} host={props.host} />}
+        </If>
+    );
+    return (
+        <View class="border-t border-border">
+            <If when={now().kind === 'balance'}>
+                <View class="min-h-[42px] flex-row items-center gap-2 px-[14px]">
+                    <View role="image" accessibilityLabel="余额">
+                        <Icon name="wallet" size={18} />
+                    </View>
+                    <View class="flex-1" />
+                    <QuotaLine quota={{ ...now(), busy: undefined }} />
+                    {again()}
+                </View>
+            </If>
+            <If when={now().kind === 'plan'}>
+                <View class="px-[14px] pt-1 pb-2">
+                    <View class="h-9 flex-row items-center gap-2">
+                        <If when={now().left !== undefined}>
+                            <Battery
+                                left={now().left ?? 0}
+                                ink={now().low ? 'warning' : 'foreground'}
+                            />
+                        </If>
+                        <QuotaState quota={now()} timed />
+                        <View class="flex-1" />
+                        {again()}
+                    </View>
+                    <Each of={props.quota.meters ?? []} key={({ label }) => label}>
+                        {(meter) => <MeterRow meter={meter()} />}
+                    </Each>
+                </View>
+            </If>
+            <If when={now().used}>
+                {(used) => (
+                    <View class="min-h-[42px] flex-row items-center gap-2 px-[14px]">
+                        <Text class="flex-1 text-[14px] leading-[21px] text-foreground">本月</Text>
+                        <Count icon="arrowUp" label="读" text={used().read} />
+                        <Count icon="arrowDown" label="写" text={used().wrote} />
+                        <If when={props.quota.bill}>
+                            {(bill) => (
+                                <View class="-mr-2">
+                                    <IconButton
+                                        icon="outward"
+                                        label={bill().label}
+                                        onPress={() => browse(bill().url)}
+                                    />
+                                </View>
+                            )}
+                        </If>
+                    </View>
                 )}
             </If>
         </View>
@@ -393,6 +494,58 @@ function Finder(props: {
                 </Text>
             </View>
             <Whole picks={{ ...picks, press }} height={props.height} />
+        </View>
+    );
+}
+
+/** 思考挡位：一行里几档并排，点一档就换。 */
+function Efforts(props: {
+    name: string;
+    effort: NonNullable<AppModelUse['effort']>;
+    now: string;
+    inset: boolean;
+    disabled: boolean;
+    onPick: (value: string) => void;
+}) {
+    return (
+        <View
+            class={`h-[42px] flex-row items-center pr-2 ${
+                props.inset ? 'pl-[54px]' : 'border-t border-border pl-[14px]'
+            }`}
+        >
+            <Text class="flex-1 text-[14px] leading-[21px] text-secondary-foreground">思考</Text>
+            <View
+                role="radiogroup"
+                accessibilityLabel={`${props.name}，思考`}
+                class="flex-row items-center"
+            >
+                <Each of={props.effort.options} key={(value) => value}>
+                    {(value) => (
+                        <Press
+                            role="radio"
+                            accessibilityLabel={`思考 ${value()}`}
+                            accessibilityState={{ checked: props.now === value() }}
+                            disabled={props.disabled}
+                            onPress={() => {
+                                if (props.now !== value()) props.onPick(value());
+                            }}
+                            class={`h-7 justify-center rounded-[8px] px-[9px] active:bg-muted ${
+                                props.now === value() ? 'bg-accent' : HOVER
+                            }`}
+                        >
+                            <Text
+                                class={`text-[13px] leading-[19px] ${
+                                    props.now === value()
+                                        ? 'font-semibold text-foreground'
+                                        : 'text-secondary-foreground'
+                                }`}
+                            >
+                                {value()}
+                            </Text>
+                        </Press>
+                    )}
+                </Each>
+            </View>
         </View>
     );
 }

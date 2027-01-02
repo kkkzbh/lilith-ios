@@ -112,8 +112,9 @@ test('用键盘换了页，焦点跟到标题栏上，回车就能退回来', as
         for (const key of keys) await app.keyboard.press(key);
         await settle(app);
     };
-    // 从输入框往后：发送、两句话旁边的复制、对话里的提醒、头像
-    await press('Tab', 'Tab', 'Tab', 'Tab', 'Tab', 'Enter');
+    // 从输入框往后：发送、两句话和各自旁边的一小条、对话里的提醒、头像
+    for (let stop = 0; stop < 7; stop += 1) await press('Tab');
+    await press('Enter');
     expect(app.shows('text:喜欢喝水')).toBe(true);
     await press('Enter');
     expect(talk(app)).toBe(1200);

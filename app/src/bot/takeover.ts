@@ -10,8 +10,13 @@ import { type Bot, BotError, reasonOf, UNREACHABLE } from './client';
 /** 断了隔这么久再连（毫秒）。 */
 const AGAIN_MS = 1_000;
 
-export const pagesOf = async (bot: Bot): Promise<readonly TakeoverPage[]> =>
-    (await bot.get<{ pages: readonly TakeoverPage[] }>('/takeover/pages')).pages;
+/** 提出请求 `ask` 的任务打开着的标签页。 */
+export const pagesOf = async (bot: Bot, ask: string): Promise<readonly TakeoverPage[]> =>
+    (
+        await bot.get<{ pages: readonly TakeoverPage[] }>(
+            `/takeover/pages?ask=${encodeURIComponent(ask)}`,
+        )
+    ).pages;
 
 export interface Watching {
     /** 最近的一帧和它前面的一帧；还没有时为 null。 */

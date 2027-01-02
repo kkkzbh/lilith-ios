@@ -3,7 +3,8 @@ import './App';
 import { effect, mount, Text, View } from 'nsh';
 import { Window } from 'nsh/desktop';
 import { feet, figureSrc, known, posture } from './src/figure/desktop';
-import { dropped, lifted } from './src/figure/her';
+import { dropped, lifted, trinkets } from './src/figure/her';
+import { homeFigure } from './src/portrait/live';
 import { place } from './src/place';
 
 const spots = {
@@ -28,6 +29,8 @@ mount(() => {
             {() => (
                 <View>
                     <Text testID="pose">{posture()}</Text>
+                    {/* 测试读不到交给画她的那一头的属性 */}
+                    <Text testID="worn">{homeFigure() ? trinkets().join() : ''}</Text>
                     <Text onPress={lifted}>拎起来</Text>
                     <Text
                         onPress={() => {

@@ -67,7 +67,10 @@ export function TakeoverPage(props: Omit<TakeoverRoute, 'page'>) {
     const missing = signal<string | null>(null);
     const find = () => {
         missing.set(null);
-        pagesOf(connected()).then(
+        pagesOf(
+            connected(),
+            untracked(() => props.ask),
+        ).then(
             (found) =>
                 batch(() => {
                     tabs.set(found);

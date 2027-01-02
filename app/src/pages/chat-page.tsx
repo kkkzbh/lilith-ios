@@ -27,6 +27,7 @@ import { Message } from '../chat/message';
 import { COLUMN, Flights, FOOT, SIDE } from '../chat/flight';
 import { usePeek } from '../chat/peek';
 import { PeekFigure } from '../chat/peek-figure';
+import { visited } from '../chat/reply';
 import { SelectText } from '../chat/select-text';
 import { followTurns } from '../chat/turns';
 import { look } from '../place';
@@ -88,6 +89,14 @@ export function ChatPage() {
         room += by;
         if (by !== 0 && atEnd) void slide.play(makeRoom(by));
     });
+    // 停在底部时，最后几条的下面多出一行表情，也留在底部；列表自己只跟着新来的走
+    const marked = computed(() => rows().filter(({ item }) => item.reactions?.length).length);
+    let marks = untracked(marked);
+    effect(() => {
+        const more = marked() > marks;
+        marks = marked();
+        if (more && atEnd) list?.scrollToEnd({ animated: true });
+    });
     /** 翻一屏，留一点接得上：顶上被头像盖着的那一段下一屏还看得到。 */
     const turn = (by: 1 | -1) => {
         const y = at.y + by * (at.screen - dockRoom());
@@ -97,12 +106,14 @@ export function ChatPage() {
     effect(() => {
         if (platform.desktop && chatShown()) keymap.bind({ 'mod+f': openFind }, { when: 'always' });
     });
-    // 找到的那一处可能在很远的地方，先到那一条，再由它自己露出那一处
-    effect(() => {
-        const spot = goal();
-        const index = untracked(rows).findIndex(({ item }) => item.id === spot?.id);
-        if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
-    });
+    // 找到的那一处可能在很远的地方，先到那一条，再由它自己露出那一处；点了回复的是哪一条，也去那里
+    for (const sought of [goal, visited]) {
+        effect(() => {
+            const spot = sought();
+            const index = untracked(rows).findIndex(({ item }) => item.id === spot?.id);
+            if (index >= 0) list?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
+        });
+    }
     let page: ViewRef | undefined;
     // 电脑上来到对话就能打字；光标已经在卡片的哪一格里时不抢。手机上不做，键盘会自己弹出来
     let writing = false;

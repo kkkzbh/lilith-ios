@@ -44,6 +44,8 @@ export type SideRoute = ScreenRoute | InlineRoute | AddressRoute;
 /** 接管 Bot 的浏览器。 */
 export interface TakeoverRoute {
     readonly page: 'takeover';
+    /** 哪个请求，见 `AppBlock` 的 `takeover`。 */
+    readonly ask: string;
     /** 操作完了要做的事，交给谁做。 */
     readonly done: string;
     readonly host: BlockHost;
@@ -280,9 +282,9 @@ export function openHtml(title: string, html: string): void {
     push({ page: 'html', title, html });
 }
 
-/** 打开接管窗口，`done` 和 `host` 见 {@link TakeoverRoute}。 */
-export function openTakeover(done: string, host: BlockHost): void {
-    push({ page: 'takeover', done, host });
+/** 打开接管窗口，`ask`、`done` 和 `host` 见 {@link TakeoverRoute}。 */
+export function openTakeover(ask: string, done: string, host: BlockHost): void {
+    push({ page: 'takeover', ask, done, host });
 }
 
 /** 放大看图片，先看第 `index` 张。 */

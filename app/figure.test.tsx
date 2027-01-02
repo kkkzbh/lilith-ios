@@ -142,6 +142,7 @@ const LIFE = { looks: {}, lines: {}, topics: [], trinkets: {} };
 const portrait = {
     figure: `${skin}figure.bin`,
     desktop: `${skin}desktop.bin`,
+    dressed: null,
     script: `${skin}script.json`,
     life: `${skin}life.json`,
 };

@@ -37,8 +37,11 @@
  *   离开前对话到哪一条了，`origin` 是那时的 {@link AppUpdate.origin}，和现在的不一样时从头算；`sent` 是那时还在送的
  *   消息的编号，用逗号隔开。`wait` 是等到有几句要提醒的再回答，做着的事都做完了、一直没有新的话时也回答；等的时候每隔
  *   一阵有一个空行，回答在最后一行。
- * - `POST /messages` `{ id, text, files, said? }`：发消息，`id` 由 App 生成，重发不会重复，返回 202 {@link AppAccepted}。
+ * - `POST /messages` `{ id, text, files, said?, quoted? }`：发消息，`id` 由 App 生成，重发不会重复，返回 202 {@link AppAccepted}。
  *   `text` 最长 {@link MESSAGE_CHARS}，再长的当文本文件带上。`said` 是她刚才在 App 里随口说的几句（见 {@link AppScript}），智能体自己还不知道。
+ *   `quoted` 是回复的那一条的 `seq`；是命令，或者没有那一条时不算。
+ * - `POST /reactions` `{ seq, emoji, on }`：在一条消息上贴一个表情，`on` 为 false 是撤掉，返回 {@link AppReacted}。智能体不会马上
+ *   回应，下次说话时才知道。
  * - `POST /stop`：停下正在回的这一次。
  * - `GET /screens/<页>`：一页的内容，返回 {@link AppScreen}。有哪些页由 Bot 给出，从 {@link AppAgent.home} 进去。
  * - `POST /act` `{ id, act, values, page?, boot? }`：做一件页面或卡片上能做的事。`act` 照 {@link AppStep} 里给的
@@ -75,7 +78,7 @@
  *   {@link AppPieces}。`GET /pieces/<编号>` 问收到哪里了。
  * - `GET /files/<id>`、`GET /files/<id>/preview`：原文件，和缩到适合手机看的图片；内容不会变。认得
  *   `Range`，一次要一段。
- * - `GET /takeover/pages`、`GET /takeover/stream?page=`、`POST /takeover/input` `{ page, inputs }`：接管 Bot 的浏览器，见
+ * - `GET /takeover/pages?ask=`、`GET /takeover/stream?page=`、`POST /takeover/input` `{ page, inputs }`：接管 Bot 的浏览器，见
  *   `takeover-routes.ts`；画面和输入的写法见 `view/takeover.ts`。
  * - `GET /avatar`：{@link AppAgent.avatar} 是自己放的图片时在这里。
  * - `GET /portrait/<版本>/<文件>`：皮肤里的素材，地址由 {@link AppAgent} 给；换了皮肤版本就变，内容不会变。
@@ -265,6 +268,11 @@ export interface AppPortrait {
     readonly figure: string;
     /** 站在桌面上的她的动作文件，电脑上的 App 才用；没有时为 null。 */
     readonly desktop: string | null;
+    /**
+     * 戴着配饰的静态图放在哪里，以 `/` 结尾；没有时为 null。每种搭配一张，和抠好的头像一样大，文件叫戴着的几件的名字，
+     * 排好序用 `+` 连起来，例如 `墨镜+贝雷帽.png`。
+     */
+    readonly dressed: string | null;
     /** 什么时候做什么、说什么，内容是 {@link AppScript}。 */
     readonly script: string;
     /** 她站在桌面上时平时说的话，内容是 {@link AppLife}；没有时为 null。 */
@@ -502,12 +510,37 @@ export interface AppItem {
     readonly state: 'unread' | 'running' | 'failed' | 'undelivered' | null;
     readonly choice?: AppPick;
     readonly card?: AppCard;
+    /** 回复的是哪一条。 */
+    readonly quoted?: AppQuoted;
+    /** 贴在上面的表情，按贴的先后。 */
+    readonly reactions?: readonly AppReaction[];
     /** 她看着游戏说的，已经出过声了：不用再念，也不用提醒。 */
     readonly spoken?: true;
     /** 对方发的是一条命令，用等宽字写。 */
     readonly command?: true;
     /** 点开看的页，见 {@link AppScreen}；没有时不能点。 */
     readonly page?: string;
+}
+
+/** 被回复的一条。 */
+export interface AppQuoted {
+    readonly seq: number;
+    readonly side: 'mine' | 'theirs';
+    /** 说的是什么，没有 Markdown 的记号，长的只有开头；图片这类写成 `[图片]`。 */
+    readonly text: string;
+}
+
+/** 贴着的一种表情。 */
+export interface AppReaction {
+    /** 一个 emoji；QQ 特有、没有对应 emoji 的写成 `[名字]`。 */
+    readonly emoji: string;
+    /** 谁贴的，按先后；`mine` 是用 App 的人自己，只有自己的能撤。 */
+    readonly by: readonly { readonly side: 'mine' | 'theirs' | 'other'; readonly name: string }[];
+}
+
+/** 贴了或者撤掉表情以后的那条消息。 */
+export interface AppReacted {
+    readonly item: AppItem;
 }
 
 /** 能用的命令，按功能分。 */
@@ -562,6 +595,8 @@ export interface AppScreen {
     readonly blocks: readonly AppBlock[];
     /** 标题旁边能做的事。 */
     readonly steps?: readonly AppButton[];
+    /** 写在标题那一行右边：这一页里的额度是什么时候查的，和再查一次。 */
+    readonly refresh?: AppRefresh;
     /** 更早的内容在哪一页，拉到底时接着读；没有更早的时省略。 */
     readonly more?: string;
     /** 只在 {@link AppActed.next} 里有：它自己的地址，App 照这个地址打开，内容跟着变，没有这一页了就自己收起。 */
@@ -598,17 +633,43 @@ export interface AppStamp {
     readonly tone?: AppTone;
 }
 
+/** 一个数，图标说明它是什么，例如用量里的读、写和缓存。 */
+export interface AppFigure {
+    /** 图标的名字，见 Bot 的 `view/glyphs.ts`；不认识的写 `label`。 */
+    readonly icon: string;
+    /** 数，例如 `27.4k`、`99%`。 */
+    readonly text: string;
+    /** 叫什么，例如 `缓存`。 */
+    readonly label: string;
+    /** 一句说明，例如 `读的里面命中了多少`。 */
+    readonly about: string;
+}
+
+/**
+ * 几个数排成一组，放不下时整组换行。带着它的地方，原来的字里也写着同样的数，给不认识它的 App 看；认识的画 `beside` 和
+ * `items`，不画原来的字。
+ */
+export interface AppFigures {
+    /** 排在前面的小字。 */
+    readonly beside: readonly string[];
+    readonly items: readonly AppFigure[];
+}
+
 /**
  * 页面或卡片上的一块。App 不认识的种类不画，并提醒该更新了。
  *
- * - `head`：这一页说的是什么，`facts` 是时间、用量这些小字；`id` 是编号，写前八位，点了复制整串；
+ * - `head`：这一页说的是什么，`facts` 是时间、用量这些小字，`figures` 替下它；`id` 是编号，写前八位，点了复制整串；
  * - `cell`：一格，`title` 写在它上面。有 `icon` 的，标题写在格子里的一条标题栏上，前面画图标，名字见
- *   {@link AppTile.icon}；`page` 是整张列表在哪一页，点标题栏就去。`busy` 是有事正在做，最下面一条往前走的斜纹；
+ *   {@link AppTile.icon}；`page` 是整张列表在哪一页，点标题栏就去。`busy` 是有事正在做，最下面一条往前走的斜纹。标题写在
+ *   格子上面的，`figures` 画在同一行的右边；
  * - `tiles`：并排的几格。`style`：`bar` 是首页最上面的一排图标，点了去那一页；`list` 是设置的分类，一行一个，图标后面
  *   写着名字和 `note`；省略时是平常的几格；
- * - `rows`：一行一件，像时刻表。`search` 是能按 `title` 和 `line` 检索，写着检索框里的提示；`grid` 是排成一格格的小图，
+ * - `edits`：一件东西的几项，点了就地改，没有保存按钮，见 {@link AppEdit}；
+ * - `meters`：套餐的几个窗口各还剩多少，画成几格电；
+ * - `rows`：一行一件，像时刻表。`single` 是同时只展开一行，展开的内容和这一行的字对齐；`search` 是能按 `title` 和 `line` 检索，写着检索框里的提示；`grid` 是排成一格格的小图，
  *   只画 `picture`，名字停着才看得到；
  * - `text`：一段字，照原样画，里面的符号和网址都不当格式。`big` 是这一格最要紧的一句，用大字；`mark` 画在字的前面；
+ *   `texts` 是挨着的几条，一条一段，`figures` 是一组数，都替下 `text`；`old` 是只给不认识 {@link AppFigures} 的 App 看的，认识的整块不画；
  * - `markdown`：带格式的字，只用在 Bot 自己写的内容和对方的记忆上，外来的字一律用 `text`；
  * - `say`：谁说的一句话，画成气泡，也照原样画；
  * - `code`：命令、代码这类照原样写的，`copy` 是给对方复制走的，例如兑换码；
@@ -616,7 +677,10 @@ export interface AppStamp {
  * - `choose`：先选一个，再出现它里面的内容，例如添加连接时选哪家服务。只在 App 里选，不告诉 Bot；
  * - `picture`：一张画好的图，例如二维码，`url` 可以是 `data:`；
  * - `link`：用浏览器打开的网页；
- * - `takeover`：打开接管窗口，看 Bot 浏览器的画面、替它操作，见 `takeover-routes.ts`；`act` 是操作完了。
+ * - `takeover`：打开接管窗口，看 Bot 浏览器的画面、替它操作，见 `takeover-routes.ts`；`ask` 是哪个请求，
+ *   `act` 是操作完了。
+ *
+ * `head`、`text` 和格子标题旁边的 `figures`，点了说每个数是什么。
  *
  * `text`、`say`、`code` 的 `fold`：超过五行先只露开头，点了再展开。
  */
@@ -626,6 +690,7 @@ export type AppBlock =
           readonly title: string;
           readonly stamp?: AppStamp;
           readonly facts: readonly string[];
+          readonly figures?: AppFigures;
           readonly id?: string;
       }
     | {
@@ -636,6 +701,7 @@ export type AppBlock =
           readonly icon?: string;
           readonly page?: string;
           readonly busy?: true;
+          readonly figures?: readonly AppFigure[];
       }
     | {
           readonly kind: 'tiles';
@@ -647,14 +713,20 @@ export type AppBlock =
           readonly rows: readonly AppRow[];
           readonly search?: string;
           readonly grid?: true;
+          readonly single?: true;
       }
+    | { readonly kind: 'edits'; readonly fields: readonly AppEdit[] }
+    | { readonly kind: 'meters'; readonly windows: readonly AppMeter[] }
     | {
           readonly kind: 'text';
           readonly text: string;
+          readonly texts?: readonly string[];
           readonly tone?: AppTone;
           readonly big?: true;
           readonly fold?: true;
           readonly mark?: AppMark;
+          readonly figures?: AppFigures;
+          readonly old?: true;
       }
     | { readonly kind: 'markdown'; readonly text: string }
     | {
@@ -684,7 +756,12 @@ export type AppBlock =
           readonly height: number;
       }
     | { readonly kind: 'link'; readonly label: string; readonly url: string }
-    | { readonly kind: 'takeover'; readonly label: string; readonly act: string }
+    | {
+          readonly kind: 'takeover';
+          readonly label: string;
+          readonly ask: string;
+          readonly act: string;
+      }
     | AppStep;
 
 /** 选了才出现内容的一项。 */
@@ -721,6 +798,86 @@ export interface AppTile {
     };
 }
 
+/** 一个模型连接还剩多少、用了多少。数都写好了，App 只管排。 */
+export interface AppQuota {
+    /** 账户余额、套餐里剩得最少的那个窗口、这个月的用量。 */
+    readonly kind: 'balance' | 'plan' | 'used';
+    /** 例如 `¥7.23`、`62%`；还没查到过、或者是用量时为空。 */
+    readonly text: string;
+    /** 套餐还剩百分之几。 */
+    readonly left?: number;
+    /** 这个月读了、写了多少，例如 `1.1M`。 */
+    readonly used?: { readonly read: string; readonly wrote: string };
+    /** 快用完了。 */
+    readonly low?: true;
+    /**
+     * 用完了、没查到、被限流、密钥无效。`at` 依次是什么时候重置、写着的数是什么时候的、什么时候能再查；不知道时省略。
+     */
+    readonly state?: 'spent' | 'failed' | 'limited' | 'invalid';
+    readonly at?: string;
+    /** 正在查，写着的还是上次的。 */
+    readonly busy?: true;
+}
+
+/** 套餐的一个窗口。 */
+export interface AppMeter {
+    /** 例如 `5h`、`周`、`月`。 */
+    readonly label: string;
+    /** 还剩百分之几。 */
+    readonly left: number;
+    readonly low?: true;
+    /** 什么时候重置；不知道时省略。 */
+    readonly resets?: string;
+}
+
+/** 再查一次。 */
+export interface AppRefresh {
+    /** 写着的数是什么时候的，例如 `19:05`；还没查到过时为空。 */
+    readonly at: string;
+    readonly act: string;
+    /** 最早什么时候能再查（Unix 毫秒，服务端的钟）。 */
+    readonly readyAt: number;
+    /** 正在查。 */
+    readonly busy?: true;
+}
+
+/**
+ * 就地改的一项。点了变成输入框，失焦或者回车时有改动才做 `act`，带上的是新的内容；Esc 还原。没改成时原来的还在，错误码
+ * 是 `invalid_key` 的是密钥无效，别的都不能说成无效。
+ */
+export interface AppEdit {
+    /** 在这几项里不重复。 */
+    readonly label: string;
+    /** 现在的内容；密钥不写在这里。 */
+    readonly text?: string;
+    /** 省略时只能看。 */
+    readonly act?: string;
+    /** 是密钥：平时写成圆点和末四位，不能露出末四位的、没填的不写 `tail`。空着失焦就是不改。 */
+    readonly secret?: { readonly filled: boolean; readonly tail?: string };
+    /** 刚换过，做这件事就换回去；过了时候就没有了。 */
+    readonly undo?: string;
+    /** 右端的下拉，挑一个就做，带上的是挑中的 `value`。 */
+    readonly format?: {
+        readonly label: string;
+        readonly act: string;
+        readonly options: readonly AppOption[];
+        readonly picked: string;
+    };
+    /** 右端打开的网页：`bill` 只画图标，别的写着字。 */
+    readonly links?: readonly {
+        readonly label: string;
+        readonly url: string;
+        readonly icon?: 'bill';
+    }[];
+    /** 右端的图标，点一下变成 `word`，再点才做，失焦变回来。 */
+    readonly remove?: {
+        readonly act: string;
+        readonly label: string;
+        readonly word: string;
+        readonly icon: 'trash' | 'leave';
+    };
+}
+
 /** 一行。 */
 export interface AppRow {
     /** 编号，在这一串里不重复。 */
@@ -739,12 +896,19 @@ export interface AppRow {
     readonly picture?: string;
     readonly round?: true;
     readonly title: string;
+    /** 有它时不画 `title`，每一条各占一行全部写出来，行尾的和第一行对齐；例如她一次说的几句话。 */
+    readonly texts?: readonly string[];
     /** `title` 是命令或代码。 */
     readonly code?: true;
-    /** 下面的一行小字。 */
+    /** 下面的一行小字，`figures` 替下它。 */
     readonly line?: string;
+    readonly figures?: AppFigures;
     /** 行尾的几个字。 */
     readonly note?: string;
+    /** 行尾写着的额度或者用量，和 `note` 不会同时有。 */
+    readonly quota?: AppQuota;
+    /** `title` 是几条合起来的，写着有几条，例如 `5 条`：画成小标签排在 `note` 前面；展开以后 `title` 还是一行。 */
+    readonly count?: string;
     readonly tone?: AppTone;
     /** 点开看的页。 */
     readonly page?: string;
@@ -807,6 +971,12 @@ export interface AppModelUse {
     readonly short: readonly string[];
     /** 现在用不了的原因。 */
     readonly problem?: string;
+    /** 正用着的模型能选的思考挡位；换的时候运行 `act`，带上的是挑中的那一档。 */
+    readonly effort?: {
+        readonly act: string;
+        readonly options: readonly string[];
+        readonly picked: string;
+    };
 }
 
 /** 各处用哪个模型，首页上画在她的名字旁边：平时只写着第一处的，点了弹出菜单，都在里面挑。 */
@@ -821,6 +991,17 @@ export interface AppModels {
     readonly typed: readonly { readonly group: string; readonly value: string }[];
     /** 正在用着的套餐，和看用量的网址。 */
     readonly plan?: { readonly text: string; readonly label: string; readonly url: string };
+    /** 主模型那个连接的额度：`quota` 也写在模型名下面，其余的写在菜单里。没有数时省略。 */
+    readonly quota?: {
+        readonly now: AppQuota;
+        /** 套餐的几个窗口。 */
+        readonly meters?: readonly AppMeter[];
+        readonly refresh?: AppRefresh;
+        /** 看账单的网页。 */
+        readonly bill?: { readonly label: string; readonly url: string };
+    };
+    /** 全部连接的额度在哪一页；旧的服务端没有。 */
+    readonly quotas?: { readonly label: string; readonly page: string };
     /** 一个能用的模型都没有时，点了去这一页。 */
     readonly add: { readonly label: string; readonly page: string };
 }

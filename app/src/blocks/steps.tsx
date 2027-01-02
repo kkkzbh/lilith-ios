@@ -491,7 +491,10 @@ export function Takeover(props: PartProps<'takeover'>) {
                 label={props.block().label}
                 tone="primary"
                 after="chevron"
-                onPress={() => openTakeover(props.block().act, props.at.desk.host)}
+                onPress={() => {
+                    const { ask, act } = props.block();
+                    openTakeover(ask, act, props.at.desk.host);
+                }}
             />
         </View>
     );

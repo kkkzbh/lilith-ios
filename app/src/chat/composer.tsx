@@ -25,7 +25,7 @@ import { place, room as roomSize } from '../place';
 import type { CommandChoice } from './command-list';
 import { agent, boot, link, now, send, stop } from '../bot/chat';
 import { reasonOf } from '../bot/client';
-import { attached, draft } from '../bot/draft';
+import { attached, draft, quoting } from '../bot/draft';
 import { foldBeside, spoken, write } from '../figure/beside';
 import { listen, takeSaid } from '../portrait/live';
 import { fold } from '../routes';
@@ -43,6 +43,7 @@ import { glanceAtWriting } from './dock';
 import { iconOf } from './files';
 import { finding } from './find';
 import { takeOff } from './flight';
+import { Quoting } from './reply';
 
 /** 按钮的边长。 */
 const BUTTON = 34;
@@ -116,9 +117,11 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
         );
         const said = draft().trim();
         const pad = spread() ? SPREAD_PAD : (oneRow() - leading()) / 2;
+        // 气泡里多一块回复的是哪一条，和输入框对不上，直接出现
+        const plain = quoting() === null;
         batch(() => {
             const id = send(takeSaid());
-            if (said && box && words) {
+            if (plain && said && box && words) {
                 // 发出以后只剩一行，对话的底边在它上面
                 const { x, y } = box.pagePosition;
                 const { width, height } = box.bounds.size;
@@ -156,7 +159,8 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
     effect(() => {
         if (!platform.desktop || !focused() || composing() || listing() || finding()) return;
         const escape = () => {
-            if (now().doing !== null) void halt();
+            if (quoting()) quoting.set(null);
+            else if (now().doing !== null) void halt();
             else if (place() === 'beside' && draft() === '') foldBeside();
             else fold();
         };
@@ -209,6 +213,7 @@ export function Composer(props: { room: number; onTurn: (by: 1 | -1) => void }) 
                 tone={tone()}
                 class={`pr-[8.5px] pb-[8.5px] pl-[15.5px] ${spread() ? 'pt-[10.5px]' : 'pt-[7.5px]'}`}
             >
+                <If when={quoting()}>{(one) => <Quoting of={one()} />}</If>
                 <If when={carrying()}>
                     <View class="flex-row flex-wrap gap-2 pb-2">
                         <Each of={attached()} key={({ key }) => key}>

@@ -82,44 +82,210 @@ for (const [platform, widths] of [
     });
 }
 
-test('电脑上气泡旁边的图标复制整条，右键不弹菜单', async () => {
+const WIDE = { platform: 'linux', width: 1280, height: 900 } as const;
+const TOOLS = 'id:tools';
+
+test('电脑上鼠标指着哪条，哪条旁边有一小条；能复制整条，右键不弹菜单', async () => {
     const said = '**先**买票\n\n```sh\nnpm test\n```';
     const items = [{ text: said }, { side: 'mine' as const, text: '我说的' }];
-    const app = await paired(stream(items), { platform: 'linux', width: 1280, height: 900 });
+    const app = await paired(stream(items), WIDE);
     await app.waitFor('text:我说的');
-    // 在呢、早、上面两条
-    expect(app.count('label:复制整条')).toBe(4);
+    expect(app.shows(TOOLS)).toBe(false);
     await app.rightClick('text:我说的');
-    await app.rightClick('text:在呢');
     expect(app.shows('role:menuitem')).toBe(false);
-    await app.press('label:复制整条 >> nth=2');
+
+    await app.hover('text:先买票');
+    await app.waitFor(TOOLS);
+    expect(app.count(TOOLS)).toBe(1);
+    // 从消息挪到按钮上还在
+    await app.hover('label:复制');
+    await app.press('label:复制');
     expect(app.clipboard()).toBe(said);
-    expect(app.count('label:已复制')).toBe(1);
-    await app.waitFor('label:已复制', { state: 'gone' });
+    expect(app.shows('label:已复制')).toBe(true);
+    await app.waitFor('label:复制');
 });
 
-test('复制图标在气泡右边，自己的外面放不下时在左边', async () => {
-    const app = await paired(stream([{ side: 'mine', text: '我说的' }]), {
-        platform: 'linux',
-        width: 1280,
-        height: 900,
-    });
+test('那一小条她的在右边，自己的总在左边，底下的时间不超出气泡的底边', async () => {
+    const long = '自己说的很长的一句话'.repeat(20);
+    const app = await paired(
+        stream([
+            { side: 'mine', text: '我说的' },
+            { side: 'mine', text: long },
+        ]),
+        WIDE,
+    );
     await app.waitFor('text:我说的');
-    const [HERS, MINE] = ['label:复制整条 >> nth=0', 'label:复制整条 >> nth=2'];
-    const right = (what: string) => app.layout(what)!.x;
-    const box = app.layout('text:我说的')!;
-    expect(right(HERS)).toBeGreaterThan(right('text:在呢'));
-    expect(right(MINE)).toBeGreaterThan(box.x + box.width);
-    // 只有指着的那一条显示，从气泡挪到图标上还在
-    const seen = (what: string) => app.viewStyle(what)!.opacity;
-    expect([seen(HERS), seen(MINE)]).toEqual([0, 0]);
-    for (const at of ['text:在呢', HERS]) {
-        await app.hover(at);
-        expect([seen(HERS), seen(MINE)]).toEqual([1, 0]);
-    }
-    await app.setViewport(700, 900);
-    expect(right(HERS)).toBeGreaterThan(right('text:在呢'));
-    expect(right(MINE) + app.layout(MINE)!.width).toBeLessThan(right('text:我说的'));
+    const at = async (text: string) => {
+        await app.hover('text:早');
+        await app.hover(text);
+        await app.waitFor(TOOLS);
+        const [tools, words] = [app.layout(TOOLS)!, app.layout(text)!];
+        return { tools, words };
+    };
+    const hers = await at('text:在呢');
+    expect(hers.tools.x).toBeGreaterThan(hers.words.x + hers.words.width);
+    const mine = await at('text:我说的');
+    expect(mine.tools.x + mine.tools.width).toBeLessThan(mine.words.x);
+    // 外面放不下时往气泡里挪一点，不出窗口
+    await app.setViewport(420, 900);
+    const narrow = await at('text:/^自己说的/');
+    expect(narrow.tools.x).toBeGreaterThan(0);
+    expect(narrow.tools.x).toBeLessThan(narrow.words.x);
+});
+
+test('贴表情在原地展开，点一个贴上，再点撤掉；没贴成改回来', async () => {
+    const asked: unknown[] = [];
+    const answers = [200, 200, 200, 500];
+    const mine = { side: 'mine' as const, name: '主人' };
+    let now: string[] = [];
+    const app = await paired(
+        {
+            [`POST ${API}/reactions`]: (request) => {
+                const { emoji, on } = JSON.parse(request.body!) as { emoji: string; on: boolean };
+                asked.push([emoji, on]);
+                const status = answers.shift()!;
+                if (status !== 200) {
+                    return { status, body: { error: { code: 'internal', message: '存不下' } } };
+                }
+                now = on ? [...now, emoji] : now.filter((one) => one !== emoji);
+                return {
+                    status,
+                    body: {
+                        item: {
+                            ...FIRST.items![0]!,
+                            reactions: now.map((one) => ({ emoji: one, by: [mine] })),
+                        },
+                    },
+                };
+            },
+        },
+        WIDE,
+    );
+    await app.waitFor('text:在呢');
+    expect(app.shows('id:reactions')).toBe(false);
+    const before = app.layout('text:早')!.y;
+    await app.hover('text:在呢');
+    await app.press('label:贴表情');
+    await app.press('label:贴上 ❤️');
+    await app.waitFor('id:reactions');
+    // 气泡下面单独一行，不压着它
+    expect(app.layout('id:reactions')!.y).toBeGreaterThan(app.layout('text:在呢')!.y + 20);
+    expect(app.layout('text:早')!.y).toBe(before);
+
+    // 后面的图标再贴一个，盖在原地，不推开别的
+    await app.press('label:再贴一个表情');
+    expect(app.shows('label:撤掉 ❤️ >> nth=1')).toBe(true);
+    await app.press('label:贴上 🎉');
+    await app.waitFor('text:🎉');
+    await app.press('label:撤掉 ❤️');
+    await app.waitFor('text:❤️', { state: 'gone' });
+
+    await app.press('label:撤掉 🎉');
+    await app.waitFor('text:表情没有撤掉：存不下');
+    expect(app.shows('label:撤掉 🎉')).toBe(true);
+    expect(asked).toEqual([
+        ['❤️', true],
+        ['🎉', true],
+        ['❤️', false],
+        ['🎉', false],
+    ]);
+
+    // 鼠标走了就收起
+    await app.hover('text:在呢');
+    await app.press('label:贴表情');
+    await app.hover('text:早');
+    await app.hover('text:在呢');
+    await app.waitFor('label:贴表情');
+    await app.hover('label:消息');
+    await app.waitFor(TOOLS, { state: 'gone' });
+});
+
+test('两个人贴的同一种合成一个，写着 2，指着看得出是谁；只增减自己的', async () => {
+    const hers = { side: 'theirs' as const, name: '小助手' };
+    const mine = { side: 'mine' as const, name: '主人' };
+    const asked: unknown[] = [];
+    const reactions = [
+        { emoji: '👍', by: [hers] },
+        { emoji: '[吃瓜]', by: [hers] },
+    ];
+    const app = await paired(
+        {
+            ...stream([{ text: '贴着的', reactions }]),
+            [`POST ${API}/reactions`]: (request) => {
+                const { on } = JSON.parse(request.body!) as { on: boolean };
+                asked.push(on);
+                const by = on ? [hers, mine] : [hers];
+                const now = [{ emoji: '👍', by }, reactions[1]!];
+                return { body: { item: item(3, { text: '贴着的', reactions: now }) } };
+            },
+        },
+        WIDE,
+    );
+    await app.waitFor('text:吃瓜');
+    expect(app.shows('text:2')).toBe(false);
+    await app.press('label:跟着贴 👍');
+    await app.waitFor('text:2');
+    await app.hover('label:撤掉 👍');
+    await app.waitFor('text:小助手、我');
+    await app.press('label:撤掉 👍');
+    await app.waitFor('text:2', { state: 'gone' });
+    expect(app.shows('label:跟着贴 👍')).toBe(true);
+    expect(asked).toEqual([true, false]);
+});
+
+test('回复一条：输入框里写着回复哪一条，能取消，发出去带着它', async () => {
+    const sent: string[] = [];
+    const network: Network = {
+        [`POST ${API}/messages`]: (request) => {
+            sent.push(request.body!);
+            const { id, text, quoted } = JSON.parse(request.body!) as {
+                id: string;
+                text: string;
+                quoted?: number;
+            };
+            const more = quoted
+                ? { quoted: { seq: quoted, side: 'theirs' as const, text: '在呢' } }
+                : {};
+            return {
+                status: 202,
+                body: { item: item(10 + sent.length, { id, text, side: 'mine', ...more }) },
+            };
+        },
+    };
+    const app = await paired(network, WIDE);
+    await app.waitFor('text:在呢');
+    const reply = async () => {
+        await app.hover('text:在呢');
+        await app.press('label:回复');
+        await app.waitFor('id:quoting');
+    };
+    await reply();
+    await app.press('label:取消回复');
+    expect(app.shows('id:quoting')).toBe(false);
+    await reply();
+    await app.type('label:消息', '那走吧');
+    await app.press('label:发送');
+    await app.waitFor('text:那走吧');
+    expect(app.shows('id:quoting')).toBe(false);
+    expect(JSON.parse(sent[0]!)).toMatchObject({ text: '那走吧', quoted: FIRST.items![0]!.seq });
+    expect(app.shows('label:回复小助手：在呢')).toBe(true);
+    await app.type('label:消息', '再说一句');
+    await app.press('label:发送');
+    await app.waitFor('text:再说一句');
+    expect('quoted' in (JSON.parse(sent[1]!) as object)).toBe(false);
+});
+
+test('点气泡里回复的那一条，翻到很早的原话', async () => {
+    const lines = Array.from({ length: 60 }, (_, index) => ({ text: `第 ${index} 句` }));
+    const quoted = { seq: 3, side: 'theirs' as const, text: '第 0 句' };
+    const last = [{ side: 'mine' as const, text: '说的是它', quoted }, { text: '在呢' }];
+    const app = await paired(stream([...lines, ...last]), WIDE);
+    await app.waitFor('text:说的是它');
+    // 气泡里引的那一行也写着这几个字
+    expect(app.count('text:第 0 句')).toBe(1);
+    await app.press('label:回复小助手：第 0 句');
+    await app.waitUntil(() => app.shows('text:第 1 句'));
+    expect(app.shows('text:第 0 句')).toBe(true);
 });
 
 test('代码块写着是什么语言，点一下整段复制', async () => {

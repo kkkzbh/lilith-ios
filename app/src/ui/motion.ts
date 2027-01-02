@@ -73,6 +73,21 @@ export const FADE: MotionSpec = {
     duration: 240,
     easing: [0.2, 0, 0, 1],
 };
+/** 鼠标指着才有的一小条。 */
+export const APPEAR: MotionSpec = {
+    keyframes: { opacity: [0, 1] },
+    duration: 120,
+    easing: 'easeOut',
+};
+/** 那一小条原地展开成一排表情，和收回来。 */
+export const SPREAD = { type: 'spring', stiffness: 700, damping: 48, mass: 1 } as const;
+/** 跳到的那一条亮一下，走完要 {@link GLOW_MS}。 */
+export const GLOW_MS = 1_200;
+export const GLOW: MotionSpec = {
+    keyframes: { opacity: [0, { offset: 0.15, value: 1 }, { offset: 0.5, value: 1 }, 0] },
+    duration: GLOW_MS,
+    easing: 'easeInOut',
+};
 /** 星芒呼吸。 */
 export const BREATHE: MotionSpec = {
     keyframes: { rotate: [0, 90, 180], scale: [1, 0.82, 1] },

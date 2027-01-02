@@ -27,15 +27,24 @@ import type {
     AppNow,
     AppFound,
     AppPage,
+    AppReacted,
     AppUpdate,
 } from '../../../src/host/app/contract';
 import { startOver } from '../routes';
 import { account, keep, keyNow, moveTo, pairingOf, settled, signIn, signOut } from './account';
 import { type Account, Bot, BotError, reasonOf, type Route, UNREACHABLE } from './client';
 import { botNow, followDays, setBotClock } from './clock';
-import { EMPTY, extended, placed, received, recent, type Conversation } from './conversation';
+import {
+    EMPTY,
+    extended,
+    placed,
+    reacted,
+    received,
+    recent,
+    type Conversation,
+} from './conversation';
 import { downloadAgain, forgetDownloads, unpack } from './downloads';
-import { attached, BLANK, draft, type Draft, write } from './draft';
+import { attached, BLANK, draft, type Draft, drafted, quoting, write } from './draft';
 import { recall } from './kept';
 import { listen } from './nearby';
 import {
@@ -349,8 +358,7 @@ export function startChat(): void {
     });
     effect(() => {
         if (!loaded()) return;
-        draft();
-        attached();
+        drafted();
         unfinished();
         untracked(saveSoon);
     });
@@ -367,13 +375,13 @@ async function take(key: string, stored: Stored | Left | null): Promise<void> {
     const kept = recent(usable?.conversation ?? EMPTY, STORED_ITEMS);
     const waited = usable?.outgoing ?? [];
     // 都没存着的，是刚连上：输入框里现在的就是要留的
-    const { text: words, files } = usable?.draft ?? left ?? { text: draft(), files: attached() };
+    const { text: words, files, quoted } = usable?.draft ?? left ?? drafted();
     await tidy([...waited.flatMap(({ attachments }) => attachments), ...files]);
     const queue = waited.map((one) => {
         const attachments = one.attachments.map(relocated);
         return { ...one, attachments, item: { ...one.item, files: attachments.map(asFile) } };
     });
-    const written = { text: words, files: files.map(relocated) };
+    const written = { text: words, files: files.map(relocated), quoted };
     unsettled.clear();
     batch(() => {
         write(written);
@@ -419,7 +427,7 @@ async function save(): Promise<void> {
         conversation: recent(conversation(), STORED_ITEMS),
         agent: agentNow(),
         outgoing: outgoing(),
-        draft: { text: draft(), files: attached() },
+        draft: drafted(),
         unfinished: unfinished(),
     };
     await Storage.setItem(STORED, JSON.stringify(stored));
@@ -710,7 +718,7 @@ async function extend(count?: number): Promise<void> {
  * @returns 这一条的编号。
  */
 export function send(said: readonly string[]): string {
-    const [text, attachments] = [draft().trim(), attached()];
+    const [text, attachments, quoted] = [draft().trim(), attached(), quoting()];
     const item: AppItem = {
         id: crypto.randomUUID(),
         seq: Number.MAX_SAFE_INTEGER,
@@ -721,6 +729,7 @@ export function send(said: readonly string[]): string {
         files: attachments.map(asFile),
         via: null,
         state: null,
+        ...(quoted ? { quoted } : {}),
     };
     arrivals.add(item.id);
     batch(() => {
@@ -839,6 +848,33 @@ export async function act(
     }
 }
 
+/**
+ * 在一条消息上贴一个表情，或者撤掉，只动自己的那一份。马上画上，没成时再改回来。
+ *
+ * @throws 没成的原因。
+ */
+export async function react(id: string, emoji: string, on: boolean): Promise<void> {
+    const seq = conversation().items.find((item) => item.id === id)?.seq;
+    if (seq === undefined) return;
+    const since = frames;
+    const change = (add: boolean) =>
+        conversation.update((before) => ({
+            ...before,
+            items: before.items.map((item) => {
+                if (item.id !== id) return item;
+                return { ...item, reactions: reacted(item.reactions ?? [], emoji, add) };
+            }),
+        }));
+    change(on);
+    try {
+        const { item } = await connected().post<AppReacted>('/reactions', { seq, emoji, on });
+        place([item], since);
+    } catch (error) {
+        change(!on);
+        throw error;
+    }
+}
+
 /** 推送来的第几帧，和每一条是第几帧给的。 */
 let frames = 0;
 const pushedIn = new WeakMap<AppItem, number>();
@@ -935,7 +971,13 @@ async function sendOne(one: Outgoing, stop: AbortSignal): Promise<void> {
     const bot = connected();
     const { item, attachments, said } = one;
     const files = await uploadAll(bot, attachments, stop);
-    const body = { id: item.id, text: item.text, files: files.map(({ id }) => id), said };
+    const body = {
+        id: item.id,
+        text: item.text,
+        files: files.map(({ id }) => id),
+        said,
+        quoted: item.quoted?.seq,
+    };
     const before = told;
     const accepted = await handIn<AppAccepted>(bot, item.id, '/messages', body, stop);
     batch(() => {

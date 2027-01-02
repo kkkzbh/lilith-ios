@@ -138,9 +138,8 @@ pub struct Camera {
     pub unit: f32,
 }
 
-/// 圆框：圆心和半径（骨骼坐标），底色，能伸到外面的槽。
+/// 圆框：能伸到外面的槽。在画面的哪里见 [`framed`]。
 struct Disc {
-    at: [f32; 3],
     outside: Vec<bool>,
 }
 
@@ -282,10 +281,7 @@ impl Painter {
             {
                 outside[*slot] = true;
             }
-            Disc {
-                at: manners.disc,
-                outside,
-            }
+            Disc { outside }
         });
         Ok(Self {
             plain: blends(How::Plain),
@@ -384,15 +380,10 @@ impl Painter {
                 .map(|side| side.next_multiple_of(GRAIN));
             self.canvas = Some(self.stretch(frame.device(), width, height));
         }
-        if let Some(Disc {
-            at: [x, y, radius], ..
-        }) = self.disc
-        {
-            self.look.center = [
-                camera.origin[0] + x * camera.unit,
-                camera.origin[1] - y * camera.unit,
-            ];
-            self.look.radius = radius * camera.unit;
+        if self.disc.is_some() {
+            let side = size[0].min(size[1]).max(1) as f32;
+            self.look.center = [side / 2.0, side * 2.0 / 3.0];
+            self.look.radius = side / 3.0;
         }
         self.look.faded = f32::from(u8::from(faded));
         self.look.opacity = opacity;

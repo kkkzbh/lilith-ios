@@ -1,9 +1,11 @@
-/** 她的头像：不动的 {@link Face}，和叠着会动的她的 {@link Portrait}。 */
+/** 她的头像：不动的 {@link Face}，和叠着会动的她的 {@link Portrait}。对话和首页上的戴着桌面上选的配饰，别处的都是平时的样子。 */
 import { cleanup, Image, reduceMotion, signal, View } from 'nsh';
 import { agent, connected } from '../bot/chat';
 import { packedPortrait, picture } from '../bot/downloads';
+import { dressed, trinkets } from '../figure/her';
 import { Figure } from '../portrait/figure';
 import { look, mood, present, reaction, talking } from '../portrait/live';
+import { onceDrawn } from './drawn';
 import { Icon } from './icon';
 
 /** 抠好的图按 1.5 倍摆，头顶露在圆外，见约定。 */
@@ -32,11 +34,19 @@ export function Face(props: {
     size: number;
     /** 没有颜色。 */
     faded?: boolean;
+    /** 戴着配饰。 */
+    dressed?: boolean;
     /** 占着位置、不显示。 */
     hidden?: boolean;
     /** 图画出来了。 */
     onDrawn?: () => void;
 }) {
+    const image = () => {
+        const one = faceImage();
+        // 自己放的图片没法戴
+        const src = props.dressed && one?.cutout ? dressed() : null;
+        return src === null ? one : { src, cutout: true };
+    };
     return (
         <View style={{ width: props.size, height: props.size, opacity: props.hidden ? 0 : 1 }}>
             <If when={plain()}>
@@ -44,7 +54,7 @@ export function Face(props: {
                     <Icon name="spark" size={props.size * 0.54} class="tint-primary" />
                 </View>
             </If>
-            <If when={faceImage()}>
+            <If when={image()}>
                 {(one) => (
                     <Image
                         src={one().src}
@@ -84,13 +94,18 @@ export function Portrait(props: { size: number; moves: string | null; onDrawn?: 
             <Face
                 size={props.size}
                 faded={faded()}
+                dressed
                 hidden={alive() && moving() !== null}
                 onDrawn={props.onDrawn}
             />
             <If when={moving()}>
                 {(src) => {
                     // 去别处画了再回来，是重新读的一个，又要等它的第一帧
-                    cleanup(() => alive.set(false));
+                    let cancel = () => {};
+                    cleanup(() => {
+                        cancel();
+                        alive.set(false);
+                    });
                     return (
                         <Figure
                             testID="figure"
@@ -99,9 +114,11 @@ export function Portrait(props: { size: number; moves: string | null; onDrawn?: 
                             react={reaction()}
                             look={look()}
                             talking={talking()}
+                            trinkets={trinkets()}
                             playing={present()}
                             faded={faded()}
-                            onReady={() => alive.set(true)}
+                            // 报的时候第一帧还没上屏，马上藏掉静态图会空一帧
+                            onReady={() => (cancel = onceDrawn(() => alive.set(true)))}
                             onFailed={({ message }) => console.warn(`会动的她画不出来：${message}`)}
                             style={{ ...cutout(props.size), pointerEvents: 'none' }}
                         />

@@ -2,15 +2,22 @@
 import { Image, token } from 'nsh';
 import { GLYPH_DRAWINGS, type GlyphDrawing } from './glyph-drawings';
 
-/** 按名字画一个，名字见 Bot 的 `view/glyphs.ts`；不认识的不画。 */
-export function Glyph(props: { name: string; size?: number }) {
+/** 认不认识这个名字。 */
+export const hasGlyph = (name: string) => Object.hasOwn(GLYPH_DRAWINGS, name);
+
+/** 按名字画一个，名字见 Bot 的 `view/glyphs.ts`；不认识的不画。`line` 是线的颜色。 */
+export function Glyph(props: {
+    name: string;
+    size?: number;
+    line?: 'icon-line' | 'primary-strong';
+}) {
     const drawing = () => (GLYPH_DRAWINGS as Partial<Record<string, GlyphDrawing>>)[props.name];
     const size = () => props.size ?? 18;
     return (
         <If when={drawing()}>
             {(shape) => (
                 <Image
-                    src={drawn(shape(), token('icon-line'), token('icon-shade'))}
+                    src={drawn(shape(), token(props.line ?? 'icon-line'), token('icon-shade'))}
                     accessible={false}
                     fadeDuration={0}
                     style={{ width: size(), height: size() }}

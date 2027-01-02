@@ -670,12 +670,12 @@ test('做的工夫里打开了接管窗口，做成后窗口留着，填过的�
                     label: '添加连接',
                     open: [
                         { kind: 'buttons', buttons: [{ label: '添加', act: 'add' }] },
-                        { kind: 'takeover', label: '打开接管窗口', act: 'done' },
+                        { kind: 'takeover', label: '打开接管窗口', ask: '3', act: 'done' },
                     ],
                 }),
             },
             [`POST ${API}/act`]: { body: { screen: DONE } satisfies AppActed, delay: 5_000 },
-            [`GET ${API}/takeover/pages`]: { body: { pages: [] } },
+            [`GET ${API}/takeover/pages?ask=3`]: { body: { pages: [] } },
         },
         { clock: {} },
     );
@@ -915,6 +915,7 @@ function lively(lines: Record<string, unknown> = {}, version = 'p1'): Network {
     const portrait = {
         figure: `${skin}figure.bin`,
         desktop: null,
+        dressed: null,
         life: null,
         script: `${skin}script.json`,
     };
@@ -956,7 +957,7 @@ test('开着接管窗口时办完的事，回来她再说', async () => {
     const { body } = network[`GET ${API}/stream*`] as { body: string };
     const page: AppScreen = {
         ...HOME,
-        blocks: [{ kind: 'takeover', label: '打开接管窗口', act: 'done' }],
+        blocks: [{ kind: 'takeover', label: '打开接管窗口', ask: '3', act: 'done' }],
     };
     const app = await paired({
         ...network,
@@ -966,7 +967,7 @@ test('开着接管窗口时办完的事，回来她再说', async () => {
             open: true,
         },
         [`GET ${API}/screens/home`]: { body: page },
-        [`GET ${API}/takeover/pages`]: { body: { pages: [] } },
+        [`GET ${API}/takeover/pages?ask=3`]: { body: { pages: [] } },
     });
     await enter(app);
     await app.press('text:打开接管窗口');

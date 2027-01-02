@@ -89,6 +89,13 @@ export function adorn(place: string, name: string): void {
 }
 /** 画她时用的名字。换了皮肤，没有的那件不画。 */
 export const trinkets = computed(() => Object.values(worn()));
+/** 她戴着这几件时的静态图在本机的地址；什么都没戴、皮肤没带这些图，或者还没下载好时为 null。 */
+export const dressed = computed(() => {
+    const folder = agent()?.portrait?.dressed;
+    if (!folder || trinkets().length === 0) return null;
+    const name = encodeURIComponent(trinkets().toSorted().join('+'));
+    return picture(connected(), `${folder}${name}.png`)();
+});
 
 const actNow = signal<{ readonly name: string } | null>(null);
 /** 最近要她做的一个动作，每次都是新的。 */
@@ -125,6 +132,8 @@ export function startHer(): void {
     void recall<Diary>(DIARY, (kept) =>
         diary.set({ trinkets: {}, seenAt: null, days: {}, ...kept }),
     );
+    // 在桌面上换好，回到窗口里就要用
+    effect(() => void dressed());
     effect(() => {
         const src = lifeSrc();
         const source = untracked(agent)?.portrait?.life;
