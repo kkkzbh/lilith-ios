@@ -58,11 +58,15 @@
  * - `POST /speech/ready`：她多半马上要念，先准备起来。
  * - `GET /sounds/<票>`：念的声音，WAV，边念边给，长度写的是最大。地址来自 {@link AppSpeech.src}，不用密钥，只能听
  *   一次，放久了就没有了。
- * - `POST /readings` `{ id, boot?, to: { kind, id }, text }`：用她的 QQ 号和声音，把主人写的一段话发成语音，最多 200 字；
+ * - `POST /readings` `{ id, boot?, to: { kind, id }, text, take? }`：用她的 QQ 号和声音，把主人写的一段话发成语音，最多 200 字；
  *   `to` 是群（`group`）或者好友（`private`）和号码。`id` 由客户端生成，每点一次换一个，同一个只发一次。发出了返回
  *   200；十几秒还没好返回 202，拿同一个 `id` 和 {@link AppReading.boot} 再问。出错时 `unsure` 是不知道发出去没有，
- *   不能自动再发；别的都是没有发出。
- * - `POST /readings/ready`：多半马上要念，先准备起来，不用等；返回 {@link AppReading}。
+ *   不能自动再发；别的都是没有发出。`take` 是试听过的一段：字和声音都没变就直接发它，没有了就重新合成，
+ *   {@link AppReading.heard} 说明发的是哪一种。
+ * - `POST /readings/ready` `{ take? }`：多半马上要念，先准备起来，不用等；返回 {@link AppReading}。`take` 还能用时不用准备。
+ * - `POST /readings/preview` `{ id, boot?, text }`：把一段话念出来先听，不发到任何地方；等的办法和上面一样，返回
+ *   {@link AppPreview}。
+ * - `GET /readings/<take>`：试听的声音，WAV；十分钟后、换了更新的几段，或者服务端重新启动，就没有了。
  * - `POST /said` `{ lines: [{ side, text }] }`：对方点着和她说了几句自带的话（见 {@link AppTopic}），`side` 和
  *   {@link AppItem.side} 一样，智能体自己还不知道。
  * - `POST /moments` {@link AppMoment}：有件值得聊的事，说不说由智能体决定。对话里不显示；早上和深夜的一天只算一次。
@@ -82,6 +86,7 @@
  *   `takeover-routes.ts`；画面和输入的写法见 `view/takeover.ts`。
  * - `GET /avatar`：{@link AppAgent.avatar} 是自己放的图片时在这里。
  * - `GET /portrait/<版本>/<文件>`：皮肤里的素材，地址由 {@link AppAgent} 给；换了皮肤版本就变，内容不会变。
+ * - `GET /releases/<一段字>/<文件>`：客户端的安装包、清单和签名，不用密钥，地址由 {@link AppRelease} 给。认得 `Range`。
  * - `GET /groups/<群号>/avatar`：设置里列着的一个群的头像，由 Bot 向 QQ 要来转一手。
  *
  * 请求带 `Authorization: Bearer <密钥>`。没有加密的 `http` 地址上不带密钥，带通行证 `pass.<毫秒>.<签名>`：算法和
@@ -142,6 +147,13 @@ export interface AppServer {
     readonly addresses: readonly string[];
 }
 
+/** 服务端放着的客户端安装包。 */
+export interface AppRelease {
+    readonly version: string;
+    /** 清单的地址，不用密钥；签名和安装包在它旁边。服务端重新启动就换一个。 */
+    readonly manifest: string;
+}
+
 /**
  * 推送的一帧，也是第一次连上时的全部内容。没有的字段就是没有变化。
  *
@@ -159,6 +171,8 @@ export interface AppUpdate {
     readonly origin?: string;
     /** 第一帧里有，之后变了再给；App 存着，下次原来的地址连不上时试别的。 */
     readonly server?: AppServer;
+    /** 服务端放着的客户端新版，第一帧里有，之后换了再给；没有时为 null。 */
+    readonly release?: AppRelease | null;
     /** 本地存的对话接不上了，全部换成 `items`；`more` 是更早的还有没有。 */
     readonly reset?: { readonly more: boolean };
     /** 新的和有变化的消息，按 `seq` 从小到大。 */
@@ -364,6 +378,16 @@ export interface AppSpeech {
 export interface AppReading {
     /** 这一次启动的编号，再问时带上：Bot 重新启动过就不会再发一遍。 */
     readonly boot: string;
+    /** 发出了才有：发的就是试听过的那一段。 */
+    readonly heard?: boolean;
+}
+
+/** 念出来给主人先听的一段。 */
+export interface AppPreview {
+    /** 同 {@link AppReading.boot}。 */
+    readonly boot: string;
+    /** 那一段的编号，只有这台设备能用；还没念好时为 null。 */
+    readonly take: string | null;
 }
 
 /** 一种心情：她脸上的表情，也是念的语气。 */

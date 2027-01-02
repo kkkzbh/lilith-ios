@@ -15,6 +15,7 @@ import {
     topPage,
 } from '../routes';
 import { look } from '../place';
+import { undecided } from '../update';
 import { TopRow } from '../ui/top-row';
 import { hint } from '../ui/hint';
 import { Icon } from '../ui/icon';
@@ -132,6 +133,8 @@ function Bar(props: { tiles: readonly AppTile[]; host: BlockHost; top: boolean }
 
 function Entry(props: { tile: AppTile; go: BlockHost['go'] }) {
     let button!: ViewRef;
+    /** 更新在设置里做，有事等着决定时图标上一个小点。 */
+    const news = () => props.tile.page === SETTINGS && undecided();
     const press = async () => {
         const { page } = props.tile;
         if (page !== SETTINGS || look() !== 'window') return props.go(page);
@@ -146,11 +149,18 @@ function Entry(props: { tile: AppTile; go: BlockHost['go'] }) {
     return (
         <RowButton
             ref={(view: ViewRef) => (button = view)}
-            label={props.tile.title}
+            label={news() ? `${props.tile.title}，有更新` : props.tile.title}
             onPress={() => void press()}
         >
             <If when={inkNamed(props.tile.icon)}>
                 {(name) => <InkIcon name={name()} size={24} />}
+            </If>
+            <If when={news()}>
+                <View
+                    testID="update-dot"
+                    class="absolute top-[5px] right-[5px] h-2 w-2 rounded-full bg-primary"
+                    style={{ pointerEvents: 'none' }}
+                />
             </If>
         </RowButton>
     );

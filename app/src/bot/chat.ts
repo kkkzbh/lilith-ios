@@ -21,6 +21,7 @@ import type {
     AppAccepted,
     AppActed,
     AppAgent,
+    AppRelease,
     AppFile,
     AppHappening,
     AppItem,
@@ -151,6 +152,8 @@ const conversation = signal<Conversation>(EMPTY);
 const outgoing = signal<readonly Outgoing[]>([]);
 const setbacks = signal<ReadonlyMap<string, Setback>>(new Map());
 const agentNow = signal<AppAgent | null>(null);
+/** 连着的服务端放着的客户端新版；还没连上过、没有时为 null。 */
+const releaseNow = signal<AppRelease | null>(null);
 const IDLE: AppNow = { doing: null, thinking: false, tasks: [] };
 const activity = signal<AppNow>(IDLE);
 /** 她收下了、马上要回，推送里还没说开始。 */
@@ -207,6 +210,7 @@ export function onNews(listener: OnNews): void {
 }
 
 export const agent = () => agentNow();
+export const release = () => releaseNow();
 export const now = () => activity();
 export const link = () => linkNow();
 /** 正在回话，或者在想怎么回。断线时不知道它停没停，当作没有。 */
@@ -572,6 +576,7 @@ function forget(mine: Draft): void {
     unfinished.set([]);
     void tidy(mine.files);
     agentNow.set(null);
+    releaseNow.set(null);
     startOver();
     void Storage.setItem(STORED, JSON.stringify({ pairing: null, draft: mine } satisfies Left));
     remember(null);
@@ -611,6 +616,7 @@ function receive(update: AppUpdate, first: boolean): void {
             owedNow.set(false);
         }
         if (update.agent) agentNow.set(update.agent);
+        if (update.release !== undefined) releaseNow.set(update.release);
         if (update.boot) bootNow.set(update.boot);
         if (update.server) remember(update.server);
         if (update.clock) setBotClock(update.clock);

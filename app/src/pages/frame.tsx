@@ -111,7 +111,7 @@ export function Frame(props: {
                     <View class="flex-row items-center gap-1">
                         <Steps steps={props.steps} host={props.host} />
                         <If when={props.refresh}>
-                            {(refresh) => <Refresh refresh={refresh()} host={props.host} />}
+                            {(refresh) => <Refresh refresh={refresh()} host={props.host} framed />}
                         </If>
                         <Tools tools={props.tools ?? []} />
                         <If when={last()}>

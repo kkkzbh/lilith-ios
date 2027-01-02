@@ -13,7 +13,12 @@ import { Spinner } from '../ui/quota';
 /** 计时器最长能等多久（毫秒）。 */
 const LONGEST_MS = 2 ** 31 - 1;
 
-export function Refresh(props: { refresh: AppRefresh; host: BlockHost }) {
+export function Refresh(props: {
+    refresh: AppRefresh;
+    host: BlockHost;
+    /** 放在系统的标题栏里：外面有它画的底，图标不用往右靠着页边。 */
+    framed?: boolean;
+}) {
     /** 到时候变一次，按钮就能点了。 */
     const ticks = signal(0);
     const wait = () => {
@@ -49,7 +54,7 @@ export function Refresh(props: { refresh: AppRefresh; host: BlockHost }) {
             disabled={props.refresh.busy === true || wait() > 0}
             onPress={() => void again()}
             hitSlop={6}
-            class={`-mr-2 h-8 flex-row items-center gap-[6px] rounded-[10px] px-2 active:bg-line/10 ${HOVER}`}
+            class={`${props.framed ? '' : '-mr-2'} h-8 flex-row items-center gap-[6px] rounded-[10px] px-2 active:bg-line/10 ${HOVER}`}
         >
             <Text
                 class="text-[12px] leading-[18px] text-secondary-foreground"

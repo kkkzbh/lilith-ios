@@ -16,6 +16,8 @@ device=$(xcrun simctl list devices available -j |
     python3 -c 'import json,re,sys; print(next(d["udid"] for r,ds in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if "iOS" in r for d in ds if re.fullmatch(r"iPhone \d+ Pro", d["name"])))')
 xcrun simctl boot "$device" || true
 xcrun simctl bootstatus "$device" -b >/dev/null
+# 连接那一页要用相机，先准许，免得询问的框挡着画面
+xcrun simctl privacy "$device" grant camera "$(node -p "require('$work/app/nsh.json').id")" || true
 cd "$work/app"
 nsh test ios/film/film.test.tsx --target ios -v >"$out/test.log" 2>&1 &
 running=$!

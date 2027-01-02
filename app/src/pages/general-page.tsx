@@ -6,7 +6,9 @@ import { colorsOf, type PaletteName, PALETTES } from '../ui/palettes';
 import { Press } from '../ui/press';
 import { LEVELS, zoomed, zoomTo } from '../ui/zoom';
 import { Tick } from './model-menu';
+import { version } from '../update';
 import { Column } from './screen-page';
+import { Version } from './version';
 
 const SCHEMES: readonly { readonly value: SchemeChoice; readonly label: string }[] = [
     { value: 'system', label: '跟随系统' },
@@ -66,6 +68,11 @@ export function General() {
                     )}
                 </Slots>
             </Section>
+            <If when={version}>
+                <Section title="版本">
+                    <Version />
+                </Section>
+            </If>
         </Column>
     );
 }
